@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Enums\PlacementStatus;
 use App\Enums\Role;
+use App\Models\EvaluationRubric;
 use App\Models\JournalEntry;
 use App\Models\Placement;
 use App\Models\StudentEnrollment;
@@ -13,6 +14,8 @@ use App\Services\Audit;
 use App\Services\EvaluationScoring;
 use App\Services\PlacementAccess;
 use App\Services\ProgressSummary;
+use App\Support\AcademicCalendar;
+use App\Support\SyntheticData;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -25,12 +28,35 @@ class MonitoringController extends Controller
     public function index(Request $request)
     {
         abort_if($request->user()->role === Role::Dean, 403);
-        $request->validate(['include' => ['nullable', 'string', 'regex:/^(progress|evaluations)(,(progress|evaluations))?$/']]);
+        $request->validate(['include' => ['nullable', 'string', 'regex:/^(progress|evaluations)(,(progress|evaluations))?$/'],
+            // Search and "Show" apply to every placement in scope, not one page; the counts cover them all.
+            'search' => ['nullable', 'string', 'max:100'], 'show' => ['nullable', 'in:attention,no_evaluation'], 'host_id' => ['nullable', 'integer'],
+            // A dashboard's Batch: one academic term (instead of the open terms).
+            'academic_term_id' => ['nullable', 'integer', 'exists:academic_terms,id']]);
+        $term = $request->integer('academic_term_id') ?: null;
         $include = array_filter(explode(',', (string) $request->query('include')));
-        $page = PlacementAccess::query($request->user())->with(['studentEnrollment.student.user:id,name', 'studentEnrollment.programTerm.program:id,code', 'hostEstablishment:id,name', 'opportunity:id,title', 'supervisor:id,name', 'moa:id,status,effective_on,expires_on'])
+        $search = trim((string) $request->query('search', ''));
+        $base = fn () => SyntheticData::hide($request, PlacementAccess::query($request->user()), 'placements.is_synthetic')
+            ->whereHas('studentEnrollment', fn ($e) => $term
+                ? $e->whereHas('programTerm', fn ($p) => $p->where('academic_term_id', $term))
+                : AcademicCalendar::scope($request, $e, 'program_term_id'))
+            ->when($search !== '', fn ($q) => $q->where(fn ($q) => $q
+                ->whereHas('studentEnrollment.student.user', fn ($u) => $u->withTrashed()->where('name', 'like', "%{$search}%"))
+                ->orWhereHas('studentEnrollment.programTerm.program', fn ($p) => $p->where('code', 'like', "%{$search}%"))
+                ->orWhereHas('hostEstablishment', fn ($h) => $h->where('name', 'like', "%{$search}%"))));
+        $attention = fn ($q) => $q->whereHas('monitoringFlags', fn ($f) => $f->whereNull('resolved_at'));
+        // The supervisor's evaluation of the intern (the intern's own HTE evaluation does not count here).
+        $noEvaluation = fn ($q) => $q->whereDoesntHave('evaluations', fn ($e) => $e->where('status', 'submitted')->where('period', 'not like', EvaluationRubric::HTE_PERIOD.'%'));
+        // A company filter (supervisors linked to several companies); the counts follow it.
+        $hostId = $request->integer('host_id') ?: null;
+        $scoped = fn () => $base()->when($hostId, fn ($q, $id) => $q->where('placements.host_establishment_id', $id));
+        $counts = ['all' => $scoped()->count(), 'attention' => $attention($scoped())->count(), 'no_evaluation' => $noEvaluation($scoped())->count(),
+            'hosts' => $base()->selectRaw('placements.host_establishment_id as host, count(*) as n')->groupBy('placements.host_establishment_id')->pluck('n', 'host')];
+        $show = $request->query('show');
+        $page = $scoped()->when($show === 'attention', $attention)->when($show === 'no_evaluation', $noEvaluation)->with(['studentEnrollment.student.user:id,name', 'studentEnrollment.programTerm.program:id,code', 'hostEstablishment:id,name', 'opportunity:id,title', 'supervisor:id,name', 'moa:id,status,effective_on,expires_on'])
             ->when(in_array('progress', $include, true), fn ($query) => $query->with(['studentEnrollment.programTerm.requirements.requirementType', 'studentEnrollment.programTerm.program']))
             ->when(in_array('evaluations', $include, true), fn ($query) => $query->with([
-                'evaluations' => fn ($evaluations) => $evaluations->where('status', 'submitted')->orderBy('period'),
+                'evaluations' => fn ($evaluations) => $evaluations->where('status', 'submitted')->where('period', 'not like', EvaluationRubric::HTE_PERIOD.'%')->orderBy('period'),
                 'evaluations.evaluationRubric.criteria', 'evaluations.scores', 'evaluations.evaluator:id,name',
             ]))
             ->latest()->paginate(30);
@@ -44,7 +70,7 @@ class MonitoringController extends Controller
             $page->getCollection()->each(fn (Placement $placement) => $placement->evaluations->each(fn ($evaluation) => $evaluation->setAttribute('weighted_percentage', $scoring->percentage($evaluation))));
         }
 
-        return response()->json($page, headers: ['Cache-Control' => 'no-store']);
+        return response()->json([...$page->toArray(), 'counts' => $counts], headers: ['Cache-Control' => 'no-store']);
     }
 
     public function show(Request $request, int $placement, ProgressSummary $progress)
@@ -74,6 +100,9 @@ class MonitoringController extends Controller
         $endDate = $end->setTimezone(config('internmatch.timezone'))->toDateString();
         if ($duration > 1440 || $duration <= $data['break_minutes'] || $workDate < $record->starts_on->toDateString() || ($record->ends_on && $endDate > $record->ends_on->toDateString())) {
             throw ValidationException::withMessages(['time_in' => 'Use a positive work interval within placement dates, at most 24 hours, with breaks shorter than the interval.']);
+        }
+        if (in_array($workDate, config('internmatch.holidays', []), true)) {
+            throw ValidationException::withMessages(['time_in' => $workDate.' is a holiday. Holidays are not internship days, so no time can be logged on them.']);
         }
         $log = DB::transaction(function () use ($request, $record, $data, $start, $end, $workDate) {
             StudentEnrollment::whereKey($record->student_enrollment_id)->lockForUpdate()->firstOrFail();
@@ -118,7 +147,7 @@ class MonitoringController extends Controller
     public function journal(Request $request, int $placement)
     {
         $record = $this->ownActive($request, $placement);
-        $data = $request->validate(['week_starts_on' => ['required', 'date_format:Y-m-d', 'before_or_equal:today'], 'content' => ['required', 'string', 'max:30000'], 'status' => ['required', Rule::in(['draft', 'submitted'])]]);
+        $data = $request->validate(['week_starts_on' => ['required', 'date_format:Y-m-d', 'before_or_equal:'.now(config('internmatch.timezone', 'Asia/Manila'))->toDateString()], 'content' => ['required', 'string', 'max:30000'], 'status' => ['required', Rule::in(['draft', 'submitted'])]]);
         $week = CarbonImmutable::parse($data['week_starts_on']);
         abort_unless($week->isMonday() && $week->endOfWeek()->gte($record->starts_on) && (! $record->ends_on || $week->lte($record->ends_on)), 422, 'Choose the Monday of a week within the placement period.');
         $journal = DB::transaction(function () use ($record, $data, $request) {

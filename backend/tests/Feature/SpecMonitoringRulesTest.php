@@ -19,6 +19,13 @@ class SpecMonitoringRulesTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        // The spec's worked examples count Monday to Friday with no holidays; the real holiday list is checked below.
+        config(['internmatch.holidays' => []]);
+    }
+
     /** Deployment Mon 2 Nov – Fri 11 Dec 2026 = 30 working days; "today" is Wed 18 Nov (12 working days done). */
     private function placement(int $requiredHours = 240): Placement
     {
@@ -45,6 +52,9 @@ class SpecMonitoringRulesTest extends TestCase
     {
         $this->assertSame(30, ProgressSummary::workingDays(CarbonImmutable::parse('2026-11-02'), CarbonImmutable::parse('2026-12-12')));
         $this->assertSame(12, ProgressSummary::workingDays(CarbonImmutable::parse('2026-11-02'), CarbonImmutable::parse('2026-11-18')));
+        // Official holidays are not working days: All Souls' Day, Bonifacio Day and the Immaculate Conception, 2026.
+        config(['internmatch.holidays' => ['2026-11-02', '2026-11-30', '2026-12-08']]);
+        $this->assertSame(27, ProgressSummary::workingDays(CarbonImmutable::parse('2026-11-02'), CarbonImmutable::parse('2026-12-12')));
     }
 
     public function test_rule_1_behind_schedule_triggers_below_85_percent_of_expected_pace(): void

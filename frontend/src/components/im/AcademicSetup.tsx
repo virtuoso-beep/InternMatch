@@ -1,3 +1,5 @@
+import { termName, termWithDates } from "@/lib/term";
+import { Select } from "./Select";
 import { useEffect, useState } from "react";
 import { Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -181,7 +183,7 @@ export function AcademicSetup() {
         <FormSection title="Program and term">
           <FormGrid>
             <FormField label="Program" required>
-              <select
+              <Select
                 required
                 name="program_id"
                 className={inputClass}
@@ -197,10 +199,10 @@ export function AcademicSetup() {
                     {program.required_ojt_hours === null ? " — hours unconfirmed" : ""}
                   </option>
                 ))}
-              </select>
+              </Select>
             </FormField>
             <FormField label="Academic term" required>
-              <select
+              <Select
                 required
                 name="academic_term_id"
                 className={inputClass}
@@ -212,10 +214,10 @@ export function AcademicSetup() {
                 <option value="">Select term</option>
                 {reference?.terms.map((item) => (
                   <option key={item.id} value={item.id}>
-                    {item.code} · {item.name}
+                    {termWithDates(item)}
                   </option>
                 ))}
-              </select>
+              </Select>
             </FormField>
             <FormField label="Year level" required>
               <input

@@ -59,7 +59,7 @@ class AllocationResource extends Resource
             TextColumn::make('review_reason')->wrap(),
         ])->recordActions([
             Action::make('decide')->label('Placement decision')->visible(fn (PlacementProposalItem $record) => $record->review_status === 'pending')
-                ->modalDescription('Review the proposal, select the proposed opportunity or an override, and give a reason. Approval rechecks readiness, MOA and current capacity; it creates the final placement.')
+                ->modalDescription('Review the proposal, select the proposed opportunity or an override, and give a reason. Approval rechecks readiness, Memorandum of Agreement and current capacity; it creates the final placement.')
                 ->fillForm(fn (PlacementProposalItem $record) => ['opportunity_id' => $record->opportunity_id, 'facts' => $record->reason])
                 ->schema([
                     Textarea::make('facts')->label('Proposal explanation')->disabled()->dehydrated(false),

@@ -1,3 +1,4 @@
+import { Select } from "./Select";
 import { useEffect, useRef, useState } from "react";
 import type { Map as LeafletMap, Marker } from "leaflet";
 import "leaflet/dist/leaflet.css";
@@ -203,7 +204,7 @@ export function AccessibilityMap({ note }: { note?: string }) {
         </label>
         <label className="text-sm font-medium">
           Distance
-          <select
+          <Select
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
             className="mt-2 block rounded-lg border bg-card px-3 py-2.5"
@@ -211,18 +212,18 @@ export function AccessibilityMap({ note }: { note?: string }) {
             {["All distances", "Under 5 km", "5–10 km", "Over 10 km", "Unknown"].map((value) => (
               <option key={value}>{value}</option>
             ))}
-          </select>
+          </Select>
         </label>
         <label className="text-sm font-medium">
           Sort by
-          <select
+          <Select
             value={sort}
             onChange={(event) => setSort(event.target.value)}
             className="mt-2 block rounded-lg border bg-card px-3 py-2.5"
           >
             <option>Nearest</option>
             <option>Name</option>
-          </select>
+          </Select>
         </label>
       </div>
       <div className="grid items-start gap-6 xl:grid-cols-[1.6fr_1fr]">
@@ -308,7 +309,7 @@ export function AccessibilityMap({ note }: { note?: string }) {
                       {opportunity.available_slots} program slots available
                     </p>
                     <p className="mt-1 text-muted-foreground">
-                      MOA valid through {opportunity.moa_expires_on}
+                      Memorandum of Agreement valid through {opportunity.moa_expires_on}
                     </p>
                   </section>
                 ))}

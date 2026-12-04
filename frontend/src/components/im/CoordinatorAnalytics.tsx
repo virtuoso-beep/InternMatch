@@ -1,3 +1,4 @@
+import { useIncludeSynthetic } from "./useIncludeSynthetic";
 import { useEffect, useState } from "react";
 import { ClipboardCheck, MapPinOff, Percent, Route, TrendingUp } from "lucide-react";
 import { api } from "@/lib/api";
@@ -8,14 +9,13 @@ import { ErrorState, KpiCard, SectionHeading } from "./ds";
 import { BarChartView, ChartCard } from "./charts";
 import { ReportWorkspace } from "./ReportWorkspace";
 import { WeeklyActivity } from "./WeeklyActivity";
-import { SyntheticToggle } from "./SyntheticToggle";
 import type { Data } from "./ProgramAnalytics";
 
 export function CoordinatorAnalytics() {
   const [data, setData] = useState<Data | null>(null),
     [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
-  const [includeSynthetic, setIncludeSynthetic] = useState(false);
+  const [includeSynthetic] = useIncludeSynthetic();
   useEffect(() => {
     let active = true;
     setError("");
@@ -61,11 +61,6 @@ export function CoordinatorAnalytics() {
         subtitle="Placement outcomes and straight-line distance across all recorded terms in your assigned program."
         action={
           <>
-            <SyntheticToggle
-              checked={includeSynthetic}
-              onChange={setIncludeSynthetic}
-              disabled={loading}
-            />
             <Button variant="outline" size="sm" onClick={retry} disabled={loading}>
               Refresh
             </Button>

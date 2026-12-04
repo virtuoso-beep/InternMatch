@@ -36,7 +36,7 @@ class SyntheticDemoTest extends TestCase
         foreach ($counts as $table => $count) {
             $this->assertSame($count, DB::table($table)->count(), $table);
         }
-        $this->assertSame('Retain my edited name', $user->fresh()->name);
+        $this->assertSame('Retain My Edited Name', $user->fresh()->name);
         $this->assertTrue(Hash::check('retained-password', $user->fresh()->password));
         $this->assertSame(1, StudentEnrollment::count());
         $this->assertDatabaseCount('program_term_requirements', 14);

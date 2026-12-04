@@ -11,7 +11,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-#[Fillable(['host_establishment_id', 'academic_term_id', 'title', 'description', 'tasks', 'capacity', 'status', 'starts_on', 'ends_on'])]
+#[Fillable(['host_establishment_id', 'academic_term_id', 'title', 'description', 'tasks', 'qualifications', 'min_year_level', 'requires_cleared_requirements', 'capacity', 'status', 'starts_on', 'ends_on'])]
 class Opportunity extends Model
 {
     /** @return HasMany<OpportunityInterest, $this> */
@@ -27,6 +27,8 @@ class Opportunity extends Model
     {
         return [
             'capacity' => 'integer',
+            'min_year_level' => 'integer',
+            'requires_cleared_requirements' => 'boolean',
             'status' => OpportunityStatus::class,
             'starts_on' => 'immutable_date',
             'ends_on' => 'immutable_date',

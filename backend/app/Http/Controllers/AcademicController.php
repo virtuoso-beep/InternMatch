@@ -7,14 +7,67 @@ use App\Enums\Role;
 use App\Models\AcademicTerm;
 use App\Models\Competency;
 use App\Models\Program;
+use App\Models\ProgramTerm;
+use App\Models\StudentEnrollment;
 use App\Services\Audit;
 use App\Services\EnrollmentProvisioning;
 use App\Services\HostAccess;
+use App\Services\PlacementAccess;
+use App\Services\StudentAccess;
+use App\Support\AcademicCalendar;
+use App\Support\SyntheticData;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class AcademicController extends Controller
 {
+    /**
+     * The batches (academic terms) a dashboard can show, newest first, with the one it opens on: the current term.
+     * Test terms are listed only while "Include test data" is on. Supervisors see the terms of their own interns.
+     */
+    public function batches(Request $request)
+    {
+        $user = $request->user();
+        $terms = AcademicTerm::query()->whereNull('archived_at')
+            ->when(SyntheticData::excluded($request), fn ($query) => $query->where('is_synthetic', false))
+            ->when($user->role === Role::Supervisor, fn ($query) => $query->whereIn('id', ProgramTerm::query()
+                ->whereIn('id', StudentEnrollment::query()->whereHas('placements', fn ($p) => $p->whereIn('id', PlacementAccess::query($user)->select('id')))->select('program_term_id'))
+                ->select('academic_term_id')))
+            ->orderByDesc('starts_on')->get();
+        // ?closed=1: only the terms that are over (History), grouped by term on list pages.
+        if ($request->boolean('closed')) {
+            $terms = $terms->reject(fn (AcademicTerm $term) => $term->is_active)->values();
+        }
+        $current = AcademicCalendar::current($terms->where('is_synthetic', false)->isNotEmpty() ? $terms->where('is_synthetic', false) : $terms);
+        // Students per batch that this person can see, real and test apart, so the page can tell an empty batch
+        // and move to one with test data when "Include test data" is turned on.
+        $visible = $user->role === Role::Supervisor
+            ? StudentEnrollment::query()->whereHas('placements', fn ($p) => $p->whereIn('id', PlacementAccess::query($user)->select('id')))
+            : StudentAccess::enrollments($user);
+        $counts = $visible->join('program_terms as batch_pt', 'batch_pt.id', '=', 'student_enrollments.program_term_id')
+            ->whereIn('batch_pt.academic_term_id', $terms->modelKeys())
+            ->selectRaw('batch_pt.academic_term_id as term, student_enrollments.is_synthetic as test, COUNT(*) as n')
+            ->groupBy('batch_pt.academic_term_id', 'student_enrollments.is_synthetic')->get();
+        $count = fn (int $term, bool $test) => (int) ($counts->first(fn ($r) => (int) $r->term === $term && (bool) $r->test === $test)?->n ?? 0);
+
+        return response()->json([
+            'current_id' => $current?->id,
+            // Official holidays (not internship days), for date calculations on the pages.
+            'holidays' => config('internmatch.holidays', []),
+            'data' => $terms->map(fn (AcademicTerm $term) => [
+                'id' => $term->id,
+                'label' => AcademicCalendar::label($term),
+                'label_with_dates' => AcademicCalendar::label($term, true),
+                'starts_on' => $term->starts_on?->toDateString(),
+                'ends_on' => $term->ends_on?->toDateString(),
+                'is_open' => (bool) $term->is_active,
+                'is_synthetic' => (bool) $term->is_synthetic,
+                'students' => $count($term->id, false),
+                'test_students' => $count($term->id, true),
+            ])->values(),
+        ], headers: ['Cache-Control' => 'no-store']);
+    }
+
     public function reference(Request $request)
     {
         $programs = Program::where('is_active', true);
@@ -23,8 +76,8 @@ class AcademicController extends Controller
         }
 
         return response()->json([
-            'hosts' => HostAccess::query($request->user())->orderBy('name')->get(['id', 'name']),
-            'programs' => $programs->orderBy('code')->get(['id', 'code', 'name', 'required_ojt_hours']),
+            'hosts' => SyntheticData::hide($request, HostAccess::query($request->user()), 'host_establishments.is_synthetic')->orderBy('name')->get(['id', 'name']),
+            'programs' => $programs->orderByRaw(Program::DISPLAY_ORDER)->get(['id', 'code', 'name', 'required_ojt_hours']),
             'terms' => AcademicTerm::where('is_active', true)->whereNull('archived_at')->orderByDesc('starts_on')->get(),
             'competencies' => Competency::where('is_active', true)->orderBy('name')->get(['id', 'name']),
         ]);

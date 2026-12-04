@@ -25,7 +25,7 @@ class ReportTest extends TestCase
     public function test_all_report_kinds_match_source_data_and_snapshots_remain_frozen(): void
     {
         $e = StudentEnrollment::factory()->create();
-        $e->student->user->update(['name' => '=Unsafe formula name']);
+        $e->student->user->update(['name' => '=Unsafe Formula Name']);
         $e->programTerm->program->update(['required_ojt_hours' => 486]);
         $coordinator = User::factory()->withRole(Role::Coordinator)->create();
         $coordinator->programs()->attach($e->programTerm->program_id);
@@ -49,9 +49,9 @@ class ReportTest extends TestCase
         $this->assertSame('Frozen host', $reports['recommendation']['payload']['rows'][0][2]);
         $this->assertSame(1, $reports['summary']['payload']['rows'][0][3]);
         $e->student->user->update(['name' => 'Changed name']);
-        $this->getJson('/api/v1/reports/'.$reports['progress']['id'])->assertJsonPath('data.payload.rows.0.1', '=Unsafe formula name');
+        $this->getJson('/api/v1/reports/'.$reports['progress']['id'])->assertJsonPath('data.payload.rows.0.1', '=Unsafe Formula Name');
         $csv = $this->get('/api/v1/reports/'.$reports['progress']['id'].'/download')->assertOk()->streamedContent();
-        $this->assertStringContainsString("'=Unsafe formula name", $csv);
+        $this->assertStringContainsString("'=Unsafe Formula Name", $csv);
         // FR-22 XLSX: same snapshot; text is an explicit string cell, never a formula.
         $xlsx = $this->get('/api/v1/reports/'.$reports['progress']['id'].'/download?format=xlsx')->assertOk()->streamedContent();
         $path = tempnam(sys_get_temp_dir(), 'report');
@@ -59,7 +59,7 @@ class ReportTest extends TestCase
             file_put_contents($path, $xlsx);
             $book = IOFactory::load($path);
             $cell = $book->getSheet(0)->getCell('B2');
-            $this->assertSame('=Unsafe formula name', $cell->getValue());
+            $this->assertSame('=Unsafe Formula Name', $cell->getValue());
             $this->assertSame(DataType::TYPE_STRING, $cell->getDataType());
             $this->assertSame('Export details', $book->getSheet(1)->getTitle());
             $book->disconnectWorksheets();

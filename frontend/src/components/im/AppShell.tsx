@@ -12,7 +12,6 @@ import {
   ChartColumn,
   ChevronDown,
   ChevronsLeft,
-  ChevronsRight,
   Circle,
   ClipboardCheck,
   ClipboardList,
@@ -45,17 +44,23 @@ import {
   Users,
   X,
   type LucideIcon,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ROLES, type RoleKey } from "@/lib/internmatch";
-import { api, logout } from "@/lib/api";
+import { api, logout, preload, watchApiActivity } from "@/lib/api";
+import { prefetchList } from "@/lib/listQuery";
 import { applyTheme, readThemePreference, type ThemePreference } from "@/lib/theme";
 import { ConfirmDialog, cx } from "./ui";
 import { ChangePasswordModal } from "./ChangePassword";
 // Small optimized copy of the seal (the original asset is 868 KB).
 const sealUrl = "/images/brand/umtc-seal-128.webp";
 import { SessionGuard, useSessionUser } from "./SessionGuard";
+import { useIncludeSynthetic } from "./useIncludeSynthetic";
+import { SYNTHETIC_ROLES } from "@/lib/synthetic";
 import type { NotificationPage } from "./NotificationList";
+import { notificationLink, openNotification } from "@/lib/notificationLink";
 import { ChatWorkspace } from "./ChatWorkspace";
 
 /** Icon per navigation section (same section key means the same kind of page in every role). */
@@ -68,6 +73,7 @@ const SECTION_ICONS: Record<string, LucideIcon> = {
   requirements: FileCheck2,
   map: MapPinned,
   approvals: ClipboardCheck,
+  "dean-approvals": ClipboardCheck,
   students: GraduationCap,
   hosts: Building2,
   moa: FileSignature,
@@ -107,6 +113,9 @@ export function AppShell({ role }: { role: RoleKey }) {
 
 function AuthenticatedShell({ role }: { role: RoleKey }) {
   const user = useSessionUser();
+  // One "Include test data" switch for every page (coordinator, dean, admin); see useIncludeSynthetic.
+  const [testData, setTestData] = useIncludeSynthetic();
+  const canSeeTestData = SYNTHETIC_ROLES.includes(user.role);
   const cfg = ROLES[role];
   const programLabel = user.program_label ?? "No program assigned";
   const navigate = useNavigate();
@@ -119,7 +128,8 @@ function AuthenticatedShell({ role }: { role: RoleKey }) {
     display_timezone: "Asia/Manila",
   });
   const [chatOpen, setChatOpen] = useState(false);
-  const canChat = ["student", "coordinator", "supervisor"].includes(role);
+  const [chatBig, setChatBig] = useState(false);
+  const canChat = ["student", "coordinator", "supervisor", "dean"].includes(role);
   const [menu, setMenu] = useState<"none" | "bell" | "user" | "theme">("none");
   const [notifications, setNotifications] = useState<NotificationPage | null>(null);
   const [notificationError, setNotificationError] = useState("");
@@ -271,14 +281,15 @@ function AuthenticatedShell({ role }: { role: RoleKey }) {
     >
       {cfg.nav.map((group) => (
         <div key={group.group}>
-          {rail ? (
-            <div
-              aria-hidden="true"
-              className="mx-2 mb-2 border-t border-[#d2e3fc] first:hidden dark:border-border"
-            />
-          ) : (
-            <p className="mb-1.5 px-3 text-xs font-semibold text-muted-foreground">{group.group}</p>
-          )}
+          <p
+            aria-hidden={rail}
+            className={cx(
+              "mb-1.5 h-4 overflow-hidden px-3 text-xs font-semibold whitespace-nowrap text-muted-foreground transition-opacity duration-300 ease-in-out",
+              rail && "opacity-0",
+            )}
+          >
+            {group.group}
+          </p>
           <ul className="space-y-0.5">
             {group.items.map((item) => {
               const Icon = SECTION_ICONS[item.section] ?? Circle;
@@ -289,9 +300,10 @@ function AuthenticatedShell({ role }: { role: RoleKey }) {
                     to={target(item.section)}
                     aria-current={active ? "page" : undefined}
                     aria-label={rail ? item.label : undefined}
+                    onMouseEnter={() => preloadSection(item.section, user.role)}
+                    onFocus={() => preloadSection(item.section, user.role)}
                     className={cx(
-                      "flex items-center gap-3 rounded-lg text-sm transition-colors duration-150",
-                      rail ? "justify-center px-0 py-2.5" : "px-3 py-2",
+                      "flex items-center gap-3 overflow-hidden rounded-lg px-[15px] py-2 text-sm transition-colors duration-200 ease-in-out",
                       active
                         ? rail
                           ? "bg-[#d2e3fc] font-semibold text-[#17385e] dark:bg-brand-soft dark:text-brand"
@@ -302,7 +314,14 @@ function AuthenticatedShell({ role }: { role: RoleKey }) {
                     )}
                   >
                     <Icon size={18} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
-                    {!rail && <span className="truncate">{item.label}</span>}
+                    <span
+                      className={cx(
+                        "truncate whitespace-nowrap transition-opacity duration-300 ease-in-out",
+                        rail && "opacity-0",
+                      )}
+                    >
+                      {item.label}
+                    </span>
                   </Link>
                   {rail && (
                     <span
@@ -321,21 +340,41 @@ function AuthenticatedShell({ role }: { role: RoleKey }) {
     </nav>
   );
 
-  const brandBlock = (rail: boolean) => (
+  const brandBlock = (rail: boolean, onBar = false) => (
     <Link
       to={cfg.base}
-      className={cx("flex items-center gap-3 rounded-lg", rail && "justify-center")}
+      className="flex min-w-0 items-center gap-3 overflow-hidden rounded-lg"
       title={branding.institution}
     >
-      <img src={sealUrl} alt="UM Tagum College seal" className="size-9 shrink-0" />
-      {!rail && (
-        <span className="min-w-0">
-          <span className="block truncate text-base font-semibold text-brand">
-            {branding.system_name}
-          </span>
-          <span className="block truncate text-xs text-muted-foreground">{cfg.title}</span>
+      <img
+        src={sealUrl}
+        alt="UM Tagum College seal"
+        className={cx("size-9 shrink-0", onBar && "rounded-full bg-white/95 p-0.5")}
+      />
+      <span
+        aria-hidden={rail}
+        className={cx(
+          "min-w-0 whitespace-nowrap transition-opacity duration-300 ease-in-out",
+          rail && "opacity-0",
+        )}
+      >
+        <span
+          className={cx(
+            "block truncate text-base font-semibold",
+            onBar ? "text-header-foreground" : "text-brand",
+          )}
+        >
+          {branding.system_name}
         </span>
-      )}
+        <span
+          className={cx(
+            "block truncate text-xs",
+            onBar ? "text-header-foreground/75" : "text-muted-foreground",
+          )}
+        >
+          {cfg.title}
+        </span>
+      </span>
     </Link>
   );
 
@@ -351,17 +390,12 @@ function AuthenticatedShell({ role }: { role: RoleKey }) {
       {/* Desktop sidebar */}
       <aside
         className={cx(
-          "fixed inset-y-0 left-0 z-30 hidden flex-col border-r border-border transition-[width] duration-200 lg:flex",
+          "fixed inset-y-0 left-0 z-30 hidden flex-col overflow-hidden shadow-[inset_-1px_0_0_var(--color-border)] transition-[width,background-color] duration-300 ease-in-out lg:flex",
           collapsed ? "w-[4.5rem] bg-[#e8eff8] dark:bg-card" : "w-64 bg-card",
         )}
       >
-        <div
-          className={cx(
-            "flex h-16 items-center border-b border-border",
-            collapsed ? "justify-center px-2" : "px-4",
-          )}
-        >
-          {brandBlock(collapsed)}
+        <div className="flex h-16 shrink-0 items-center bg-header px-[18px]">
+          {brandBlock(collapsed, true)}
         </div>
         {navigation(collapsed)}
         <div className="border-t border-border p-3">
@@ -370,19 +404,24 @@ function AuthenticatedShell({ role }: { role: RoleKey }) {
             onClick={toggleCollapsed}
             aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}
             title={collapsed ? "Expand navigation" : "Collapse navigation"}
-            className={cx(
-              "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
-              collapsed && "justify-center px-0",
-            )}
+            className="flex w-full items-center gap-3 overflow-hidden rounded-lg px-[15px] py-2 text-sm text-muted-foreground transition-colors duration-200 hover:bg-muted hover:text-foreground"
           >
-            {collapsed ? (
-              <ChevronsRight size={18} aria-hidden="true" />
-            ) : (
-              <>
-                <ChevronsLeft size={18} aria-hidden="true" />
-                Collapse
-              </>
-            )}
+            <ChevronsLeft
+              size={18}
+              aria-hidden="true"
+              className={cx(
+                "shrink-0 transition-transform duration-300 ease-in-out",
+                collapsed && "rotate-180",
+              )}
+            />
+            <span
+              className={cx(
+                "whitespace-nowrap transition-opacity duration-300 ease-in-out",
+                collapsed && "opacity-0",
+              )}
+            >
+              Collapse
+            </span>
           </button>
         </div>
       </aside>
@@ -420,7 +459,7 @@ function AuthenticatedShell({ role }: { role: RoleKey }) {
 
       <div
         className={cx(
-          "flex min-h-screen flex-col transition-[padding] duration-200",
+          "flex min-h-screen flex-col transition-[padding] duration-300 ease-in-out",
           collapsed ? "lg:pl-[4.5rem]" : "lg:pl-64",
         )}
       >
@@ -460,6 +499,38 @@ function AuthenticatedShell({ role }: { role: RoleKey }) {
           </nav>
 
           <div ref={barRef} className="relative flex items-center gap-1">
+            {/* Dashboards carry their own Batch and test-data controls in the page header. */}
+            {canSeeTestData && pathname.replace(/\/+$/, "") !== `/${role}` && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={testData}
+                title={
+                  testData
+                    ? "Test data is shown on every page. Click to hide it everywhere."
+                    : "Test data is hidden on every page. Click to show it everywhere."
+                }
+                onClick={() => setTestData(!testData)}
+                // Quiet on purpose: same look on or off, only the small switch moves.
+                className="mr-1 hidden h-8 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium text-header-foreground/60 transition-colors hover:bg-white/10 hover:text-header-foreground/90 sm:inline-flex"
+              >
+                <span
+                  aria-hidden="true"
+                  className={cx(
+                    "relative h-3.5 w-6 rounded-full transition-colors duration-200",
+                    testData ? "bg-white/40" : "bg-white/15",
+                  )}
+                >
+                  <span
+                    className={cx(
+                      "absolute top-0.5 size-2.5 rounded-full bg-white/90 transition-[left] duration-200",
+                      testData ? "left-3" : "left-0.5",
+                    )}
+                  />
+                </span>
+                Test data
+              </button>
+            )}
             <div className="relative">
               <button
                 type="button"
@@ -565,9 +636,20 @@ function AuthenticatedShell({ role }: { role: RoleKey }) {
                     {notifications?.data.slice(0, 5).map((item) => (
                       <li
                         key={item.id}
-                        className={cx("px-4 py-3 text-sm", !item.read_at && "bg-brand-soft/50")}
+                        className={cx("text-sm", !item.read_at && "bg-brand-soft/50")}
                       >
-                        <div className="flex items-start gap-2">
+                        {/* Click: marked read, and the page it is about opens. */}
+                        <button
+                          type="button"
+                          className="flex w-full items-start gap-2 px-4 py-3 text-left hover:bg-muted"
+                          onClick={() => {
+                            setMenu("none");
+                            void openNotification(user.role, item).then(() => {
+                              if (!notificationLink(user.role, item.data))
+                                window.location.assign(target("notifications"));
+                            });
+                          }}
+                        >
                           {!item.read_at && (
                             <span
                               aria-label="Unread"
@@ -585,7 +667,7 @@ function AuthenticatedShell({ role }: { role: RoleKey }) {
                               })}
                             </p>
                           </div>
-                        </div>
+                        </button>
                       </li>
                     ))}
                   </ul>
@@ -684,10 +766,12 @@ function AuthenticatedShell({ role }: { role: RoleKey }) {
           </div>
         </header>
 
+        <ActivityBar />
         <main
+          key={pathname}
           id="main-content"
           tabIndex={-1}
-          className="mx-auto w-full max-w-[1400px] min-w-0 flex-1 px-4 py-6 outline-none sm:px-6 lg:px-8 lg:py-8"
+          className="im-page-in mx-auto w-full max-w-[1400px] min-w-0 flex-1 px-4 py-6 outline-none sm:px-6 lg:px-8 lg:py-8"
         >
           {/* Local development only (or a staging copy built with VITE_PREVIEW_NOTICE=1); never on the live site. */}
           {(import.meta.env.DEV || import.meta.env["VITE_PREVIEW_NOTICE"] === "1") && (
@@ -696,7 +780,10 @@ function AuthenticatedShell({ role }: { role: RoleKey }) {
               and final user acceptance are pending.
             </p>
           )}
-          <Outlet />
+          {/* Switching Test data on or off reloads the page's records at once (no browser refresh needed). */}
+          <div key={testData ? "test-data" : "real-data"} className="contents">
+            <Outlet />
+          </div>
         </main>
       </div>
 
@@ -716,7 +803,12 @@ function AuthenticatedShell({ role }: { role: RoleKey }) {
           role="dialog"
           aria-modal="false"
           aria-label="Chat"
-          className="fixed right-3 bottom-3 z-50 flex max-h-[calc(100dvh-5rem)] w-[min(400px,calc(100vw-24px))] flex-col overflow-hidden rounded-2xl border border-blue-100 bg-white shadow-2xl animate-in fade-in-0 slide-in-from-bottom-2 duration-150 dark:border-border dark:bg-popover dark:text-popover-foreground"
+          className={cx(
+            "fixed right-3 bottom-3 z-50 flex flex-col overflow-hidden rounded-2xl border border-blue-100 bg-white shadow-2xl animate-in fade-in-0 slide-in-from-bottom-2 duration-150 dark:border-border dark:bg-popover dark:text-popover-foreground",
+            chatBig
+              ? "h-[calc(100dvh-5rem)] w-[min(1100px,calc(100vw-24px))]"
+              : "h-[min(640px,calc(100dvh-5rem))] w-[min(420px,calc(100vw-24px))]",
+          )}
         >
           <header className="flex items-center justify-between border-b border-border px-4 py-3">
             <div>
@@ -725,21 +817,97 @@ function AuthenticatedShell({ role }: { role: RoleKey }) {
                 InternMatch messages
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setChatOpen(false)}
-              aria-label="Close chat"
-              title="Close chat"
-              className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-            >
-              <X size={18} aria-hidden="true" />
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setChatBig((v) => !v)}
+                aria-label={chatBig ? "Make the chat smaller" : "Enlarge the chat"}
+                title={chatBig ? "Smaller" : "Enlarge"}
+                className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                {chatBig ? (
+                  <Minimize2 size={17} aria-hidden="true" />
+                ) : (
+                  <Maximize2 size={17} aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setChatOpen(false)}
+                aria-label="Close chat"
+                title="Close chat"
+                className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+            </div>
           </header>
-          <div className="min-h-0 flex-1 overflow-y-auto p-3">
-            <ChatWorkspace compact />
+          <div className="min-h-0 flex-1 p-2">
+            <ChatWorkspace compact={!chatBig} />
           </div>
         </aside>
       )}
+    </div>
+  );
+}
+
+/**
+ * What each sidebar page loads first. Resting the pointer on a link fetches it in the background, so the page
+ * usually opens with its data already there.
+ */
+const SECTION_DATA: Record<string, string[]> = {
+  "": ["/dashboard", "/program-analytics"],
+  recommendations: ["/recommendation-reviews?page=1"],
+  approvals: ["/allocation"],
+  students: ["/enrollments"],
+  hosts: ["/hosts?page=1", "/placement-reference"],
+  moa: ["/moas?page=1", "/placement-reference"],
+  opportunities: ["/opportunities?page=1", "/placement-reference"],
+  "monitoring-settings": ["/program-monitoring"],
+};
+function preloadSection(section: string, role: string) {
+  // These are the coordinator's pages; other roles' pages with the same names load their own data.
+  if (role !== "coordinator") return;
+  if (section === "requirements") {
+    prefetchList("/requirement-tracking?page=1");
+    return;
+  }
+  for (const path of SECTION_DATA[section] ?? []) preload(path);
+}
+
+/** A thin bar across the very top while the page is waiting for the server. It never moves the layout. */
+function ActivityBar() {
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = watchApiActivity((count) => {
+      clearTimeout(timer);
+      // Quick answers show nothing; only a wait longer than a moment shows the bar.
+      if (count > 0)
+        timer = setTimeout(() => {
+          setBusy(true);
+          // Lists under a toolbar fade a little while new results load (see .im-toolbar in styles.css).
+          document.body.dataset["loading"] = "";
+        }, 150);
+      else {
+        setBusy(false);
+        delete document.body.dataset["loading"];
+      }
+    });
+    return () => {
+      clearTimeout(timer);
+      stop();
+    };
+  }, []);
+  return (
+    <div
+      aria-hidden="true"
+      className={cx(
+        "pointer-events-none fixed inset-x-0 top-0 z-[60] h-0.5 overflow-hidden transition-opacity duration-300",
+        busy ? "opacity-100" : "opacity-0",
+      )}
+    >
+      <div className="im-activity h-full w-1/3 bg-amber-300" />
     </div>
   );
 }

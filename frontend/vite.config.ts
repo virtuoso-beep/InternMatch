@@ -19,6 +19,11 @@ export default defineConfig({
           changeOrigin: true,
         },
       },
+      // Prepare the app's code as soon as the server starts, so the first page load after a restart is as fast
+      // as a reload (otherwise each of the ~240 files is prepared only when a browser first asks for it).
+      warmup: {
+        clientFiles: ["./src/routes/**/*.tsx", "./src/pages/*.tsx", "./src/components/im/*.tsx"],
+      },
       watch: {
         // Polling is required for Vite HMR to detect file changes inside Docker on Windows.
         // Without this, inotify events from the Windows filesystem never reach the Linux container.

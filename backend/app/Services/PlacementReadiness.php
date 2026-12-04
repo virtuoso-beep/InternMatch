@@ -10,6 +10,7 @@ use App\Models\ProgramTermRequirement;
 use App\Models\RequirementSubmission;
 use App\Models\StudentEnrollment;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Why an enrollment cannot be allocated yet. The batch methods load requirements, submissions, attendance
@@ -22,6 +23,9 @@ class PlacementReadiness
         return $this->reasonsForMany(new Collection([$enrollment]), $exceptPlacementId)[$enrollment->id];
     }
 
+    /** Certified minutes per enrollment from the last reasonsForMany() call (no extra query). */
+    public array $lastMinutes = [];
+
     /** @return array<int, list<string>> reasons keyed by enrollment id */
     public function reasonsForMany(Collection $enrollments, ?int $exceptPlacementId = null): array
     {
@@ -31,11 +35,17 @@ class PlacementReadiness
         $enrollments->loadMissing('programTerm.program');
         $requirements = $this->requirementsFor($enrollments);
         $unmet = $this->unmetFor($enrollments, $requirements);
-        $placed = Placement::query()
-            ->whereIn('student_enrollment_id', $enrollments->modelKeys())
-            ->when($exceptPlacementId, fn ($q) => $q->whereKeyNot($exceptPlacementId))
-            ->whereIn('status', ['pending', 'approved', 'active', 'completed'])
-            ->distinct()->pluck('student_enrollment_id')->flip();
+        // One query for both: does the enrollment already have a placement, and how many hours are certified.
+        $current = "'pending', 'approved', 'active', 'completed'";
+        $facts = DB::table('placements as p')
+            ->leftJoin('time_logs as l', fn ($join) => $join->on('l.placement_id', '=', 'p.id')->where('l.status', 'verified'))
+            ->whereIn('p.student_enrollment_id', $enrollments->modelKeys())
+            ->groupBy('p.student_enrollment_id')
+            ->selectRaw('p.student_enrollment_id as id, MAX(CASE WHEN p.status IN ('.$current.') AND p.id <> ? THEN 1 ELSE 0 END) as placed, COALESCE(SUM(l.credited_minutes), 0) as minutes', [$exceptPlacementId ?? 0])
+            ->get()->keyBy('id');
+        $placed = $facts->filter(fn ($row) => (int) $row->placed === 1);
+        $hoursDone = $facts->map(fn ($row) => (int) $row->minutes)->all();
+        $this->lastMinutes = $hoursDone + $this->lastMinutes;
 
         $result = [];
         foreach ($enrollments as $enrollment) {
@@ -53,6 +63,10 @@ class PlacementReadiness
             if (! $enrollment->academic_eligibility_confirmed || ! $enrollment->eligibility_confirmed_at) {
                 $reasons[] = 'Coordinator academic eligibility confirmation is missing or negative.';
             }
+            $required = (int) $term->program->required_ojt_hours;
+            if ($required > 0 && ($hoursDone[$enrollment->id] ?? 0) >= $required * 60) {
+                $reasons[] = 'The required internship hours are already completed for this enrollment.';
+            }
             if ($placed->has($enrollment->id)) {
                 $reasons[] = 'Enrollment already has a current or completed placement.';
             }
@@ -68,6 +82,24 @@ class PlacementReadiness
         return $result;
     }
 
+    /**
+     * Certified (supervisor-verified) minutes per enrollment, across all of its placements.
+     *
+     * @param  list<int>  $enrollmentIds
+     * @return array<int, int>
+     */
+    public static function certifiedMinutes(array $enrollmentIds): array
+    {
+        if ($enrollmentIds === []) {
+            return [];
+        }
+
+        return DB::table('time_logs as l')->join('placements as p', 'p.id', '=', 'l.placement_id')
+            ->whereIn('p.student_enrollment_id', $enrollmentIds)->where('l.status', 'verified')
+            ->groupBy('p.student_enrollment_id')->selectRaw('p.student_enrollment_id as id, SUM(COALESCE(l.credited_minutes, 0)) as minutes')
+            ->pluck('minutes', 'id')->map(fn ($m) => (int) $m)->all();
+    }
+
     /** Names of required pre-deployment requirements that are not yet approved or attended. */
     public function unmetRequirements(StudentEnrollment $enrollment): array
     {
@@ -80,12 +112,25 @@ class PlacementReadiness
         return $enrollments->isEmpty() ? [] : $this->unmetFor($enrollments, $this->requirementsFor($enrollments));
     }
 
-    /** Required pre-deployment requirements grouped by program term, in id order. */
-    private function requirementsFor(Collection $enrollments): \Illuminate\Support\Collection
+    /**
+     * Every required requirement (also those due during the internship, such as the weekly accomplishment report)
+     * that is not approved yet: an internship can only be marked Completed when this list is empty.
+     *
+     * @return list<string>
+     */
+    public function unmetForCompletion(StudentEnrollment $enrollment): array
+    {
+        $enrollments = new Collection([$enrollment]);
+
+        return $this->unmetFor($enrollments, $this->requirementsFor($enrollments, false))[$enrollment->id];
+    }
+
+    /** Required requirements (by default only those due before deployment) grouped by program term, in id order. */
+    private function requirementsFor(Collection $enrollments, bool $beforeDeploymentOnly = true): \Illuminate\Support\Collection
     {
         return ProgramTermRequirement::query()
             ->whereIn('program_term_id', $enrollments->pluck('program_term_id')->unique()->values())
-            ->where('is_required', true)->where('required_before_deployment', true)
+            ->where('is_required', true)->when($beforeDeploymentOnly, fn ($query) => $query->where('required_before_deployment', true))
             ->with('requirementType')->orderBy('id')->get()
             ->groupBy('program_term_id');
     }
@@ -104,14 +149,20 @@ class PlacementReadiness
                 $latest[$submission->student_enrollment_id.':'.$submission->program_term_requirement_id] = $submission->status;
             });
 
+        // The endorsement letter is uploaded by the coordinator for a group, not submitted by the student.
+        $endorsed = $requirements->flatten()->contains(fn ($r) => (bool) $r->requirementType->coordinator_provided)
+            ? Endorsements::receivedOn($ids) : [];
+
         $unmet = [];
         foreach ($enrollments as $enrollment) {
             $unmet[$enrollment->id] = [];
             foreach ($requirements->get($enrollment->program_term_id, collect()) as $requirement) {
                 $key = $enrollment->id.':'.$requirement->id;
-                $complete = $requirement->requirementType->kind === 'event'
-                    ? isset($attended[$key])
-                    : ($latest[$key] ?? null) === SubmissionStatus::Approved;
+                $complete = match (true) {
+                    (bool) $requirement->requirementType->coordinator_provided => isset($endorsed[$enrollment->id]),
+                    $requirement->requirementType->kind === 'event' => isset($attended[$key]),
+                    default => ($latest[$key] ?? null) === SubmissionStatus::Approved,
+                };
                 if (! $complete) {
                     $unmet[$enrollment->id][] = $requirement->requirementType->name;
                 }

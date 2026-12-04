@@ -1,3 +1,4 @@
+import { Paged } from "./Paged";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { Button, Card, CardTitle, formatDateTime, formatStatus } from "./ui";
@@ -54,13 +55,6 @@ export function BackupHistory() {
         import and document extraction into an isolated environment; it does not certify full
         application recovery.
       </p>
-      <Button
-        variant="outline"
-        disabled={!data && !error}
-        onClick={() => setRevision((value) => value + 1)}
-      >
-        Refresh backup history
-      </Button>
       {error && <p role="alert">{error}</p>}
       {!data && !error && <p role="status">Loading backup history…</p>}
       {data && (
@@ -68,33 +62,37 @@ export function BackupHistory() {
           <p className="my-3 text-sm">
             Showing {data.data.length} of {data.total} recorded backups.
           </p>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr>
-                  {["Created", "Status", "Archive size", "Recovery drill"].map((label) => (
-                    <th className="p-2" key={label}>
-                      {label}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {data.data.map((item) => (
-                  <tr className="border-t" key={item.id}>
-                    <td className="p-2" title={item.created_at ?? undefined}>
-                      {item.created_at ? formatDateTime(item.created_at) : "Unknown"}
-                    </td>
-                    <td className="p-2">{formatStatus(item.status)}</td>
-                    <td className="p-2">{(item.bytes / 1048576).toFixed(2)} MB</td>
-                    <td className="p-2">
-                      {item.verified_at ? `Verified ${item.verified_at}` : "Not verified"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <Paged items={data.data} noun="backups">
+            {(shown) => (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead>
+                    <tr>
+                      {["Created", "Status", "Archive size", "Recovery drill"].map((label) => (
+                        <th className="p-2" key={label}>
+                          {label}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shown.map((item) => (
+                      <tr className="border-t" key={item.id}>
+                        <td className="p-2" title={item.created_at ?? undefined}>
+                          {item.created_at ? formatDateTime(item.created_at) : "Unknown"}
+                        </td>
+                        <td className="p-2">{formatStatus(item.status)}</td>
+                        <td className="p-2">{(item.bytes / 1048576).toFixed(2)} MB</td>
+                        <td className="p-2">
+                          {item.verified_at ? `Verified ${item.verified_at}` : "Not verified"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Paged>
         </>
       )}
     </Card>

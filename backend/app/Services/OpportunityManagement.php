@@ -34,6 +34,8 @@ class OpportunityManagement
             'title' => ['required', 'string', 'max:255'], 'description' => ['required', 'string', 'max:10000'],
             'tasks' => ['required', 'string', 'max:10000'], 'status' => ['required', Rule::in(['draft', 'published', 'closed'])],
             'starts_on' => ['nullable', 'date'], 'ends_on' => ['nullable', 'date', 'after_or_equal:starts_on'],
+            'qualifications' => ['sometimes', 'nullable', 'string', 'max:2000'], 'min_year_level' => ['sometimes', 'nullable', 'integer', 'between:1,10'],
+            'requires_cleared_requirements' => ['sometimes', 'boolean'],
             'programs' => ['required', 'array', 'min:1', 'max:100'],
             'programs.*.program_id' => ['required', 'integer', 'distinct', 'exists:programs,id'],
             'programs.*.capacity' => ['required', 'integer', 'min:0', 'max:100000'],

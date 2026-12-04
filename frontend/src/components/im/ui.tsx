@@ -8,8 +8,9 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { X } from "lucide-react";
+import { CalendarDays, Search, X } from "lucide-react";
 import type { FormError } from "./formUtils";
+import { api } from "@/lib/api";
 import { statusTone as sharedStatusTone, type Tone as SharedTone } from "@/lib/status";
 
 export function cx(...parts: Array<string | false | null | undefined>) {
@@ -30,30 +31,54 @@ export function PageHeader({
   title,
   subtitle,
   action,
+  aside,
   headingLevel = 1,
 }: {
   title: string;
   subtitle?: string;
   action?: ReactNode;
+  /** Under the subtitle, on the left: the current semester (or the History term dropdown). */
+  aside?: ReactNode;
   headingLevel?: 1 | 2;
 }) {
   const Heading = headingLevel === 1 ? "h1" : "h2";
+  const heading = (
+    <div className="max-w-3xl min-w-0">
+      <Heading
+        className={cx(
+          "font-semibold tracking-tight text-foreground",
+          headingLevel === 1 ? "text-2xl" : "text-lg",
+        )}
+      >
+        {title}
+      </Heading>
+      {subtitle && (
+        <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{subtitle}</p>
+      )}
+    </div>
+  );
+  // With a semester (or batch) to show: title on top, then ONE row with the semester on the left and the
+  // buttons on the right, centred on the same line.
+  if (aside) {
+    return (
+      <div className="mb-6 space-y-3">
+        {heading}
+        {/* Same line from tablet width up: the semester keeps its size, only the buttons wrap (on the right). */}
+        <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between md:gap-6">
+          <div className="flex min-h-10 shrink-0 items-center">{aside}</div>
+          {action && (
+            <div className="flex min-w-0 flex-wrap items-center gap-2 md:justify-end">{action}</div>
+          )}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
-      <div className="max-w-3xl min-w-0">
-        <Heading
-          className={cx(
-            "font-semibold tracking-tight text-foreground",
-            headingLevel === 1 ? "text-2xl" : "text-lg",
-          )}
-        >
-          {title}
-        </Heading>
-        {subtitle && (
-          <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{subtitle}</p>
-        )}
-      </div>
-      {action && <div className="flex flex-wrap items-center gap-2">{action}</div>}
+      {heading}
+      {action && (
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">{action}</div>
+      )}
     </div>
   );
 }
@@ -67,6 +92,7 @@ export function Card({
 }) {
   return (
     <div
+      data-card
       className={cx(
         "min-w-0 rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xs",
         className,
@@ -79,7 +105,7 @@ export function Card({
 
 export function CardTitle({ children, right }: { children: ReactNode; right?: ReactNode }) {
   return (
-    <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+    <div data-card-title className="mb-4 flex flex-wrap items-center justify-between gap-3">
       <h2 className="text-base font-semibold text-foreground">{children}</h2>
       {right}
     </div>
@@ -229,12 +255,13 @@ export function Button({
   );
 }
 
-export type ModalSize = "sm" | "md" | "lg";
-/** Small 400 px (confirmations), medium 560 px (normal forms), large 880 px (long forms, details). */
+export type ModalSize = "sm" | "md" | "lg" | "xl";
+/** Small 400 px (confirmations), medium 560 px (forms), large 880 px (details), extra large 1200 px (document review). */
 const MODAL_WIDTH: Record<ModalSize, string> = {
   sm: "sm:max-w-[400px]",
   md: "sm:max-w-[560px]",
   lg: "sm:max-w-[880px]",
+  xl: "sm:max-w-[1200px]",
 };
 const FOCUSABLE =
   'a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
@@ -322,6 +349,9 @@ export function Modal({
     const onKey = (event: KeyboardEvent) => {
       const root = panel.current;
       if (!root) return;
+      // When a window opens on top of another, keys belong to the top one only.
+      const open = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+      if (open[open.length - 1] !== root) return;
       if (event.key === "Escape") {
         event.preventDefault();
         if (discarding) setDiscarding(false);
@@ -466,14 +496,7 @@ export function ViewModal({
       description={description}
       size={size}
       closeOnBackdrop
-      footer={
-        <>
-          {actions}
-          <Button variant="outline" onClick={onClose}>
-            Close
-          </Button>
-        </>
-      }
+      footer={actions ? <>{actions}</> : undefined}
     >
       {children}
     </Modal>
@@ -628,6 +651,7 @@ export function FormModal({
   busy = false,
   submitDisabled = false,
   tone = "primary",
+  confirmDiscard = true,
   onSubmit,
   error,
   children,
@@ -642,6 +666,8 @@ export function FormModal({
   busy?: boolean;
   submitDisabled?: boolean;
   tone?: "primary" | "danger";
+  /** False: the X, Esc and Cancel close the window at once, without "Discard changes?". */
+  confirmDiscard?: boolean;
   onSubmit: () => void | Promise<void>;
   error?: FormError | null | undefined;
   children: ReactNode;
@@ -722,7 +748,9 @@ export function FormModal({
       description={description}
       size={size}
       dismissible={!busy}
-      isDirty={() => !!form.current && snapshotForm(form.current) !== baseline.current}
+      isDirty={() =>
+        confirmDiscard && !!form.current && snapshotForm(form.current) !== baseline.current
+      }
       footer={
         <>
           <Button variant="outline" onClick={onClose} disabled={busy}>
@@ -761,6 +789,223 @@ export function FormModal({
         {children}
       </form>
     </Modal>
+  );
+}
+
+/**
+ * The one filter bar for lists (Requirements, Recommendations, Pending Approvals, Internship Progress,
+ * Accounts, Audit log): rounded tabs, each with the number of records it shows across the whole list
+ * (never only the current page). Options are [value, label, count].
+ */
+export function FilterTabs({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: ReadonlyArray<readonly [string, string, number | undefined]>;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div
+      className="inline-flex min-h-9 flex-wrap items-center gap-0.5 rounded-lg bg-muted p-0.5"
+      role="group"
+      aria-label={label}
+    >
+      {options.map(([key, text, count], index) => {
+        // A tab with nothing in it cannot be chosen (the first tab, usually "All", always can).
+        const empty = count === 0 && value !== key && index > 0;
+        return (
+          <button
+            key={key}
+            type="button"
+            aria-pressed={value === key}
+            disabled={empty}
+            title={empty ? "Nothing here" : undefined}
+            onClick={() => onChange(key)}
+            className={cx(
+              "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+              value === key
+                ? "bg-card text-foreground shadow-sm"
+                : empty
+                  ? "cursor-default text-muted-foreground/50"
+                  : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {text}
+            {count !== undefined && (
+              <span className="ml-1 inline-block min-w-[2ch] text-left tabular-nums text-muted-foreground">
+                {count}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Compact control height shared by the list toolbar's search box and dropdowns. */
+export const toolbarControl =
+  "h-9 rounded-lg border border-input bg-card px-3 text-sm text-foreground shadow-xs outline-none transition-colors placeholder:text-muted-foreground focus:border-brand focus:ring-2 focus:ring-brand/20";
+
+/**
+ * The one toolbar above every list: filter tabs and the search box on the first row, extra filters (dropdowns,
+ * switches) on a second row. Compact, and the same on every list page.
+ */
+export function ListToolbar({
+  tabs,
+  search,
+  children,
+}: {
+  tabs?: ReactNode;
+  search?: {
+    value: string;
+    onChange: (value: string) => void;
+    placeholder: string;
+    label?: string;
+  };
+  children?: ReactNode;
+}) {
+  return (
+    <div className="im-toolbar mb-3 flex flex-wrap items-center gap-2">
+      {tabs}
+      {search && (
+        <div className="relative min-w-[14rem] flex-1">
+          <Search
+            size={15}
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground"
+          />
+          <input
+            type="search"
+            aria-label={search.label ?? search.placeholder}
+            placeholder={search.placeholder}
+            className={toolbarControl + " w-full pl-8"}
+            value={search.value}
+            onChange={(e) => search.onChange(e.target.value)}
+          />
+        </div>
+      )}
+      {children && <div className="flex w-full flex-wrap items-center gap-2">{children}</div>}
+    </div>
+  );
+}
+
+/**
+ * Current term or History: lists show the open semester by default; earlier semesters stay available under
+ * History (nothing is deleted). Sends ?period=history to the server.
+ */
+export function PeriodTabs({
+  value,
+  onChange,
+}: {
+  value: "current" | "history";
+  onChange: (value: "current" | "history") => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      {value === "current" && <CurrentTerm />}
+      <FilterTabs
+        label="Semester"
+        options={[
+          ["current", "Current term", undefined],
+          ["history", "History", undefined],
+        ]}
+        value={value}
+        onChange={(next) => onChange(next as "current" | "history")}
+      />
+    </div>
+  );
+}
+
+/** Which semester "current" means on this page, e.g. AY 2026–2027 · 1st Semester · Aug 10 – Dec 19, 2026. */
+export function CurrentTerm() {
+  const current = useCurrentTerm();
+  if (!current) return null;
+  return (
+    <p className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+      <CalendarDays size={14} aria-hidden="true" />
+      <span className="font-medium text-foreground">{current.label}</span>
+      {current.dates && <span>· {current.dates}</span>}
+    </p>
+  );
+}
+
+/** The current semester (the server's rule: the real open term that includes today), for page headers. */
+function useCurrentTerm(): { label: string; dates: string } | null {
+  const [term, setTerm] = useState<{ label: string; dates: string } | null>(null);
+  useEffect(() => {
+    let active = true;
+    api<{
+      data: { id: number; label: string; label_with_dates: string }[];
+      current_id: number | null;
+    }>("/batches")
+      .then((result) => {
+        const found = result.data.find((item) => item.id === result.current_id);
+        if (!active || !found) return;
+        const dates = found.label_with_dates
+          .slice(found.label.length)
+          .trim()
+          .replace(/^·\s*|^\(|\)$/g, "");
+        setTerm({ label: found.label, dates });
+      })
+      .catch(() => {
+        // Without it the tabs still work; only the semester name is not shown.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+  return term;
+}
+
+/** The one pager for lists: "Showing 1-20 of 101 students", then Previous, page number, Next. */
+export function ListPager({
+  page,
+  lastPage,
+  total,
+  perPage,
+  noun,
+  onPage,
+}: {
+  page: number;
+  lastPage: number;
+  total?: number | undefined;
+  perPage?: number | undefined;
+  noun: string;
+  onPage: (page: number) => void;
+}) {
+  if (lastPage <= 1) return null;
+  return (
+    <nav
+      aria-label={`${noun} pages`}
+      className="mt-3 flex flex-wrap items-center justify-between gap-3 text-sm"
+    >
+      <p className="text-muted-foreground">
+        {total !== undefined && perPage
+          ? `Showing ${(page - 1) * perPage + 1}–${Math.min(total, page * perPage)} of ${total} ${noun}`
+          : ""}
+      </p>
+      <div className="flex items-center gap-2">
+        <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => onPage(page - 1)}>
+          Previous
+        </Button>
+        <span aria-live="polite">
+          Page {page} of {lastPage}
+        </span>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={page >= lastPage}
+          onClick={() => onPage(page + 1)}
+        >
+          Next
+        </Button>
+      </div>
+    </nav>
   );
 }
 
@@ -888,7 +1133,8 @@ export function formatDateTime(value: string | null | undefined): string {
 export function formatAction(action: string): string {
   const [area = "", ...rest] = action.split(".");
   const words = (value: string) => value.replaceAll("_", " ");
-  const head = words(area).replace(/^./, (c) => c.toUpperCase());
+  const head =
+    area === "moa" ? "Memorandum of Agreement" : words(area).replace(/^./, (c) => c.toUpperCase());
   return rest.length ? `${head} · ${rest.map(words).join(" · ")}` : head;
 }
 

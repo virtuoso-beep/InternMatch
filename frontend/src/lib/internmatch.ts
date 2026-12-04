@@ -56,9 +56,10 @@ export const ROLES: Record<RoleKey, RoleConfig> = {
         items: [
           { label: "Recommendations", section: "recommendations" },
           { label: "Pending Approvals", section: "approvals" },
+          { label: "Dean Approvals", section: "dean-approvals" },
           { label: "Student Profiles", section: "students" },
           { label: "Host Establishments", section: "hosts" },
-          { label: "Agreements", section: "moa" },
+          { label: "Memorandum of Agreement", section: "moa" },
           { label: "Opportunities", section: "opportunities" },
         ],
       },
@@ -115,7 +116,13 @@ export const ROLES: Record<RoleKey, RoleConfig> = {
     initials: "RV",
     base: "/dean",
     nav: [
-      { group: "Overview", items: [{ label: "Executive Dashboard", section: "" }] },
+      {
+        group: "Overview",
+        items: [
+          { label: "Executive Dashboard", section: "" },
+          { label: "Approvals", section: "approvals" },
+        ],
+      },
       {
         group: "Programs",
         items: [
@@ -158,7 +165,7 @@ export const ROLES: Record<RoleKey, RoleConfig> = {
         items: [
           { label: "Host Establishments", section: "hosts" },
           { label: "Opportunities", section: "opportunities" },
-          { label: "MOA Records", section: "moa" },
+          { label: "Memorandum of Agreement", section: "moa" },
         ],
       },
       {

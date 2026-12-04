@@ -1,21 +1,32 @@
-import { useEffect, useState } from "react";
-import { BookOpen, Briefcase, Building2, CircleCheck, GraduationCap, Users } from "lucide-react";
-import { api } from "@/lib/api";
-import { SERIES_COLORS, TONE_COLOR } from "@/lib/status";
-import { withSynthetic } from "@/lib/synthetic";
-import { AdminLink } from "./AdminWorkspace";
-import { SyntheticToggle } from "./SyntheticToggle";
-import { Button, Card, PageHeader, Pill, formatAction, formatDateTime } from "./ui";
+import { BatchSelect, TestDataSwitch } from "./BatchControls";
+import { forBatch, useBatch } from "./useBatch";
+import { useIncludeSynthetic } from "./useIncludeSynthetic";
+import { useState } from "react";
 import {
-  ActionList,
-  EmptyState,
-  ErrorState,
-  KpiCard,
-  LoadingBlock,
-  SectionHeading,
-  type ActionItem,
-} from "./ds";
-import { BarChartView, ChartCard, DonutChartView } from "./charts";
+  BookOpen,
+  Briefcase,
+  Building2,
+  CalendarX,
+  CircleCheck,
+  GraduationCap,
+  UserX,
+  Users,
+} from "lucide-react";
+import { withSynthetic } from "@/lib/synthetic";
+import { useSessionUser } from "./SessionGuard";
+import { PageHeader, Pill, formatAction, formatDateTime } from "./ui";
+import { ErrorState } from "./ds";
+import {
+  Donut,
+  KpiStrip,
+  Panel,
+  PanelLink,
+  PanelMessage,
+  PanelSkeleton,
+  TaskQueue,
+  type Task,
+} from "./DashboardKit";
+import { greeting, todayLabel, useEndpoint } from "./dashboardUtils";
 
 type Overview = {
   total_users: number;
@@ -28,275 +39,226 @@ type Overview = {
 };
 type SystemStats = { stats: { label: string; value: number }[]; generated_at: string };
 
-const ROLE_LABEL: Record<string, string> = {
-  student: "Students",
-  coordinator: "Coordinators",
-  supervisor: "Supervisors",
-  dean: "Deans",
-  admin: "Administrators",
-};
+const ROLES: [string, string, string][] = [
+  ["student", "Students", "var(--chart-1)"],
+  ["coordinator", "Coordinators", "var(--chart-2)"],
+  ["supervisor", "Supervisors", "var(--chart-3)"],
+  ["dean", "Deans", "var(--chart-4)"],
+  ["admin", "Administrators", "var(--chart-5)"],
+];
 
 /**
  * Administrator overview. Account and program figures come from GET /admin/overview; placement,
  * host and opportunity counts from the system-wide GET /dashboard. Nothing is hard-coded.
  */
 export function AdminOverview() {
-  const [data, setData] = useState<Overview | null>(null);
-  const [system, setSystem] = useState<SystemStats | null>(null);
-  const [error, setError] = useState("");
-  const [systemError, setSystemError] = useState("");
+  const user = useSessionUser();
   const [revision, setRevision] = useState(0);
-  const [includeSynthetic, setIncludeSynthetic] = useState(false);
-  useEffect(() => {
-    let active = true;
-    setError("");
-    api<Overview>(withSynthetic("/admin/overview", includeSynthetic))
-      .then((d) => {
-        if (active) setData(d);
-      })
-      .catch((e: Error) => {
-        if (active) setError(e.message);
-      });
-    return () => {
-      active = false;
-    };
-  }, [revision, includeSynthetic]);
-  useEffect(() => {
-    let active = true;
-    setSystemError("");
-    setSystem(null);
-    api<SystemStats>(withSynthetic("/dashboard", includeSynthetic))
-      .then((d) => {
-        if (active) setSystem(d);
-      })
-      .catch((e: Error) => {
-        if (active) setSystemError(e.message);
-      });
-    return () => {
-      active = false;
-    };
-  }, [revision, includeSynthetic]);
-
+  const [includeSynthetic] = useIncludeSynthetic();
+  const overview = useEndpoint<Overview>(
+    withSynthetic("/admin/overview", includeSynthetic),
+    revision,
+  );
+  // Batch and "Include test data" filter the placement figures together; the batch opens on the current term.
+  const batch = useBatch();
+  const system = useEndpoint<SystemStats>(
+    batch.ready ? forBatch(withSynthetic("/dashboard", includeSynthetic), batch.selected) : null,
+    revision,
+  );
   const retry = () => setRevision((v) => v + 1);
+  const data = overview.data;
   const count = (role: string) => data?.users_by_role.find((r) => r.role === role)?.total ?? 0;
-  const stat = (label: string) => system?.stats.find((x) => x.label === label)?.value ?? null;
+  const stat = (label: string) =>
+    system.data ? (system.data.stats.find((x) => x.label === label)?.value ?? 0) : null;
   const noCoordinator = data?.programs_without_coordinator ?? [];
   const noOpenTerm = !!data && !data.terms.some((t) => t.is_active);
-  const loading = !data && !error;
-  const systemLoading = !system && !systemError;
 
-  const actions: ActionItem[] = [];
+  const tasks: Task[] = [];
   if (noCoordinator.length)
-    actions.push({
+    tasks.push({
       id: "coordinator",
+      count: noCoordinator.length,
       tone: "danger",
-      to: "/admin/users",
+      icon: UserX,
       title: `${noCoordinator.map((p) => p.code).join(", ")} ${noCoordinator.length === 1 ? "has" : "have"} no active coordinator`,
       detail: "No one can review or place students until a coordinator is assigned",
+      to: "/admin/users",
+      action: "Assign",
     });
   if (noOpenTerm)
-    actions.push({
+    tasks.push({
       id: "term",
       tone: "warn",
-      to: "/admin/terms",
+      icon: CalendarX,
       title: "No academic term is open",
       detail: "Recommendations and placements need an active term",
+      to: "/admin/terms",
+      action: "Open a term",
     });
 
-  const roles = ["student", "coordinator", "supervisor", "dean", "admin"].map((role) => ({
-    role: ROLE_LABEL[role] ?? role,
-    accounts: count(role),
-  }));
-  const pipeline = [
-    { label: "Pending decision", value: stat("Pending placements") ?? 0, color: TONE_COLOR.warn },
-    { label: "Active", value: stat("Active placements") ?? 0, color: TONE_COLOR.info },
-    { label: "Completed", value: stat("Completed placements") ?? 0, color: TONE_COLOR.success },
+  const roles = ROLES.map(([role, label, color]) => ({ label, value: count(role), color }));
+  const status = [
+    { label: "Pending decision", value: stat("Pending placements") ?? 0, color: "var(--warn)" },
+    { label: "Active", value: stat("Active placements") ?? 0, color: "var(--info)" },
+    { label: "Completed", value: stat("Completed placements") ?? 0, color: "var(--success)" },
   ];
-  const pipelineTotal = pipeline.reduce((sum, x) => sum + x.value, 0);
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-5">
       <PageHeader
-        title="Overview"
-        subtitle="System-wide summary and platform status"
+        title={greeting(user.name)}
+        subtitle={`System administrator · ${batch.batch?.label_with_dates ?? todayLabel()}`}
+        aside={<BatchSelect state={batch} />}
         action={
           <>
-            <SyntheticToggle
-              checked={includeSynthetic}
-              onChange={setIncludeSynthetic}
-              disabled={systemLoading}
-            />
-            <Button variant="outline" size="sm" onClick={retry}>
-              Refresh
-            </Button>
+            <TestDataSwitch />
           </>
         }
       />
-      {error && <ErrorState title="Could not load the overview" message={error} onRetry={retry} />}
+      {overview.error && (
+        <ErrorState title="Could not load the overview" message={overview.error} onRetry={retry} />
+      )}
 
-      <section aria-labelledby="admin-attention">
-        <SectionHeading id="admin-attention" title="Needs your attention" />
-        <ActionList
-          items={actions}
-          loading={loading}
-          emptyText="Nothing needs your attention right now."
-        />
-      </section>
+      <KpiStrip
+        loading={!data || !system.data}
+        items={[
+          {
+            label: "Accounts",
+            value: data?.total_users ?? null,
+            icon: Users,
+            to: "/admin/users",
+            hint: "All roles",
+          },
+          {
+            label: "Students",
+            value: data ? count("student") : null,
+            icon: GraduationCap,
+            to: "/admin/students",
+            hint: "Student accounts",
+          },
+          {
+            label: "Programs",
+            value: data ? data.programs.filter((x) => x.is_active).length : null,
+            icon: BookOpen,
+            to: "/admin/programs",
+            hint: "Active",
+          },
+          {
+            label: "Companies",
+            value: stat("Active hosts (system-wide)"),
+            icon: Building2,
+            to: "/admin/hosts",
+            hint: "Active host establishments",
+          },
+          {
+            label: "Opportunities",
+            value: stat("Published opportunities (system-wide)"),
+            icon: Briefcase,
+            to: "/admin/opportunities",
+            hint: "Published",
+          },
+          {
+            label: "Active interns",
+            value: stat("Active placements"),
+            icon: CircleCheck,
+            hint: "System-wide",
+          },
+        ]}
+      />
 
-      <section aria-labelledby="admin-kpis">
-        <SectionHeading id="admin-kpis" title="System at a glance" />
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
-          <KpiCard
-            label="Total accounts"
-            value={data?.total_users ?? null}
-            icon={Users}
-            loading={loading}
-          />
-          <KpiCard
-            label="Students"
-            value={data ? count("student") : null}
-            icon={GraduationCap}
-            loading={loading}
-          />
-          <KpiCard
-            label="Active programs"
-            value={data ? data.programs.filter((x) => x.is_active).length : null}
-            icon={BookOpen}
-            loading={loading}
-          />
-          <KpiCard
-            label="Active host establishments"
-            value={stat("Active hosts (system-wide)")}
-            icon={Building2}
-            loading={systemLoading}
-          />
-          <KpiCard
-            label="Published opportunities"
-            value={stat("Published opportunities (system-wide)")}
-            icon={Briefcase}
-            loading={systemLoading}
-          />
-          <KpiCard
-            label="Active placements"
-            value={stat("Active placements")}
-            icon={CircleCheck}
-            tone="info"
-            loading={systemLoading}
-          />
-        </div>
-      </section>
+      <div className="grid gap-5 lg:grid-cols-3">
+        <TaskQueue className="lg:col-span-2" tasks={tasks} ready={!!data} />
+        <Panel title="Accounts by role" description="Every account in the system">
+          {!data ? (
+            <PanelSkeleton />
+          ) : (
+            <Donut slices={roles} totalLabel="accounts" unit="accounts" size={150} />
+          )}
+        </Panel>
+      </div>
 
-      <section aria-labelledby="admin-charts" className="space-y-4">
-        <SectionHeading id="admin-charts" title="Accounts and placements" />
-        <div className="grid gap-4 xl:grid-cols-5">
-          <ChartCard
-            className="xl:col-span-3"
-            title="Accounts by role"
-            description="Every account in the system"
-            loading={loading}
-            error={error}
-            onRetry={retry}
-            isEmpty={!data || data.total_users === 0}
-            emptyTitle="No accounts yet"
-          >
-            <BarChartView
-              title="Accounts by role"
-              data={roles}
-              categoryKey="role"
-              categoryLabel="Role"
-              valueLabel="Accounts"
-              unit="accounts"
-              series={[{ key: "accounts", label: "Accounts", color: SERIES_COLORS[0]! }]}
-            />
-          </ChartCard>
-          <ChartCard
-            className="xl:col-span-2"
-            title="Placement status"
-            description="All placements in the system"
-            loading={systemLoading}
-            error={systemError}
-            onRetry={retry}
-            isEmpty={pipelineTotal === 0}
-            emptyTitle="No placements yet"
-            emptyDescription="Placements appear after coordinators approve proposals."
-          >
-            <DonutChartView
-              title="Placement status"
-              slices={pipeline}
-              totalLabel="placements"
-              unit="placements"
-            />
-          </ChartCard>
-        </div>
-      </section>
-
-      <section aria-labelledby="admin-lists" className="grid gap-4 xl:grid-cols-2">
-        <h2 id="admin-lists" className="sr-only">
-          Programs, messaging and recent activity
-        </h2>
-        <Card>
-          <SectionHeading
-            title="Programs"
-            action={<AdminLink section="programs">Manage programs</AdminLink>}
-          />
-          {loading ? (
-            <LoadingBlock label="Loading programs" rows={3} />
-          ) : !data || data.programs.length === 0 ? (
-            <EmptyState compact title="No programs yet" />
+      <div className="grid gap-5 lg:grid-cols-3">
+        <Panel title="Placement status" description="All placements in the system">
+          {system.error ? (
+            <PanelMessage>{system.error}</PanelMessage>
+          ) : !system.data ? (
+            <PanelSkeleton />
+          ) : (
+            <Donut slices={status} totalLabel="placements" unit="placements" size={150} />
+          )}
+        </Panel>
+        <Panel
+          title="Programs"
+          description="Active programs and their coordinator"
+          action={<PanelLink to="/admin/programs">Manage</PanelLink>}
+        >
+          {!data ? (
+            <PanelSkeleton rows={4} />
+          ) : data.programs.filter((x) => x.is_active).length === 0 ? (
+            <PanelMessage>No programs yet.</PanelMessage>
           ) : (
             <ul className="divide-y divide-border">
               {data.programs
                 .filter((x) => x.is_active)
                 .map((x) => (
-                  <li key={x.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
-                    <span className="min-w-0">
-                      <strong>{x.code}</strong>
-                      <span className="ml-2 text-muted-foreground">{x.cluster}</span>
+                  <li key={x.id} className="flex items-center gap-3 px-5 py-2.5">
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium">{x.code}</span>
+                      <span className="block truncate text-xs text-muted-foreground">{x.name}</span>
                     </span>
                     {noCoordinator.some((c) => c.id === x.id) ? (
-                      <Pill tone="brand">No coordinator</Pill>
+                      <Pill tone="danger">No coordinator</Pill>
                     ) : (
-                      <Pill tone="success">Active</Pill>
+                      <Pill tone="success">Ready</Pill>
                     )}
                   </li>
                 ))}
             </ul>
           )}
-        </Card>
-        <Card>
-          <SectionHeading
-            title="Recent administrative activity"
-            action={<AdminLink section="audit">View audit trail</AdminLink>}
-          />
-          {loading ? (
-            <LoadingBlock label="Loading activity" rows={3} />
-          ) : !data || data.recent_activity.length === 0 ? (
-            <EmptyState compact title="No recorded activity" />
+        </Panel>
+        <Panel
+          title="Recent activity"
+          description="Latest administrative actions"
+          action={<PanelLink to="/admin/audit">Audit trail</PanelLink>}
+        >
+          {!data ? (
+            <PanelSkeleton rows={4} />
+          ) : data.recent_activity.length === 0 ? (
+            <PanelMessage>No recorded activity.</PanelMessage>
           ) : (
-            <ul className="divide-y divide-border">
-              {data.recent_activity.map((a) => (
-                <li key={a.id} className="py-2.5 text-sm">
-                  <p>{formatAction(a.action)}</p>
-                  <p className="text-xs text-muted-foreground" title={a.created_at}>
-                    {formatDateTime(a.created_at)}
-                  </p>
+            <ol className="space-y-0 px-5 py-3">
+              {data.recent_activity.slice(0, 6).map((a, index, list) => (
+                <li key={a.id} className="relative flex gap-3 pb-3 last:pb-0">
+                  {index < list.length - 1 && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-3 left-[5px] h-full w-px bg-border"
+                    />
+                  )}
+                  <span className="relative mt-1.5 size-[11px] shrink-0 rounded-full border-2 border-card bg-brand" />
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm">{formatAction(a.action)}</span>
+                    <span className="block text-xs text-muted-foreground" title={a.created_at}>
+                      {formatDateTime(a.created_at)}
+                    </span>
+                  </span>
                 </li>
               ))}
-            </ul>
+            </ol>
           )}
-          <div className="mt-4 flex items-center justify-between gap-3 border-t border-border pt-4 text-sm">
-            <span>
-              Chat{" "}
-              {data && (
+          {data && (
+            <div className="mt-auto flex items-center justify-between gap-3 border-t border-border px-5 py-3 text-sm">
+              <span className="flex items-center gap-2">
+                Chat
                 <Pill tone={data.chat_enabled ? "success" : "muted"}>
                   {data.chat_enabled ? "On" : "Off"}
                 </Pill>
-              )}
-            </span>
-            <AdminLink section="chat-settings">Chat availability</AdminLink>
-          </div>
-        </Card>
-      </section>
+              </span>
+              <PanelLink to="/admin/chat-settings">Chat availability</PanelLink>
+            </div>
+          )}
+        </Panel>
+      </div>
     </div>
   );
 }

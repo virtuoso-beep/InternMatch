@@ -7,6 +7,7 @@ use App\Models\GeneratedReport;
 use App\Services\Audit;
 use App\Services\ReportBuilder;
 use App\Services\ReportManagement;
+use App\Support\SyntheticData;
 use Dompdf\Dompdf;
 use Dompdf\Options;
 use Illuminate\Http\Request;
@@ -56,10 +57,10 @@ class ReportController extends Controller
     public function index(Request $request)
     {
         $filters = $request->validate(['program_term_id' => ['nullable', 'integer'], 'kind' => ['nullable', Rule::in(ReportBuilder::KINDS)]]);
-        $reports = $this->reports($request)->when($filters['program_term_id'] ?? null, fn ($q, $id) => $q->where('program_term_id', $id))
+        $reports = SyntheticData::hide($request, $this->reports($request), 'contains_synthetic')->when($filters['program_term_id'] ?? null, fn ($q, $id) => $q->where('program_term_id', $id))
             ->when($filters['kind'] ?? null, fn ($q, $kind) => $q->where('kind', $kind))->latest('id')->paginate(20, ['id', 'program_term_id', 'kind', 'contains_synthetic', 'generated_by', 'approved_by', 'approved_at', 'created_at', 'content_hash']);
 
-        return response()->json(['reports' => $reports, 'cohorts' => $this->terms($request)->with(['program:id,code', 'academicTerm:id,name'])->get(), 'kinds' => ReportBuilder::KINDS], headers: ['Cache-Control' => 'no-store']);
+        return response()->json(['reports' => $reports, 'cohorts' => $this->terms($request)->with(['program:id,code', 'academicTerm:id,name'])->get()->sortBy(fn ($c) => [array_search($c->program?->code, ['BSA', 'BSCRIM', 'BSIT'], true) === false ? 9 : array_search($c->program?->code, ['BSA', 'BSCRIM', 'BSIT'], true), $c->program?->code, -$c->academic_term_id])->values(), 'kinds' => ReportBuilder::KINDS], headers: ['Cache-Control' => 'no-store']);
     }
 
     public function store(Request $request, ReportBuilder $builder)

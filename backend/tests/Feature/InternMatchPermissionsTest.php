@@ -89,7 +89,7 @@ class InternMatchPermissionsTest extends TestCase
 
         $this->assertSame(Role::Student, $user->fresh()->role);
         $this->assertSame(AccountStatus::Active, $user->fresh()->status);
-        $this->assertSame('Updated name', $user->fresh()->name);
+        $this->assertSame('Updated Name', $user->fresh()->name);
     }
 
     public function test_admin_manages_system_records_without_academic_decision_privileges(): void

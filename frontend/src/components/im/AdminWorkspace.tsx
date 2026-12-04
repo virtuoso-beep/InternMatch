@@ -1,3 +1,6 @@
+import { Paged } from "./Paged";
+import { termName } from "@/lib/term";
+import { Select } from "./Select";
 import { useEffect, useState } from "react";
 import { api, mutate } from "@/lib/api";
 import { Plus } from "lucide-react";
@@ -14,7 +17,7 @@ import {
   PageHeader,
   Pill,
 } from "./ui";
-import { inputClass, toFormError, type FormError } from "./formUtils";
+import { selectClass, inputClass, toFormError, type FormError } from "./formUtils";
 import { RecommendationLearning } from "./RecommendationLearning";
 
 type Term = {
@@ -81,6 +84,7 @@ export function AdminTerms() {
       )}
       <div className="mb-5">
         <Button
+          variant="outline"
           onClick={() => {
             setFormError(null);
             setCreating(true);
@@ -145,105 +149,117 @@ export function AdminTerms() {
       </FormModal>
       <div className="mt-5">
         <Card>
-          <div className="overflow-auto">
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr>
-                  {["Academic term", "Dates", "Availability", "Action"].map((x) => (
-                    <th className="p-3" key={x}>
-                      {x}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {terms.map((t) => (
-                  <tr key={t.id} className="border-t">
-                    <td className="p-3">
-                      {t.name}
-                      <small className="block">
-                        {t.academic_year} · {t.code}
-                      </small>
-                    </td>
-                    <td className="p-3">
-                      {t.starts_on.slice(0, 10)} – {t.ends_on.slice(0, 10)}
-                    </td>
-                    <td className="p-3">
-                      <Pill tone={t.archived_at ? "muted" : t.is_active ? "success" : "muted"}>
-                        {t.archived_at ? "Archived" : t.is_active ? "Active" : "Inactive"}
-                      </Pill>
-                    </td>
-                    <td className="p-3">
-                      <div className="flex flex-wrap gap-2">
-                        {!t.archived_at && (
-                          <ConfirmButton
-                            size="sm"
-                            tone={t.is_active ? "danger" : "primary"}
-                            title={t.is_active ? `Deactivate ${t.name}?` : `Set ${t.name} active?`}
-                            description={
-                              t.is_active
-                                ? "Students in this term are no longer offered opportunities or recommendations until it is active again. Records are kept."
-                                : "The term becomes available for enrollment, opportunities and recommendations."
-                            }
-                            confirmLabel={t.is_active ? "Deactivate" : "Set active"}
-                            success={t.is_active ? "Term deactivated" : "Term set active"}
-                            onConfirm={() =>
-                              mutate(`/admin/terms/${t.id}`, { is_active: !t.is_active }, "PATCH")
-                            }
-                            onDone={() => setRevision((v) => v + 1)}
-                          >
-                            {t.is_active ? "Deactivate" : "Set active"}
-                          </ConfirmButton>
-                        )}
-                        {!t.archived_at && !t.is_active && (
-                          <ConfirmButton
-                            size="sm"
-                            tone="danger"
-                            title={`Archive ${t.name}?`}
-                            description="The term is hidden from term choices and cannot be activated until it is restored. Its enrollments and history are kept."
-                            confirmLabel="Archive"
-                            success="Term archived"
-                            onConfirm={() => mutate(`/academic-terms/${t.id}/archive`, {})}
-                            onDone={() => setRevision((v) => v + 1)}
-                          >
-                            Archive
-                          </ConfirmButton>
-                        )}
-                        {t.archived_at && (
-                          <ConfirmButton
-                            size="sm"
-                            title={`Restore ${t.name}?`}
-                            description="The term returns to term choices as inactive. Set it active separately when needed."
-                            confirmLabel="Restore"
-                            success="Term restored"
-                            onConfirm={() => mutate(`/academic-terms/${t.id}/restore`, {})}
-                            onDone={() => setRevision((v) => v + 1)}
-                          >
-                            Restore
-                          </ConfirmButton>
-                        )}
-                        {!t.is_active && (
-                          <ConfirmButton
-                            size="sm"
-                            variant="ghost"
-                            tone="danger"
-                            title={`Delete ${t.name}?`}
-                            description="Only a term with no programs, opportunities or capacities can be deleted. This cannot be undone. A term with history must be archived instead."
-                            confirmLabel="Delete"
-                            success="Term deleted"
-                            onConfirm={() => mutate(`/academic-terms/${t.id}`, undefined, "DELETE")}
-                            onDone={() => setRevision((v) => v + 1)}
-                          >
-                            Delete
-                          </ConfirmButton>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <Paged items={terms} noun="terms">
+            {(shown) => (
+              <div className="overflow-auto">
+                <table className="w-full text-left text-sm">
+                  <thead>
+                    <tr>
+                      {["Academic term", "Dates", "Availability", "Action"].map((x) => (
+                        <th className="p-3" key={x}>
+                          {x}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shown.map((t) => (
+                      <tr key={t.id} className="border-t">
+                        <td className="p-3">
+                          {termName(t)}
+                          <small className="block">
+                            {t.academic_year} · {t.code}
+                          </small>
+                        </td>
+                        <td className="p-3">
+                          {t.starts_on.slice(0, 10)} – {t.ends_on.slice(0, 10)}
+                        </td>
+                        <td className="p-3">
+                          <Pill tone={t.archived_at ? "muted" : t.is_active ? "success" : "muted"}>
+                            {t.archived_at ? "Archived" : t.is_active ? "Active" : "Inactive"}
+                          </Pill>
+                        </td>
+                        <td className="p-3">
+                          <div className="flex flex-wrap gap-2">
+                            {!t.archived_at && (
+                              <ConfirmButton
+                                size="sm"
+                                tone={t.is_active ? "danger" : "primary"}
+                                title={
+                                  t.is_active ? `Deactivate ${t.name}?` : `Set ${t.name} active?`
+                                }
+                                description={
+                                  t.is_active
+                                    ? "Students in this term are no longer offered opportunities or recommendations until it is active again. Records are kept."
+                                    : "The term becomes available for enrollment, opportunities and recommendations."
+                                }
+                                confirmLabel={t.is_active ? "Deactivate" : "Set active"}
+                                success={t.is_active ? "Term deactivated" : "Term set active"}
+                                onConfirm={() =>
+                                  mutate(
+                                    `/admin/terms/${t.id}`,
+                                    { is_active: !t.is_active },
+                                    "PATCH",
+                                  )
+                                }
+                                onDone={() => setRevision((v) => v + 1)}
+                              >
+                                {t.is_active ? "Deactivate" : "Set active"}
+                              </ConfirmButton>
+                            )}
+                            {!t.archived_at && !t.is_active && (
+                              <ConfirmButton
+                                size="sm"
+                                tone="danger"
+                                title={`Archive ${t.name}?`}
+                                description="The term is hidden from term choices and cannot be activated until it is restored. Its enrollments and history are kept."
+                                confirmLabel="Archive"
+                                success="Term archived"
+                                onConfirm={() => mutate(`/academic-terms/${t.id}/archive`, {})}
+                                onDone={() => setRevision((v) => v + 1)}
+                              >
+                                Archive
+                              </ConfirmButton>
+                            )}
+                            {t.archived_at && (
+                              <ConfirmButton
+                                size="sm"
+                                title={`Restore ${t.name}?`}
+                                description="The term returns to term choices as inactive. Set it active separately when needed."
+                                confirmLabel="Restore"
+                                success="Term restored"
+                                onConfirm={() => mutate(`/academic-terms/${t.id}/restore`, {})}
+                                onDone={() => setRevision((v) => v + 1)}
+                              >
+                                Restore
+                              </ConfirmButton>
+                            )}
+                            {!t.is_active && (
+                              <ConfirmButton
+                                size="sm"
+                                variant="outline"
+                                tone="danger"
+                                title={`Delete ${t.name}?`}
+                                description="Only a term with no programs, opportunities or capacities can be deleted. This cannot be undone. A term with history must be archived instead."
+                                confirmLabel="Delete"
+                                success="Term deleted"
+                                onConfirm={() =>
+                                  mutate(`/academic-terms/${t.id}`, undefined, "DELETE")
+                                }
+                                onDone={() => setRevision((v) => v + 1)}
+                              >
+                                Delete
+                              </ConfirmButton>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Paged>
         </Card>
       </div>
     </>
@@ -307,7 +323,7 @@ export function AdminSettings() {
                 <input
                   required
                   maxLength={key === "system_name" ? 80 : 160}
-                  className="mt-1 block w-full rounded border p-2"
+                  className={`mt-1 w-full ${inputClass} block`}
                   value={draft[key]}
                   onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
                 />
@@ -315,14 +331,14 @@ export function AdminSettings() {
             ))}
             <label className="text-sm">
               Display time zone
-              <select
-                className="mt-1 block w-full rounded border p-2"
+              <Select
+                className={`mt-1 ${selectClass} block`}
                 value={draft.display_timezone}
                 onChange={(e) => setDraft({ ...draft, display_timezone: e.target.value })}
               >
                 <option>Asia/Manila</option>
                 <option>UTC</option>
-              </select>
+              </Select>
             </label>
             <p className="text-sm text-muted-foreground">
               Applies to header notification timestamps. Attendance and certified-hour calculations

@@ -1,22 +1,39 @@
-import { useEffect, useMemo, useState } from "react";
-import { Link } from "@tanstack/react-router";
-import { Briefcase, CircleCheck, Clock, GraduationCap, RotateCw, Ticket } from "lucide-react";
-import { api } from "@/lib/api";
-import { withSynthetic } from "@/lib/synthetic";
-import { TONE_COLOR, SERIES_COLORS } from "@/lib/status";
-import { useSessionUser } from "./SessionGuard";
-import { SyntheticToggle } from "./SyntheticToggle";
-import { Button, Card, PageHeader, Pill, Row, Table } from "./ui";
+import { BatchSelect, TestDataSwitch } from "./BatchControls";
+import { forBatch, useBatch } from "./useBatch";
+import { useIncludeSynthetic } from "./useIncludeSynthetic";
+import { useState } from "react";
 import {
-  ActionList,
-  ErrorState,
-  KpiCard,
-  LoadingBlock,
-  SectionHeading,
-  type ActionItem,
-} from "./ds";
-import { BarChartView, ChartCard, DonutChartView } from "./charts";
+  AlertTriangle,
+  CalendarX,
+  Briefcase,
+  CircleCheck,
+  ClipboardCheck,
+  Clock,
+  FileSignature,
+  GraduationCap,
+  Hourglass,
+  Ticket,
+  UserSearch,
+} from "lucide-react";
+import { withSynthetic } from "@/lib/synthetic";
+import { useSessionUser } from "./SessionGuard";
+import { PageHeader, Pill } from "./ui";
+import { ErrorState } from "./ds";
 import type { Data as Analytics } from "./ProgramAnalytics";
+import {
+  BarList,
+  Columns,
+  Donut,
+  KpiStrip,
+  Panel,
+  PanelLink,
+  PanelMessage,
+  PanelSkeleton,
+  TaskQueue,
+  TrendChart,
+  type Task,
+} from "./DashboardKit";
+import { greeting, num, timeLabel, todayLabel, useEndpoint } from "./dashboardUtils";
 
 type Dashboard = {
   stats: { label: string; value: number }[];
@@ -24,28 +41,6 @@ type Dashboard = {
 };
 
 const BASE = "/coordinator";
-
-/** Load one endpoint with its own loading and error state, so one failure never blanks the page. */
-function useEndpoint<T>(path: string, revision: number) {
-  const [state, setState] = useState<{ data: T | null; error: string; loading: boolean }>({
-    data: null,
-    error: "",
-    loading: true,
-  });
-  useEffect(() => {
-    let active = true;
-    setState({ data: null, error: "", loading: true });
-    api<T>(path)
-      .then((data) => active && setState({ data, error: "", loading: false }))
-      .catch(
-        (cause: Error) => active && setState({ data: null, error: cause.message, loading: false }),
-      );
-    return () => {
-      active = false;
-    };
-  }, [path, revision]);
-  return state;
-}
 
 /**
  * Practicum Coordinator dashboard. Every figure comes from the role-scoped endpoints
@@ -55,331 +50,390 @@ function useEndpoint<T>(path: string, revision: number) {
 export function CoordinatorDashboard() {
   const user = useSessionUser();
   const [revision, setRevision] = useState(0);
-  const [includeSynthetic, setIncludeSynthetic] = useState(false);
-  const dashboard = useEndpoint<Dashboard>(withSynthetic("/dashboard", includeSynthetic), revision);
-  const analytics = useEndpoint<Analytics>(
-    withSynthetic("/program-analytics", includeSynthetic),
+  const [includeSynthetic] = useIncludeSynthetic();
+  // Batch and "Include test data" filter every figure together; the batch opens on the current term.
+  const batch = useBatch();
+  const dashboard = useEndpoint<Dashboard>(
+    batch.ready ? forBatch(withSynthetic("/dashboard", includeSynthetic), batch.selected) : null,
     revision,
   );
-  const stat = (label: string) =>
-    dashboard.data?.stats.find((s) => s.label === label)?.value ?? null;
-
+  const analytics = useEndpoint<Analytics>(
+    batch.ready
+      ? forBatch(withSynthetic("/program-analytics", includeSynthetic), batch.selected)
+      : null,
+    revision,
+  );
+  const ready = !!dashboard.data;
+  const stat = (label: string) => dashboard.data?.stats.find((s) => s.label === label)?.value ?? 0;
+  const value = (label: string) => (ready ? stat(label) : null);
   const expiring =
     analytics.data?.hosts.reduce((sum, h) => sum + h.agreements_expiring_90_days, 0) ?? 0;
-  const actions = useMemo<ActionItem[]>(() => {
-    if (!dashboard.data) return [];
-    const n = (label: string) => dashboard.data?.stats.find((s) => s.label === label)?.value ?? 0;
-    const plural = (count: number, one: string, many: string) =>
-      `${count.toLocaleString("en-PH")} ${count === 1 ? one : many}`;
-    const items: ActionItem[] = [];
-    const flagged = n("Students needing attention (open monitoring flags)");
-    if (flagged)
-      items.push({
-        id: "flags",
-        tone: "danger",
-        to: `${BASE}/progress`,
-        title: `${plural(flagged, "student has", "students have")} an open monitoring flag`,
-        detail: "Behind schedule, missing logs or at risk of not finishing hours",
-      });
-    const pending = n("Pending placements");
-    if (pending)
-      items.push({
-        id: "pending",
-        tone: "warn",
-        to: `${BASE}/approvals`,
-        title: `${plural(pending, "placement is", "placements are")} waiting for your decision`,
-      });
-    const submissions = n("Submissions awaiting review");
-    if (submissions)
-      items.push({
-        id: "submissions",
-        tone: "warn",
-        to: `${BASE}/requirements`,
-        title: `${plural(submissions, "requirement submission", "requirement submissions")} awaiting review`,
-      });
-    const incomplete = n("Awaiting students with incomplete requirements");
-    if (incomplete)
-      items.push({
-        id: "incomplete",
-        tone: "warn",
-        to: `${BASE}/requirements`,
-        title: `${plural(incomplete, "unplaced student has", "unplaced students have")} incomplete requirements`,
-      });
-    const awaiting = n("Students awaiting placement");
-    if (awaiting)
-      items.push({
-        id: "awaiting",
-        tone: "info",
-        to: `${BASE}/recommendations`,
-        title: `${plural(awaiting, "student is", "students are")} awaiting placement`,
-      });
-    if (expiring)
-      items.push({
-        id: "moa",
-        tone: "warn",
-        to: `${BASE}/moa`,
-        title: `${plural(expiring, "agreement expires", "agreements expire")} within 90 days`,
-      });
-    return items;
-  }, [dashboard.data, expiring]);
 
-  const pipeline = [
-    { label: "Pending decision", value: stat("Pending placements") ?? 0, color: TONE_COLOR.warn },
-    { label: "Active", value: stat("Active placements") ?? 0, color: TONE_COLOR.info },
-    { label: "Completed", value: stat("Completed placements") ?? 0, color: TONE_COLOR.success },
+  const tasks: Task[] = (
+    [
+      {
+        id: "flags",
+        count: stat("Students needing attention (open monitoring flags)"),
+        tone: "danger",
+        icon: AlertTriangle,
+        title: "Students with a monitoring flag",
+        detail: "Behind schedule, missing logs or at risk of not finishing hours",
+        to: `${BASE}/progress`,
+        action: "Check progress",
+      },
+      {
+        id: "pending",
+        count: stat("Pending placements"),
+        tone: "warn",
+        icon: Hourglass,
+        title: "Placements waiting for your decision",
+        detail: "Approve or decline the proposed company",
+        to: `${BASE}/approvals`,
+        action: "Decide",
+      },
+      {
+        id: "submissions",
+        count: stat("Submissions awaiting review"),
+        tone: "warn",
+        icon: ClipboardCheck,
+        title: "Documents to review",
+        detail: "Student requirement submissions",
+        to: `${BASE}/requirements`,
+        action: "Review",
+      },
+      {
+        id: "logs",
+        count: stat("Time logs awaiting verification"),
+        tone: "info",
+        icon: Clock,
+        title: "Time logs waiting for the supervisor",
+        detail: "Hours count only after the company supervisor certifies them",
+        to: `${BASE}/progress`,
+        action: "View",
+      },
+      {
+        id: "owed",
+        count: stat("Students who still owe internship hours"),
+        tone: "warn",
+        icon: Clock,
+        title: "Students who still owe internship hours",
+        detail: "Their deployment ended early. Place them again to finish the remaining hours",
+        to: `${BASE}/approvals`,
+        action: "Place",
+      },
+      {
+        id: "open-closed-term",
+        count: stat("Deployments still open in a closed term"),
+        tone: "danger",
+        icon: CalendarX,
+        title: "Deployments still open after the term closed",
+        detail: "End them, or end them as incomplete if the hours are not done",
+        to: `${BASE}/progress`,
+        action: "Review",
+      },
+      {
+        id: "overdue",
+        count: stat("Approved placements past their end date"),
+        tone: "danger",
+        icon: CalendarX,
+        title: "Approved placements whose end date has passed",
+        detail: "They never started. Set new dates or decide again",
+        to: `${BASE}/progress`,
+        action: "Fix dates",
+      },
+      {
+        id: "incomplete",
+        count: stat("Awaiting students with incomplete requirements"),
+        tone: "info",
+        icon: FileSignature,
+        title: "Unplaced students with missing requirements",
+        detail: "They cannot be placed until these are complete",
+        to: `${BASE}/requirements`,
+        action: "Open",
+      },
+      {
+        id: "moa",
+        count: expiring,
+        tone: "warn",
+        icon: FileSignature,
+        title: "Memorandum of Agreement expiring within 60 days",
+        detail: "Renew them before placing more students",
+        to: `${BASE}/moa`,
+        action: "Open",
+      },
+    ] satisfies Task[]
+  ).filter((task) => (task.count ?? 0) > 0);
+
+  const awaiting = stat("Students awaiting placement");
+  const status = [
+    { label: "Awaiting placement", value: awaiting, color: "var(--muted-foreground)" },
+    { label: "Pending decision", value: stat("Pending placements"), color: "var(--warn)" },
+    { label: "Active", value: stat("Active placements"), color: "var(--info)" },
+    { label: "Completed", value: stat("Completed placements"), color: "var(--success)" },
   ];
-  const pipelineTotal = pipeline.reduce((sum, s) => sum + s.value, 0);
+  const programs = analytics.data?.programs ?? [];
+  const enrolled = programs.reduce((n, p) => n + p.enrollments, 0);
+  const placed = programs.reduce((n, p) => n + p.placed, 0);
+  const completed = programs.reduce((n, p) => n + p.completed, 0);
+  const rate = (part: number) => (enrolled ? `${Math.round((part / enrolled) * 100)}%` : "—");
+  const evaluated = programs.filter((p) => p.evaluation_percent !== null);
+  const evaluationAverage = evaluated.length
+    ? evaluated.reduce((n, p) => n + (p.evaluation_percent ?? 0), 0) / evaluated.length
+    : null;
+
+  const weekly = (analytics.data?.weekly ?? []).map((w) => ({
+    week: w.label,
+    hours: w.certified_hours,
+    interns: w.interns,
+  }));
+  const weeklyTotal = weekly.reduce((n, w) => n + w.hours, 0);
+  const lastWeek = weekly.at(-1)?.hours ?? 0;
+  const shortBand: Record<string, string> = {
+    "0.90 to 1.00": "0.90+",
+    "0.80 to under 0.90": "0.80-0.89",
+    "0.70 to under 0.80": "0.70-0.79",
+    "Below 0.70": "Below 0.70",
+  };
+  const similarity = (analytics.data?.similarity_bands ?? []).map((b) => ({
+    band: shortBand[b.label] ?? b.label,
+    students: b.value,
+  }));
   const distance = (analytics.data?.equity.bands ?? []).map((b) => ({
     band: b.label,
     placements: b.value,
   }));
-  const demand = (analytics.data?.competency_demand ?? [])
-    .slice(0, 8)
-    .map((b) => ({ competency: b.label, opportunities: b.value }));
+  const demand = (analytics.data?.competency_demand ?? []).slice(0, 6);
   const hosts = [...(analytics.data?.hosts ?? [])]
     .sort(
       (a, b) =>
         b.agreements_expiring_90_days - a.agreements_expiring_90_days ||
         a.current_agreements - b.current_agreements,
     )
-    .slice(0, 6);
-  const updated = dashboard.data
-    ? new Date(dashboard.data.generated_at).toLocaleTimeString("en-PH", {
-        timeZone: "Asia/Manila",
-        hour: "numeric",
-        minute: "2-digit",
-      })
-    : null;
+    .slice(0, 5);
+  const updated = timeLabel(dashboard.data?.generated_at);
+  const analyticsLoading = analytics.loading && !analytics.data;
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-5">
       <PageHeader
-        title="Dashboard"
-        subtitle={`${user.program_label ?? "Your assigned program"}${updated ? ` · updated ${updated}` : ""}`}
+        title={greeting(user.name)}
+        subtitle={`${user.program_label ?? "Your assigned program"} · ${batch.batch?.label_with_dates ?? todayLabel()}${updated ? ` · updated ${updated}` : ""}`}
+        aside={<BatchSelect state={batch} />}
         action={
           <>
-            <SyntheticToggle
-              checked={includeSynthetic}
-              onChange={setIncludeSynthetic}
-              disabled={dashboard.loading}
-            />
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setRevision((v) => v + 1)}
-              disabled={dashboard.loading}
-            >
-              <RotateCw size={14} aria-hidden="true" />
-              Refresh
-            </Button>
+            <TestDataSwitch />
           </>
         }
       />
 
-      <section aria-labelledby="attention-heading">
-        <SectionHeading id="attention-heading" title="Needs your attention" />
-        {dashboard.error ? (
-          <ErrorState
-            title="Could not load your work queue"
-            message={dashboard.error}
-            onRetry={() => setRevision((v) => v + 1)}
-          />
-        ) : (
-          <ActionList
-            items={actions}
-            loading={dashboard.loading}
-            emptyText="Nothing needs your attention right now."
-          />
-        )}
-      </section>
-
-      <section aria-labelledby="kpi-heading">
-        <SectionHeading
-          id="kpi-heading"
-          title="Program at a glance"
-          description="Counts for your assigned program"
-        />
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
-          <KpiCard
-            label="Enrollment records"
-            value={stat("Enrollment records")}
-            icon={GraduationCap}
-            loading={dashboard.loading}
-            to={`${BASE}/students`}
-            hint="A student can have more than one enrollment"
-          />
-          <KpiCard
-            label="Active placements"
-            value={stat("Active placements")}
-            icon={Briefcase}
-            tone="info"
-            loading={dashboard.loading}
-            to={`${BASE}/progress`}
-          />
-          <KpiCard
-            label="Completed placements"
-            value={stat("Completed placements")}
-            icon={CircleCheck}
-            tone="success"
-            loading={dashboard.loading}
-            to={`${BASE}/progress`}
-          />
-          <KpiCard
-            label="Certified hours"
-            value={stat("Certified hours")}
-            icon={Clock}
-            loading={dashboard.loading}
-            hint="Supervisor-verified time logs only"
-            to={`${BASE}/progress`}
-          />
-          <KpiCard
-            label="Open placement slots"
-            value={stat("Available placement slots")}
-            icon={Ticket}
-            loading={dashboard.loading}
-            hint="Published opportunities with a valid MOA"
-            to={`${BASE}/opportunities`}
-          />
-        </div>
-      </section>
-
-      <section aria-labelledby="charts-heading" className="space-y-4">
-        <SectionHeading id="charts-heading" title="Placements and matching" />
-        <div className="grid gap-4 xl:grid-cols-2">
-          <ChartCard
-            title="Placement status"
-            description="Placement records by current status"
-            loading={dashboard.loading}
-            error={dashboard.error}
-            onRetry={() => setRevision((v) => v + 1)}
-            isEmpty={pipelineTotal === 0}
-            emptyTitle="No placements yet"
-            emptyDescription="Placements appear here after you approve a proposal."
-          >
-            <DonutChartView
-              title="Placement status"
-              slices={pipeline}
-              totalLabel="placements"
-              unit="placements"
-            />
-          </ChartCard>
-          <ChartCard
-            title="Straight-line distance to host"
-            description="Approved and active placements by distance band"
-            loading={analytics.loading}
-            error={analytics.error}
-            onRetry={() => setRevision((v) => v + 1)}
-            isEmpty={distance.every((d) => d.placements === 0)}
-            emptyTitle="No distances to show"
-            emptyDescription="Distances need an approved or active placement with saved student and host coordinates."
-            footnote={
-              analytics.data
-                ? `${analytics.data.equity.measured_placements.toLocaleString("en-PH")} measured · ${analytics.data.equity.missing_coordinates.toLocaleString("en-PH")} missing coordinates${analytics.data.equity.median_km !== null ? ` · median ${analytics.data.equity.median_km} km` : ""}`
-                : undefined
-            }
-          >
-            <BarChartView
-              title="Straight-line distance to host"
-              data={distance}
-              categoryKey="band"
-              categoryLabel="Distance band"
-              valueLabel="Placements"
-              unit="placements"
-              series={[{ key: "placements", label: "Placements", color: SERIES_COLORS[0]! }]}
-            />
-          </ChartCard>
-        </div>
-        <ChartCard
-          title="Skills requested by open opportunities"
-          description="Published opportunities in your program that list each competency (top 8)"
-          loading={analytics.loading}
-          error={analytics.error}
+      {dashboard.error && (
+        <ErrorState
+          title="Could not load the dashboard"
+          message={dashboard.error}
           onRetry={() => setRevision((v) => v + 1)}
-          isEmpty={demand.length === 0}
-          emptyTitle="No published opportunities list competencies"
-          emptyDescription="Competencies appear when opportunities are published with required skills."
-        >
-          <BarChartView
-            title="Skills requested by open opportunities"
-            data={demand}
-            categoryKey="competency"
-            categoryLabel="Competency"
-            valueLabel="Opportunities"
-            unit="opportunities"
-            layout="horizontal"
-            height={Math.max(180, demand.length * 34)}
-            series={[{ key: "opportunities", label: "Opportunities", color: SERIES_COLORS[0]! }]}
-          />
-        </ChartCard>
-      </section>
-
-      <section aria-labelledby="hosts-heading">
-        <SectionHeading
-          id="hosts-heading"
-          title="Host agreements"
-          description="Hosts with agreements expiring soonest first"
-          action={
-            <Link
-              to="/coordinator/$section"
-              params={{ section: "hosts" }}
-              className="text-sm font-semibold text-brand hover:underline"
-            >
-              All host establishments
-            </Link>
-          }
         />
-        <Card>
-          {analytics.error ? (
-            <ErrorState
-              title="Could not load host agreements"
-              message={analytics.error}
-              onRetry={() => setRevision((v) => v + 1)}
-            />
-          ) : analytics.loading ? (
-            <LoadingBlock label="Loading host agreements" rows={4} />
-          ) : hosts.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              No host establishments are linked to your program yet.
-            </p>
+      )}
+
+      <KpiStrip
+        loading={!ready}
+        items={[
+          {
+            label: "Students",
+            value: value("Enrollment records"),
+            icon: GraduationCap,
+            to: `${BASE}/students`,
+            hint: "Enrollment records",
+          },
+          {
+            label: "Awaiting placement",
+            value: ready ? awaiting : null,
+            icon: UserSearch,
+            to: `${BASE}/recommendations`,
+            hint: "Not yet placed",
+          },
+          {
+            label: "Active interns",
+            value: value("Active placements"),
+            icon: Briefcase,
+            to: `${BASE}/progress`,
+            hint: "Placements in progress",
+          },
+          {
+            label: "Certified hours",
+            value: value("Certified hours"),
+            icon: Clock,
+            to: `${BASE}/progress`,
+            ...(weekly.length && lastWeek
+              ? { accent: { text: `+${num(lastWeek)} this week`, tone: "success" as const } }
+              : { hint: "Verified by supervisors" }),
+          },
+          {
+            label: "Open slots",
+            value: value("Available placement slots"),
+            icon: Ticket,
+            to: `${BASE}/opportunities`,
+            hint: "With a valid agreement",
+          },
+        ]}
+      />
+
+      <div className="grid gap-5 lg:grid-cols-3">
+        <TaskQueue className="lg:col-span-2" tasks={tasks} ready={ready} />
+        <Panel
+          title="Placement status"
+          description="Where your students are right now"
+          action={<PanelLink to={`${BASE}/approvals`}>Approvals</PanelLink>}
+        >
+          {!ready ? (
+            <PanelSkeleton />
           ) : (
-            <Table
-              head={[
-                "Host establishment",
-                "City",
-                "Status",
-                "Current agreements",
-                "Expiring within 90 days",
-              ]}
-            >
-              {hosts.map((h) => (
-                <Row key={h.id}>
-                  <td className="font-medium">{h.name}</td>
-                  <td className="text-muted-foreground">{h.city || "Not recorded"}</td>
-                  <td>
-                    <Pill tone={h.is_active ? "success" : "muted"}>
-                      {h.is_active ? "Active" : "Inactive"}
-                    </Pill>
-                  </td>
-                  <td className="tabular-nums">
-                    {h.current_agreements === 0 ? (
-                      <Pill tone="danger">None</Pill>
-                    ) : (
-                      h.current_agreements
-                    )}
-                  </td>
-                  <td className="tabular-nums">
-                    {h.agreements_expiring_90_days > 0 ? (
-                      <Pill tone="warn">{String(h.agreements_expiring_90_days)}</Pill>
-                    ) : (
-                      0
-                    )}
-                  </td>
-                </Row>
-              ))}
-            </Table>
+            <>
+              <Donut slices={status} totalLabel="students" unit="students" size={150} />
+              <dl className="grid grid-cols-3 gap-2 border-t border-border px-5 py-3.5 text-center">
+                {[
+                  ["Placed", rate(placed)],
+                  ["Completed", rate(completed)],
+                  [
+                    "Evaluation",
+                    evaluationAverage === null ? "—" : `${evaluationAverage.toFixed(0)}%`,
+                  ],
+                ].map(([label, figure]) => (
+                  <div key={label}>
+                    <dt className="text-[11px] text-muted-foreground">{label}</dt>
+                    <dd className="text-base font-semibold tabular-nums">{figure}</dd>
+                  </div>
+                ))}
+              </dl>
+            </>
           )}
-        </Card>
-      </section>
+        </Panel>
+      </div>
+
+      <div className="grid gap-5 lg:grid-cols-3">
+        <Panel
+          className="lg:col-span-2"
+          title="Certified hours per week"
+          description={
+            analytics.data ? `Last 16 weeks · ${num(weeklyTotal)} hours certified` : "Last 16 weeks"
+          }
+          action={<PanelLink to={`${BASE}/progress`}>Internship progress</PanelLink>}
+        >
+          {analyticsLoading ? (
+            <PanelSkeleton rows={4} />
+          ) : weeklyTotal === 0 ? (
+            <PanelMessage>Hours appear here once supervisors certify time logs.</PanelMessage>
+          ) : (
+            <TrendChart
+              data={weekly}
+              xKey="week"
+              unit="hours"
+              height={240}
+              series={[{ key: "hours", label: "Certified hours", color: "var(--brand)" }]}
+            />
+          )}
+        </Panel>
+        <Panel
+          title="How well students match"
+          description="Saved recommendations by similarity score"
+          action={<PanelLink to={`${BASE}/recommendations`}>Recommendations</PanelLink>}
+        >
+          {analyticsLoading ? (
+            <PanelSkeleton rows={4} />
+          ) : similarity.every((b) => b.students === 0) ? (
+            <PanelMessage>Scores appear once recommendations are generated.</PanelMessage>
+          ) : (
+            <Columns
+              data={similarity}
+              xKey="band"
+              unit="recommendations"
+              height={240}
+              series={[{ key: "students", label: "Recommendations", color: "var(--info)" }]}
+            />
+          )}
+        </Panel>
+      </div>
+
+      <div className="grid gap-5 lg:grid-cols-3">
+        <Panel
+          title="Skills companies ask for"
+          description="Open opportunities listing each skill"
+          action={<PanelLink to={`${BASE}/opportunities`}>Opportunities</PanelLink>}
+        >
+          {analyticsLoading ? (
+            <PanelSkeleton rows={4} />
+          ) : demand.length === 0 ? (
+            <PanelMessage>No open opportunity lists a skill yet.</PanelMessage>
+          ) : (
+            <BarList rows={demand} />
+          )}
+        </Panel>
+        <Panel
+          title="Distance to the company"
+          description={
+            analytics.data?.equity.median_km !== null &&
+            analytics.data?.equity.median_km !== undefined
+              ? `Straight line · median ${analytics.data.equity.median_km} km`
+              : "Straight line from the student's home"
+          }
+          action={<PanelLink to={`${BASE}/map`}>Map</PanelLink>}
+        >
+          {analyticsLoading ? (
+            <PanelSkeleton rows={4} />
+          ) : distance.every((d) => d.placements === 0) ? (
+            <PanelMessage>
+              Distances appear once placed students and companies have locations.
+            </PanelMessage>
+          ) : (
+            <Columns
+              data={distance}
+              xKey="band"
+              unit="placements"
+              height={230}
+              series={[{ key: "placements", label: "Placements", color: "var(--brand)" }]}
+            />
+          )}
+        </Panel>
+        <Panel
+          title="Company agreements"
+          description="Expiring soonest first"
+          action={<PanelLink to={`${BASE}/hosts`}>All companies</PanelLink>}
+        >
+          {analytics.error ? (
+            <PanelMessage>{analytics.error}</PanelMessage>
+          ) : analyticsLoading ? (
+            <PanelSkeleton rows={4} />
+          ) : hosts.length === 0 ? (
+            <PanelMessage>No companies are linked to your program yet.</PanelMessage>
+          ) : (
+            <ul className="divide-y divide-border">
+              {hosts.map((h) => (
+                <li key={h.id} className="flex items-center gap-3 px-5 py-2.5">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium">{h.name}</span>
+                    <span className="block truncate text-xs text-muted-foreground">
+                      {h.city || "City not recorded"}
+                      {!h.is_active && " · Inactive"}
+                    </span>
+                  </span>
+                  {h.current_agreements === 0 ? (
+                    <Pill tone="danger">No agreement</Pill>
+                  ) : h.agreements_expiring_90_days > 0 ? (
+                    <Pill tone="warn">Expiring soon</Pill>
+                  ) : (
+                    <Pill tone="success">Valid</Pill>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+      </div>
+
+      <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <CircleCheck size={13} aria-hidden="true" />
+        Certified hours count supervisor-verified time logs only. Figures cover your assigned
+        program{includeSynthetic ? " and include test data" : ""}.
+      </p>
     </div>
   );
 }

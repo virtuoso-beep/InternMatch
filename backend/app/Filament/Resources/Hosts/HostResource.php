@@ -8,6 +8,7 @@ use App\Models\AcademicTerm;
 use App\Models\HostEstablishment;
 use App\Models\Program;
 use App\Services\HostAccess;
+use App\Support\PhoneNumber;
 use Filament\Actions\EditAction;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\Hidden;
@@ -58,7 +59,14 @@ class HostResource extends Resource
             Textarea::make('description')->maxLength(10000),
             TextInput::make('contact_name')->maxLength(255),
             TextInput::make('contact_email')->email()->maxLength(255),
-            TextInput::make('contact_number')->maxLength(40),
+            TextInput::make('contact_number')->tel()->maxLength(11)->extraInputAttributes(['inputmode' => 'numeric', 'oninput' => "this.value=this.value.replace(/\D/g,'').slice(0,11)"])
+                ->helperText('Mobile (0917 123 4567) or landline with area code (084 655 1234). +63 is saved as 0; digits are never changed.')
+                ->rule(fn () => function (string $attribute, mixed $value, \Closure $fail): void {
+                    $number = PhoneNumber::normalize($value);
+                    if ($number !== null && ! PhoneNumber::isMobile($number) && ! PhoneNumber::isLandline($number)) {
+                        $fail(PhoneNumber::PHONE_MESSAGE);
+                    }
+                }),
             TextInput::make('latitude')->numeric()->minValue(-90)->maxValue(90),
             TextInput::make('longitude')->numeric()->minValue(-180)->maxValue(180),
             Toggle::make('is_active')->default(true)->helperText('Inactive hosts are excluded from eligible opportunities. History is retained.'),
@@ -73,7 +81,7 @@ class HostResource extends Resource
                             $query->whereIn('id', $user->programs()->select('programs.id'));
                         }
 
-                        return $query->orderBy('code')->pluck('name', 'id');
+                        return $query->orderByRaw(Program::DISPLAY_ORDER)->pluck('name', 'id');
                     }),
                     Select::make('academic_term_id')->label('Academic term')->required()->disabled(fn (Get $get) => (bool) $get('_existing'))->dehydrated()->options(fn () => AcademicTerm::orderByDesc('starts_on')->pluck('name', 'id')),
                     TextInput::make('capacity')->integer()->required()->minValue(0)->maxValue(100000),

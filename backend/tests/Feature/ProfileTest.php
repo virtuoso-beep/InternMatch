@@ -4,10 +4,12 @@ namespace Tests\Feature;
 
 use App\Enums\AccountStatus;
 use App\Enums\Role;
+use App\Models\HostEstablishment;
 use App\Models\StudentEnrollment;
 use App\Models\User;
 use App\Models\UserProfile;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -32,6 +34,50 @@ class ProfileTest extends TestCase
             ->assertJsonMissingPath('data.avatar_path')->assertDontSee('Another user private address');
 
         $this->assertDatabaseMissing('user_profiles', ['user_id' => $user->id]);
+    }
+
+    /** Contact number: 11 digits starting with 09; common ways of typing a Philippine mobile number are accepted. */
+    public function test_contact_number_must_be_an_11_digit_mobile_number_starting_with_09(): void
+    {
+        $user = User::factory()->withRole(Role::Student)->create();
+        $this->actingAs($user);
+        foreach ([['0917 123 4567', '09171234567'], ['+63 917-123-4567', '09171234567'], ['639171234567', '09171234567'],
+            ['09171234567', '09171234567'], ['(0917) 123.4567', '09171234567']] as [$typed, $stored]) {
+            $this->patchJson('/api/v1/profile', ['contact_number' => $typed])->assertOk()->assertJsonPath('data.contact_number', $stored);
+        }
+        // A missing leading 0 is never added for the user (917..., or a number Excel turned into 9171234567).
+        foreach (['09304067292r098094', '0917123456', '091712345678', '08171234567', 'call me', '917-123-4567', 9171234567] as $invalid) {
+            $this->patchJson('/api/v1/profile', ['contact_number' => $invalid])->assertUnprocessable()
+                ->assertJsonValidationErrors(['contact_number' => 'Enter a Philippine mobile number']);
+        }
+        $this->patchJson('/api/v1/profile', ['contact_number' => ''])->assertOk()->assertJsonPath('data.contact_number', null);
+    }
+
+    /** Preferred places: cities of active hosts linked to the student's program; plus travel distance. */
+    public function test_students_choose_a_preferred_location_from_their_programs_host_cities(): void
+    {
+        $enrollment = StudentEnrollment::factory()->create();
+        $program = $enrollment->programTerm->program_id;
+        $term = $enrollment->programTerm->academic_term_id;
+        $host = fn (string $city, bool $active = true) => HostEstablishment::factory()->create(['city' => $city, 'is_active' => $active]);
+        foreach ([$host('Tagum City'), $host('Davao City'), $host(' tagum  city'), $host('Panabo City', false)] as $linked) {
+            DB::table('host_program_capacity')->insert(['host_establishment_id' => $linked->id, 'program_id' => $program, 'academic_term_id' => $term, 'capacity' => 2]);
+        }
+        $host('Mati City'); // not linked to the student's program
+
+        $this->actingAs($enrollment->student->user)->getJson('/api/v1/profile')->assertOk()
+            ->assertJsonPath('data.location_options', ['Davao City', 'Tagum City']);
+
+        // Travel distance and up to three listed places are saved; anything else is refused.
+        $this->patchJson('/api/v1/profile', ['preferred_distance_km' => 10, 'preferred_cities' => ['Tagum City', 'Davao City']])->assertOk()
+            ->assertJsonPath('data.preferred_distance_km', 10)->assertJsonPath('data.preferred_cities', ['Tagum City', 'Davao City']);
+        $this->patchJson('/api/v1/profile', ['preferred_cities' => ['Mati City']])->assertUnprocessable()->assertJsonValidationErrors('preferred_cities');
+        $this->patchJson('/api/v1/profile', ['preferred_cities' => ['Tagum City', 'Davao City', 'Tagum City']])->assertUnprocessable();
+        $this->patchJson('/api/v1/profile', ['preferred_distance_km' => 7])->assertUnprocessable()->assertJsonValidationErrors('preferred_distance_km');
+        $this->patchJson('/api/v1/profile', ['preferred_distance_km' => null, 'preferred_cities' => []])->assertOk()
+            ->assertJsonPath('data.preferred_distance_km', null)->assertJsonPath('data.preferred_cities', []);
+        $this->actingAs(User::factory()->withRole(Role::Coordinator)->create())->getJson('/api/v1/profile')
+            ->assertOk()->assertJsonPath('data.location_options', []);
     }
 
     public function test_saved_profile_survives_a_subsequent_read_and_does_not_change_another_user(): void

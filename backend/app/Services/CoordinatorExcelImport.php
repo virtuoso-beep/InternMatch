@@ -41,6 +41,9 @@ class CoordinatorExcelImport
         }
         $program = self::authorize($actor, (int) $input['program_id']);
         $term = isset($input['academic_term_id']) ? AcademicTerm::findOrFail($input['academic_term_id']) : null;
+        if ($term) {
+            abort_unless($term->is_active, 422, 'The term '.$term->name.' is closed. Import into the current open term; earlier terms are kept under History.');
+        }
         abort_if(! $term && collect($input['rows'])->contains(fn ($row) => ($row['kind'] ?? '') !== 'agreement'), 422, 'Academic term is required.');
         $results = [];
         $seen = [];
@@ -130,7 +133,8 @@ class CoordinatorExcelImport
                             $warnings[] = 'Existing historical enrollment status is preserved.';
                         }
                         foreach (['name', 'email'] as $field) {
-                            if (! empty($row[$field]) && $student->user && self::norm($row[$field]) !== self::norm($student->user->$field)) {
+                            if (! empty($row[$field]) && $student->user && self::norm($row[$field]) !== self::norm($student->user->$field)
+                                && ! ($field === 'name' && self::sameName($row[$field], $student->user->name))) {
                                 $warnings[] = "Existing {$field} differs. Existing identity will not be overwritten.";
                                 if (! ($row['keep_existing'] ?? false)) {
                                     $errors[] = "Confirm Keep existing identity or correct the {$field}.";
@@ -397,7 +401,10 @@ class CoordinatorExcelImport
         $created = false;
         $host = isset($m['host_id']) ? HostEstablishment::findOrFail($m['host_id']) : null;
         if (! $host && ! empty($r['host_name'])) {
-            $host = HostEstablishment::create(['code' => 'IMP-'.Str::uuid(), 'name' => $r['host_name'], 'address' => $r['host_address'], 'city' => $r['city'],
+            // The file's HTE ID when it is free; otherwise the next reference code (HTE-121, ...).
+            $code = filled($r['host_code'] ?? null) && ! HostEstablishment::where('code', trim((string) $r['host_code']))->exists()
+                ? trim((string) $r['host_code']) : HostManagement::nextCode();
+            $host = HostEstablishment::create(['code' => $code, 'name' => $r['host_name'], 'address' => $r['host_address'], 'city' => $r['city'],
                 'latitude' => filled($r['latitude'] ?? null) ? $r['latitude'] : null, 'longitude' => filled($r['longitude'] ?? null) ? $r['longitude'] : null, 'is_active' => true]);
             $created = true;
         }
@@ -471,6 +478,30 @@ class CoordinatorExcelImport
     public static function norm(string $value): string
     {
         return mb_strtolower(trim(preg_replace('/\s+/', ' ', $value)));
+    }
+
+    /**
+     * The same person written two ways: "Noel Andrew S. Zafra" and "Noel Andrew Sui Zafra". Every word must match,
+     * or be the initial of the matching word. Used only when the Student ID already matches.
+     */
+    public static function sameName(string $a, string $b): bool
+    {
+        $words = fn (string $v) => array_values(array_filter(explode(' ', trim(preg_replace('/[^a-z0-9ñ]+/u', ' ', mb_strtolower($v))))));
+        [$x, $y] = [$words($a), $words($b)];
+        if ($x === $y) {
+            return true;
+        }
+        if ($x === [] || count($x) !== count($y)) {
+            return false;
+        }
+        foreach ($x as $i => $word) {
+            $other = $y[$i];
+            if ($word !== $other && ! (mb_strlen($word) === 1 && str_starts_with($other, $word)) && ! (mb_strlen($other) === 1 && str_starts_with($word, $other))) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static function createOpportunity(User $actor, Program $program, HostEstablishment $host, array $preview, array $row): Opportunity

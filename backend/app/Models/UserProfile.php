@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-#[Fillable(['user_id', 'contact_number', 'address', 'latitude', 'longitude', 'bio', 'preferred_internship_location', 'knowledge_areas', 'avatar_disk', 'avatar_path', 'notify_email', 'notify_digest'])]
+#[Fillable(['user_id', 'contact_number', 'address', 'latitude', 'longitude', 'bio', 'preferred_internship_location', 'preferred_distance_km', 'preferred_cities', 'knowledge_areas', 'avatar_disk', 'avatar_path', 'notify_email', 'notify_digest'])]
 class UserProfile extends Model
 {
     /** @use HasFactory<UserProfileFactory> */
@@ -21,6 +21,8 @@ class UserProfile extends Model
             'longitude' => 'decimal:7',
             'notify_email' => 'boolean',
             'notify_digest' => 'boolean',
+            'preferred_distance_km' => 'integer',
+            'preferred_cities' => 'array',
         ];
     }
 

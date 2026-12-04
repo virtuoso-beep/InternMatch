@@ -1,32 +1,46 @@
-import { useEffect, useState } from "react";
+import { termName, termWithDates } from "@/lib/term";
+import { FilePreview } from "./FilePreview";
+import { TermSlot, TermTabs } from "./TermBar";
+import { useIncludeSynthetic } from "./useIncludeSynthetic";
+import { Select } from "./Select";
+import { useEffect, useRef, useState } from "react";
 import { Download, Plus, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmButton, ReasonButton } from "./actions";
+import { prefetchList, useListQuery } from "@/lib/listQuery";
 import { api, mutate, upload } from "@/lib/api";
-import { RequirementCompliance, type ComplianceSummary } from "./RequirementCompliance";
-import { SyntheticToggle } from "./SyntheticToggle";
 import { withSynthetic } from "@/lib/synthetic";
 import { useSessionUser } from "./SessionGuard";
 import {
   Button,
   Card,
   CardTitle,
+  ConfirmDialog,
   cx,
+  FilterTabs,
+  ListToolbar,
   FormField,
   FormGrid,
   FormModal,
   PageHeader,
   Pill,
   ViewModal,
+  ListPager,
 } from "./ui";
 import { inputClass, toFormError, type FormError } from "./formUtils";
+import { LetterForm } from "./EndorsementWorkspace";
 
 type Requirement = {
   id: number;
   is_required: boolean;
   due_at: string | null;
   scheduled_on: string | null;
-  requirement_type: { name: string; kind: "document" | "event" };
+  requirement_type: {
+    name: string;
+    kind: "document" | "event";
+    /** The endorsement letter: uploaded once by the coordinator for the group, never by the student. */
+    coordinator_provided?: boolean;
+  };
 };
 type Attendance = {
   id: number;
@@ -38,6 +52,13 @@ type RequirementData = {
   requirements: Requirement[];
   submissions: Submission[];
   attendances: Attendance[];
+  /** The endorsement letter covering this student, if the coordinator has uploaded one. */
+  endorsement?: {
+    id: number;
+    received_on: string;
+    file_name?: string | null;
+    file_mime?: string | null;
+  } | null;
 };
 type Submission = {
   id: number;
@@ -45,7 +66,7 @@ type Submission = {
   status: string;
   revision: number;
   submitted_at?: string | null;
-  document: { original_name: string };
+  document: { original_name: string; mime_type?: string | null };
   reviews: { comments: string | null }[];
 };
 type Enrollment = {
@@ -59,6 +80,9 @@ export function RequirementWorkspace() {
   const [enrollments, setEnrollments] = useState<Enrollment[] | null>(null);
   const [error, setError] = useState("");
   const isStudent = user.role === "student";
+  // The term choice lives in the page header (left: the semester; right: Current term / History and the buttons).
+  const [period, setPeriod] = useState<"current" | "history">("current");
+  const [historyTerm, setHistoryTerm] = useState("");
   useEffect(() => {
     if (!isStudent) return;
     let active = true;
@@ -78,10 +102,21 @@ export function RequirementWorkspace() {
       {user.role !== "student" && (
         <PageHeader
           title={user.role === "coordinator" ? "Requirements tracking" : "Requirements"}
-          subtitle="Submit documents, record event attendance, and track coordinator confirmation."
+          subtitle="One row per student. Click a status to open the document and approve or return it."
+          aside={
+            <TermSlot value={period} historyTerm={historyTerm} onHistoryTerm={setHistoryTerm} />
+          }
+          action={
+            <>
+              <TermTabs value={period} onChange={setPeriod} />
+              {user.role === "coordinator" && <EndorsementButton />}
+              {(user.role === "coordinator" || user.role === "admin") && (
+                <RequirementConfiguration compact />
+              )}
+            </>
+          }
         />
       )}
-      {["admin", "coordinator"].includes(user.role) && <RequirementConfiguration />}
       {user.role === "student" ? (
         <>
           {error && <p role="alert">{error}</p>}
@@ -94,11 +129,14 @@ export function RequirementWorkspace() {
           </div>
         </>
       ) : (
-        <RequirementTracking />
+        <RequirementTracking period={period} historyTerm={historyTerm} />
       )}
     </>
   );
 }
+
+const reloadRequirements = () =>
+  window.dispatchEvent(new Event("internmatch:requirements-changed"));
 
 function StudentRequirements({ enrollment }: { enrollment: Enrollment }) {
   const [data, setData] = useState<RequirementData | null>(null);
@@ -106,6 +144,7 @@ function StudentRequirements({ enrollment }: { enrollment: Enrollment }) {
   const [revision, setRevision] = useState(0);
   const [filter, setFilter] = useState("All");
   const [search, setSearch] = useState("");
+  const [letterOpen, setLetterOpen] = useState(false);
   const [modal, setModal] = useState<{ kind: "upload" | "history" | "event"; id?: number } | null>(
     null,
   );
@@ -128,6 +167,9 @@ function StudentRequirements({ enrollment }: { enrollment: Enrollment }) {
       .filter((item) => item.program_term_requirement_id === id)
       .sort((a, b) => b.revision - a.revision);
   function state(requirement: Requirement) {
+    if (requirement.requirement_type.coordinator_provided) {
+      return data?.endorsement ? "Completed" : "Not yet submitted";
+    }
     if (requirement.requirement_type.kind === "event") {
       const attendance = data?.attendances.find(
         (item) => item.program_term_requirement_id === requirement.id,
@@ -144,27 +186,27 @@ function StudentRequirements({ enrollment }: { enrollment: Enrollment }) {
           : "Missing";
   }
   const required = data?.requirements.filter((item) => item.is_required) ?? [];
-  const complete = required.filter((item) => state(item) === "Approved").length;
+  const complete = required.filter((item) =>
+    ["Approved", "Completed"].includes(state(item)),
+  ).length;
+  // "Completed" (endorsement letter) is listed with Approved; "Not yet submitted" with Missing.
+  const matches = (item: Requirement) =>
+    filter === "All" ||
+    state(item) === filter ||
+    (filter === "Approved" && state(item) === "Completed") ||
+    (filter === "Missing" && state(item) === "Not yet submitted");
   const visible =
     data?.requirements.filter(
       (item) =>
-        (filter === "All" || state(item) === filter) &&
+        matches(item) &&
         item.requirement_type.name.toLowerCase().includes(search.trim().toLowerCase()),
     ) ?? [];
   return (
     <div className="space-y-6">
+      {/* Each row has its own Upload action, so the page needs no separate upload button. */}
       <PageHeader
         title="Requirements"
         subtitle="Upload and track the documents required before and during deployment."
-        action={
-          <Button
-            disabled={!data?.requirements.some((item) => item.requirement_type.kind === "document")}
-            onClick={() => setModal({ kind: "upload" })}
-            className="bg-brand text-brand-foreground hover:bg-brand/90 font-medium px-4 py-2 rounded-lg shadow-sm"
-          >
-            Upload document
-          </Button>
-        }
       />
 
       {error && (
@@ -257,9 +299,18 @@ function StudentRequirements({ enrollment }: { enrollment: Enrollment }) {
                       const current = submissions(item.id)[0];
                       const status = state(item);
                       const isEvent = item.requirement_type.kind === "event";
+                      const isEndorsement = !!item.requirement_type.coordinator_provided;
 
                       let dateLabel = "No due date";
-                      if (isEvent) {
+                      if (isEndorsement) {
+                        dateLabel = data.endorsement
+                          ? new Date(data.endorsement.received_on).toLocaleDateString("en-US", {
+                              month: "short",
+                              day: "numeric",
+                              year: "numeric",
+                            })
+                          : "Provided by your coordinator";
+                      } else if (isEvent) {
                         dateLabel = item.scheduled_on ?? "Date not announced";
                       } else if (current?.submitted_at) {
                         const formatted = new Date(current.submitted_at).toLocaleDateString(
@@ -289,12 +340,28 @@ function StudentRequirements({ enrollment }: { enrollment: Enrollment }) {
                             {status === "Pending" && <Pill tone="warn">Pending</Pill>}
                             {status === "Missing" && <Pill tone="brand">Missing</Pill>}
                             {status === "Returned" && <Pill tone="brand">Returned</Pill>}
+                            {status === "Completed" && <Pill tone="success">Completed</Pill>}
+                            {status === "Not yet submitted" && (
+                              <Pill tone="muted">Not yet submitted</Pill>
+                            )}
                           </td>
                           <td className="py-4 px-6 text-muted-foreground whitespace-nowrap">
                             {dateLabel}
                           </td>
                           <td className="py-4 px-6 whitespace-nowrap">
-                            {isEvent ? (
+                            {isEndorsement ? (
+                              data.endorsement ? (
+                                <button
+                                  className="font-semibold text-brand hover:underline cursor-pointer"
+                                  aria-label={`View ${item.requirement_type.name}`}
+                                  onClick={() => setLetterOpen(true)}
+                                >
+                                  View
+                                </button>
+                              ) : (
+                                <span className="text-muted-foreground">No action needed</span>
+                              )
+                            ) : isEvent ? (
                               <button
                                 className="font-semibold text-brand hover:underline cursor-pointer"
                                 aria-label={`Attendance ${item.requirement_type.name}`}
@@ -341,6 +408,25 @@ function StudentRequirements({ enrollment }: { enrollment: Enrollment }) {
               }}
             />
           )}
+          {letterOpen && data.endorsement && (
+            <ViewModal
+              open
+              size="lg"
+              onClose={() => setLetterOpen(false)}
+              title="Endorsement Letter"
+              description="Uploaded by your coordinator for the students placed at your company."
+            >
+              {data.endorsement.file_name ? (
+                <FilePreview
+                  path={`/endorsements/${data.endorsement.id}/file`}
+                  fileName={data.endorsement.file_name}
+                  mimeType={data.endorsement.file_mime}
+                />
+              ) : (
+                <p className="text-sm text-muted-foreground">No file is attached to this letter.</p>
+              )}
+            </ViewModal>
+          )}
         </>
       )}
     </div>
@@ -369,6 +455,11 @@ function RequirementDialog({
   const history = data.submissions
     .filter((item) => item.program_term_requirement_id === Number(selected))
     .sort((a, b) => b.revision - a.revision);
+  // The newest revision is shown by default; Preview switches to an older one.
+  const [previewId, setPreviewId] = useState<number | null>(null);
+  const shown = history.some((item) => item.id === previewId)
+    ? previewId
+    : (history[0]?.id ?? null);
   async function download(item: Submission) {
     setBusy(true);
     setError("");
@@ -441,7 +532,7 @@ function RequirementDialog({
         }}
       >
         <FormField label="Requirement" required>
-          <select
+          <Select
             name="requirement_id"
             required
             disabled={busy}
@@ -451,13 +542,17 @@ function RequirementDialog({
           >
             <option value="">Select a document requirement</option>
             {data.requirements
-              .filter((item) => item.requirement_type.kind === "document")
+              .filter(
+                (item) =>
+                  item.requirement_type.kind === "document" &&
+                  !item.requirement_type.coordinator_provided,
+              )
               .map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.requirement_type.name}
                 </option>
               ))}
-          </select>
+          </Select>
         </FormField>
         <FormField label="Document file" required helper="PDF, JPG, PNG or DOCX. Maximum 10 MB.">
           <input
@@ -478,7 +573,7 @@ function RequirementDialog({
       open
       onClose={onClose}
       title={requirement?.requirement_type.name ?? "Requirement details"}
-      size="md"
+      size={mode.kind === "history" ? "lg" : "md"}
       actions={
         currentKind === "history" ? (
           <Button variant="outline" disabled={busy} onClick={() => setCurrentKind("upload")}>
@@ -521,15 +616,21 @@ function RequirementDialog({
                     </p>
                   ),
               )}
-              <Button
-                className="mt-3"
-                variant="outline"
-                disabled={busy}
-                onClick={() => download(item)}
-              >
-                <Download size={16} aria-hidden="true" />
-                Download revision {item.revision}
-              </Button>
+              {shown === item.id ? (
+                <div className="mt-3">
+                  <DocumentPreview submission={item} />
+                </div>
+              ) : (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button variant="outline" onClick={() => setPreviewId(item.id)}>
+                    Preview revision {item.revision}
+                  </Button>
+                  <Button variant="outline" disabled={busy} onClick={() => download(item)}>
+                    <Download size={16} aria-hidden="true" />
+                    Download revision {item.revision}
+                  </Button>
+                </div>
+              )}
             </section>
           ))}
         </div>
@@ -538,276 +639,571 @@ function RequirementDialog({
   );
 }
 
-export function RequirementConfiguration() {
-  type Config = {
-    program_terms: {
-      id: number;
-      program: { code: string };
-      academic_term: { code: string };
-      requirements: (Requirement & {
-        requirement_type_id: number;
-        required_before_deployment: boolean;
-      })[];
-    }[];
-    types: { id: number; name: string; kind: string }[];
-  };
-  const [config, setConfig] = useState<Config | null>(null);
-  const [term, setTerm] = useState("");
-  const [type, setType] = useState("");
-  const [required, setRequired] = useState(true);
-  const [deployment, setDeployment] = useState(true);
-  const [due, setDue] = useState("");
-  const [scheduled, setScheduled] = useState("");
-  const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
+type ConfigRequirement = Requirement & {
+  requirement_type_id: number;
+  required_before_deployment: boolean;
+};
+type ConfigTerm = {
+  id: number;
+  program: { code: string; name?: string };
+  academic_term: { code: string; name: string; is_active?: boolean };
+  requirements: ConfigRequirement[];
+};
+type RequirementConfig = {
+  program_terms: ConfigTerm[];
+  types: { id: number; name: string; kind: string; coordinator_provided?: boolean }[];
+};
+
+/** One choice instead of two checkboxes: when the requirement is due. */
+const WHEN = [
+  {
+    key: "before_deployment",
+    label: "Before deployment",
+    hint: "Needed before the student starts the internship",
+  },
+  {
+    key: "before_completion",
+    label: "Before completion",
+    hint: "Needed before the internship ends",
+  },
+  { key: "optional", label: "Optional", hint: "Students may submit it, but it is not required" },
+] as const;
+type When = (typeof WHEN)[number]["key"];
+const whenOf = (r: ConfigRequirement): When =>
+  r.required_before_deployment
+    ? "before_deployment"
+    : r.is_required
+      ? "before_completion"
+      : "optional";
+const shortDate = (value: string) =>
+  new Date(value).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+/** Tell the tracking table to reload after the list changes (it adds or removes a column). */
+const listChanged = () => window.dispatchEvent(new Event("internmatch:requirements-changed"));
+
+/**
+ * The requirement list of a program and term: what students must submit or attend. Coordinators manage
+ * their own programs; admins every program. "compact" is the header button on the Requirements page.
+ */
+export function RequirementConfiguration({ compact = false }: { compact?: boolean } = {}) {
   const [open, setOpen] = useState(false);
-  const [formError, setFormError] = useState<FormError | null>(null);
-  useEffect(() => {
-    let active = true;
-    api<Config>("/requirement-configuration")
-      .then((value) => {
-        if (active) setConfig(value);
-      })
-      .catch((cause: Error) => {
-        if (active) setMessage(cause.message);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-  const selected = config?.program_terms.find((item) => item.id === Number(term));
-  useEffect(() => {
-    const current = selected?.requirements.find(
-      (item) => item.requirement_type_id === Number(type),
+  const button = (
+    <Button onClick={() => setOpen(true)}>
+      <Plus size={16} aria-hidden="true" />
+      Manage requirement list
+    </Button>
+  );
+  const dialog = open && <RequirementListDialog onClose={() => setOpen(false)} />;
+  if (compact)
+    return (
+      <>
+        {button}
+        {dialog}
+      </>
     );
-    setScheduled(current?.scheduled_on ?? "");
-    setRequired(current?.is_required ?? true);
-    setDeployment(current?.required_before_deployment ?? true);
-    const date = current?.due_at ? new Date(current.due_at) : null;
-    setDue(
-      date
-        ? new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
-        : "",
-    );
-  }, [selected, type]);
   return (
     <Card className="mb-5">
-      <CardTitle>Configure program requirements</CardTitle>
+      <CardTitle>Program requirements</CardTitle>
       <p className="mb-3 text-sm">
-        Select an enrolled program and term. Existing requirements are updated when saved.
+        What students of each program and term must submit or attend, and when it is due.
       </p>
-      <Button
-        disabled={!config}
-        onClick={() => {
-          setFormError(null);
-          setOpen(true);
-        }}
-      >
-        <Plus size={16} aria-hidden="true" />
-        Configure requirement
-      </Button>
-      <FormModal
-        open={open}
-        onClose={() => setOpen(false)}
-        title="Configure requirement"
-        description="Saving updates the requirement if it already exists for this program and term."
-        submitLabel="Save requirement"
-        busy={busy}
-        submitDisabled={!config}
-        error={formError}
-        onSubmit={async () => {
-          setBusy(true);
-          setFormError(null);
-          try {
-            await mutate(`/program-terms/${term}/requirements`, {
-              requirement_type_id: Number(type),
-              is_required: required,
-              required_before_deployment: deployment,
-              due_at: due ? new Date(due).toISOString() : null,
-              scheduled_on:
-                config?.types.find((item) => item.id === Number(type))?.kind === "event"
-                  ? scheduled || null
-                  : null,
-            });
-            setConfig(await api<Config>("/requirement-configuration"));
-            setOpen(false);
-            toast.success("Requirement saved");
-          } catch (cause) {
-            setFormError(toFormError(cause, "Unable to save requirement."));
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        <FormGrid>
-          <FormField label="Program and term" required>
-            <select
-              required
-              name="program_term_id"
-              value={term}
-              onChange={(event) => setTerm(event.target.value)}
-              className={inputClass}
-            >
-              <option value="">Select program and term</option>
-              {config?.program_terms.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.program.code} · {item.academic_term.code}
-                </option>
-              ))}
-            </select>
-          </FormField>
-          <FormField label="Requirement type" required>
-            <select
-              required
-              name="requirement_type_id"
-              value={type}
-              onChange={(event) => setType(event.target.value)}
-              className={inputClass}
-            >
-              <option value="">Select requirement</option>
-              {config?.types.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
-          </FormField>
-          <FormField label="Due date and time (local)">
-            <input
-              type="datetime-local"
-              name="due_at"
-              value={due}
-              onChange={(event) => setDue(event.target.value)}
-              className={inputClass}
-            />
-          </FormField>
-          {config?.types.find((item) => item.id === Number(type))?.kind === "event" && (
-            <FormField label="Event date" helper="Leave empty until the date is announced.">
-              <input
-                type="date"
-                name="scheduled_on"
-                value={scheduled}
-                onChange={(event) => setScheduled(event.target.value)}
-                className={inputClass}
-              />
-            </FormField>
-          )}
-        </FormGrid>
-        <div className="space-y-2 text-sm">
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              name="is_required"
-              checked={required}
-              onChange={(event) => setRequired(event.target.checked)}
-            />
-            Required for completion
-          </label>
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              name="required_before_deployment"
-              checked={deployment}
-              onChange={(event) => setDeployment(event.target.checked)}
-            />
-            Required before deployment
-          </label>
-        </div>
-      </FormModal>
-      {selected && (
-        <ul className="mt-3 text-sm">
-          {selected.requirements.map((item) => (
-            <li key={item.id}>
-              {item.requirement_type.name} ·{" "}
-              {item.required_before_deployment
-                ? "Before deployment"
-                : item.is_required
-                  ? "Before completion"
-                  : "Optional"}
-            </li>
-          ))}
-        </ul>
-      )}
-      {message && (
-        <p role="status" className="mt-3">
-          {message}
-        </p>
-      )}
+      {button}
+      {dialog}
     </Card>
   );
 }
 
-type TrackingRow = Enrollment & RequirementData & { is_synthetic?: boolean };
+function RequirementListDialog({ onClose }: { onClose: () => void }) {
+  const [config, setConfig] = useState<RequirementConfig | null>(null);
+  const [termId, setTermId] = useState<number | null>(null);
+  const [error, setError] = useState("");
+  const [editing, setEditing] = useState<ConfigRequirement | "new" | null>(null);
+  const [removing, setRemoving] = useState<ConfigRequirement | null>(null);
+  const [removeError, setRemoveError] = useState("");
+  const [removeBusy, setRemoveBusy] = useState(false);
+  const load = () =>
+    api<RequirementConfig>("/requirement-configuration")
+      .then((value) => {
+        setConfig(value);
+        // Open on the current term: the only one, else the first active one.
+        setTermId(
+          (current) =>
+            current ??
+            (value.program_terms.find((t) => t.academic_term.is_active) ?? value.program_terms[0])
+              ?.id ??
+            null,
+        );
+      })
+      .catch((cause: Error) => setError(cause.message));
+  useEffect(() => {
+    void load();
+  }, []);
+  const term = config?.program_terms.find((t) => t.id === termId);
+  const listed = new Set(term?.requirements.map((r) => r.requirement_type_id));
+  return (
+    <ViewModal
+      open
+      onClose={onClose}
+      size="lg"
+      title="Requirement list"
+      description={
+        term
+          ? `What ${term.program.code} students in ${termName(term.academic_term)} must submit or attend.`
+          : "What students must submit or attend."
+      }
+    >
+      {error && (
+        <p role="alert" className="text-sm text-brand">
+          {error}
+        </p>
+      )}
+      {!config && !error && <p role="status">Loading the requirement list…</p>}
+      {config && config.program_terms.length === 0 && (
+        <p className="text-sm text-muted-foreground">No program and term is assigned to you yet.</p>
+      )}
+      {config && term && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            {config.program_terms.length > 1 ? (
+              <label className="text-sm font-medium">
+                Program and term
+                <Select
+                  className={inputClass + " mt-1"}
+                  value={term.id}
+                  onChange={(event) => setTermId(Number(event.target.value))}
+                >
+                  {config.program_terms.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.program.code} · {termWithDates(t.academic_term)}
+                      {t.academic_term.is_active === false ? " (closed)" : ""}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+            ) : (
+              <p className="text-sm">
+                <span className="text-muted-foreground">Program and term: </span>
+                <span className="font-medium">
+                  {term.program.code} · {termName(term.academic_term)}
+                </span>
+              </p>
+            )}
+            <Button variant="outline" size="sm" onClick={() => setEditing("new")}>
+              <Plus size={14} aria-hidden="true" />
+              Add requirement
+            </Button>
+          </div>
+          {term.requirements.length === 0 ? (
+            <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
+              No requirements yet. Add the first one.
+            </p>
+          ) : (
+            <div className="overflow-x-auto rounded-lg border">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-muted/40 text-xs text-muted-foreground">
+                  <tr>
+                    <th className="px-3 py-2 font-semibold">Requirement</th>
+                    <th className="px-3 py-2 font-semibold">When</th>
+                    <th className="px-3 py-2 font-semibold">Date</th>
+                    <th className="px-3 py-2 font-semibold">
+                      <span className="sr-only">Actions</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {[...term.requirements]
+                    .sort(
+                      (a, b) =>
+                        WHEN.findIndex((w) => w.key === whenOf(a)) -
+                        WHEN.findIndex((w) => w.key === whenOf(b)),
+                    )
+                    .map((r) => (
+                      <tr key={r.id}>
+                        <td className="px-3 py-2.5">
+                          <span className="font-medium">{r.requirement_type.name}</span>
+                          <span className="block text-xs text-muted-foreground">
+                            {r.requirement_type.kind === "event"
+                              ? "Event (attendance)"
+                              : r.requirement_type.coordinator_provided
+                                ? "Document you upload for the group (host's page)"
+                                : "Document the student uploads"}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 whitespace-nowrap">
+                          <Pill
+                            tone={
+                              whenOf(r) === "optional"
+                                ? "muted"
+                                : whenOf(r) === "before_deployment"
+                                  ? "warn"
+                                  : "info"
+                            }
+                          >
+                            {WHEN.find((w) => w.key === whenOf(r))?.label}
+                          </Pill>
+                        </td>
+                        <td className="px-3 py-2.5 whitespace-nowrap text-muted-foreground">
+                          {r.requirement_type.kind === "event"
+                            ? r.scheduled_on
+                              ? shortDate(r.scheduled_on + "T00:00:00")
+                              : "Not announced"
+                            : r.due_at
+                              ? `Due ${shortDate(r.due_at)}`
+                              : "No due date"}
+                        </td>
+                        <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                          <Button size="sm" variant="outline" onClick={() => setEditing(r)}>
+                            Edit
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setRemoveError("");
+                              setRemoving(r);
+                            }}
+                          >
+                            Remove
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+      {editing && term && config && (
+        <RequirementEditor
+          term={term}
+          types={config.types.filter((t) => editing !== "new" || !listed.has(t.id))}
+          editing={editing === "new" ? null : editing}
+          onClose={() => setEditing(null)}
+          onSaved={async () => {
+            setEditing(null);
+            await load();
+            listChanged();
+          }}
+        />
+      )}
+      {removing && term && (
+        <ConfirmDialog
+          open
+          title={`Remove ${removing.requirement_type.name}?`}
+          description={`Students in ${term.program.code} · ${termName(term.academic_term)} will no longer see it. This is only possible while no student has submitted it.`}
+          confirmLabel="Remove"
+          busy={removeBusy}
+          error={removeError || undefined}
+          onCancel={() => setRemoving(null)}
+          onConfirm={async () => {
+            setRemoveBusy(true);
+            setRemoveError("");
+            try {
+              await mutate(
+                `/program-terms/${term.id}/requirements/${removing.id}`,
+                undefined,
+                "DELETE",
+              );
+              toast.success(`${removing.requirement_type.name} removed`);
+              setRemoving(null);
+              await load();
+              listChanged();
+            } catch (cause) {
+              setRemoveError(toFormError(cause, "Could not remove the requirement.").message);
+            } finally {
+              setRemoveBusy(false);
+            }
+          }}
+        />
+      )}
+    </ViewModal>
+  );
+}
+
+/** Add a requirement to the list, or change when an existing one is due. */
+function RequirementEditor({
+  term,
+  types,
+  editing,
+  onClose,
+  onSaved,
+}: {
+  term: ConfigTerm;
+  types: RequirementConfig["types"];
+  editing: ConfigRequirement | null;
+  onClose: () => void;
+  onSaved: () => Promise<void>;
+}) {
+  const [type, setType] = useState(editing ? String(editing.requirement_type_id) : "");
+  // "Other": a requirement that is not in the list, typed here.
+  const [newName, setNewName] = useState("");
+  const [newKind, setNewKind] = useState<"document" | "event">("document");
+  const typingNew = type === "__new__";
+  const [when, setWhen] = useState<When>(editing ? whenOf(editing) : "before_deployment");
+  const [due, setDue] = useState(
+    editing?.due_at ? new Date(editing.due_at).toLocaleDateString("en-CA") : "",
+  );
+  const [scheduled, setScheduled] = useState(editing?.scheduled_on ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<FormError | null>(null);
+  const kind = typingNew
+    ? newKind
+    : (editing?.requirement_type.kind ?? types.find((t) => t.id === Number(type))?.kind);
+  return (
+    <FormModal
+      open
+      onClose={onClose}
+      title={editing ? `Edit ${editing.requirement_type.name}` : "Add requirement"}
+      description={`${term.program.code} · ${termName(term.academic_term)}`}
+      submitLabel={editing ? "Save changes" : "Add requirement"}
+      busy={busy}
+      error={error}
+      submitDisabled={!type || (typingNew && newName.trim().length < 2)}
+      onSubmit={async () => {
+        setBusy(true);
+        setError(null);
+        try {
+          await mutate(`/program-terms/${term.id}/requirements`, {
+            ...(typingNew
+              ? { new_type_name: newName.trim(), new_type_kind: newKind }
+              : { requirement_type_id: Number(type) }),
+            is_required: when !== "optional",
+            required_before_deployment: when === "before_deployment",
+            // A due date means the end of that day, in local time.
+            due_at: kind !== "event" && due ? new Date(`${due}T23:59`).toISOString() : null,
+            scheduled_on: kind === "event" ? scheduled || null : null,
+          });
+          toast.success(editing ? "Requirement updated" : "Requirement added");
+          await onSaved();
+        } catch (cause) {
+          setError(toFormError(cause, "Could not save the requirement."));
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      {!editing && (
+        <FormField label="Requirement" required>
+          <Select
+            required
+            name="requirement_type_id"
+            value={type}
+            onChange={(event) => setType(event.target.value)}
+            className={inputClass}
+          >
+            <option value="">Choose a requirement</option>
+            {types.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+                {t.kind === "event" ? " (event)" : ""}
+              </option>
+            ))}
+            <option value="__new__">Other (type a new one)</option>
+          </Select>
+        </FormField>
+      )}
+      {!editing && typingNew && (
+        <div className="space-y-3 rounded-lg border bg-muted/30 p-3">
+          <FormField label="Name of the new requirement" required>
+            <input
+              autoFocus
+              className={inputClass}
+              value={newName}
+              maxLength={120}
+              placeholder="For example: Vaccination Card"
+              onChange={(event) => setNewName(event.target.value)}
+            />
+          </FormField>
+          {newName.trim().length >= 2 &&
+            types.some(
+              (t) =>
+                t.name.trim().toLowerCase() === newName.trim().replace(/\s+/g, " ").toLowerCase(),
+            ) && (
+              <p className="text-xs text-muted-foreground">
+                This is already in the list; it will be used instead of adding a second one.
+              </p>
+            )}
+          <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Kind of requirement">
+            {(
+              [
+                ["document", "A document students upload"],
+                ["event", "An event students attend"],
+              ] as const
+            ).map(([value, label]) => (
+              <label
+                key={value}
+                className={cx(
+                  "flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm",
+                  newKind === value
+                    ? "border-brand bg-brand-soft"
+                    : "border-border hover:bg-muted/40",
+                )}
+              >
+                <input
+                  type="radio"
+                  name="new_kind"
+                  className="accent-[var(--brand)]"
+                  checked={newKind === value}
+                  onChange={() => setNewKind(value)}
+                />
+                {label}
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
+      <fieldset>
+        <legend className="text-sm font-medium">When is it needed?</legend>
+        <div className="mt-2 grid gap-2 sm:grid-cols-3">
+          {WHEN.map((option) => {
+            const on = when === option.key;
+            return (
+              <label
+                key={option.key}
+                className={cx(
+                  "flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-sm transition-colors",
+                  on
+                    ? "border-brand bg-brand-soft ring-1 ring-brand"
+                    : "border-border hover:bg-muted/40",
+                )}
+              >
+                <input
+                  type="radio"
+                  name="when"
+                  className="mt-0.5 accent-[var(--color-brand)]"
+                  checked={on}
+                  onChange={() => setWhen(option.key)}
+                />
+                <span>
+                  <span className="block font-medium">{option.label}</span>
+                  <span className="text-xs text-muted-foreground">{option.hint}</span>
+                </span>
+              </label>
+            );
+          })}
+        </div>
+      </fieldset>
+      {kind === "event" ? (
+        <FormField label="Event date" helper="Leave empty until the date is announced.">
+          <input
+            type="date"
+            name="scheduled_on"
+            value={scheduled}
+            onChange={(event) => setScheduled(event.target.value)}
+            className={inputClass}
+          />
+        </FormField>
+      ) : (
+        <FormField label="Due date (optional)" helper="Students see it on their Requirements page.">
+          <input
+            type="date"
+            name="due_at"
+            value={due}
+            onChange={(event) => setDue(event.target.value)}
+            className={inputClass}
+          />
+        </FormField>
+      )}
+    </FormModal>
+  );
+}
+
+type TrackingRow = Enrollment &
+  RequirementData & {
+    is_synthetic?: boolean;
+    endorsement_received_on?: string | null;
+    /** The letter covering this student, for the preview. */
+    endorsement_letter?: { id: number; file_name: string | null; file_mime: string | null } | null;
+    /** The company the student is placed at (approved or active), for the endorsement letter. */
+    placement_host?: { id: number; name: string } | null;
+  };
+type StudentCounts = { all: number; needs_review: number; missing: number; complete: number };
 type TrackingPage = {
   data: TrackingRow[];
   current_page: number;
   last_page: number;
   total: number;
-  summary: ComplianceSummary;
+  student_counts?: StudentCounts;
+};
+// "Missing" is the student's own documents; the endorsement letter (the coordinator's upload) has its own filter.
+// Each student is in one group only, the next step they are waiting on, so the groups add up to "All".
+const SHOW_LABEL: Record<string, string> = {
+  "Needs review": "Waiting for your review",
+  Missing: "Student still has to submit",
+  "No endorsement letter": "Needs endorsement letter",
+  Complete: "Complete",
+};
+const SHOW_PARAM: Record<string, string> = {
+  "Needs review": "needs_review",
+  Missing: "missing",
+  "No endorsement letter": "no_letter",
+  Complete: "complete",
 };
 
 /**
  * Coordinator and admin view: one request per page of 20 enrollments (GET /requirement-tracking), with the
  * compliance summary computed on the server. Replaces one request per enrollment.
  */
-function RequirementTracking() {
-  const [data, setData] = useState<TrackingPage | null>(null);
-  const [error, setError] = useState("");
+function RequirementTracking({
+  period,
+  historyTerm,
+}: {
+  period: "current" | "history";
+  historyTerm: string;
+}) {
   const [page, setPage] = useState(1);
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
-  const [includeSynthetic, setIncludeSynthetic] = useState(false);
+  const [includeSynthetic, setIncludeSynthetic] = useIncludeSynthetic();
   const [revision, setRevision] = useState(0);
+  // Search as you type (after a short pause), applied on the server to every student.
   useEffect(() => {
-    let active = true;
-    setError("");
-    const params = new URLSearchParams({ page: String(page) });
-    if (search) params.set("search", search);
-    api<TrackingPage>(withSynthetic(`/requirement-tracking?${params}`, includeSynthetic))
-      .then((value) => {
-        if (active) setData(value);
-      })
-      .catch((cause: Error) => {
-        if (active) setError(cause.message);
+    const timer = setTimeout(() => {
+      setSearch((current) => {
+        if (current !== query.trim()) setPage(1);
+        return query.trim();
       });
-    return () => {
-      active = false;
-    };
-  }, [page, search, includeSynthetic, revision]);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [query]);
+  // "Show" filter: applied on the server to every student, not only this page.
+  const [show, setShow] = useState("All");
+  // Opened from Pending Approvals ("Open documents", "Upload endorsement letter"): search that student.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const student = params.get("student")?.trim();
+    if (student) {
+      setQuery(student);
+      setSearch(student);
+      if (params.get("test") === "1") setIncludeSynthetic(true);
+    }
+  }, [setIncludeSynthetic]);
+  // Tabs already seen come back at once; the other tabs are loaded quietly after the first answer.
+  const urlFor = (name: string, pageNumber: number) => {
+    const params = new URLSearchParams({ page: String(pageNumber) });
+    if (search) params.set("search", search);
+    if (SHOW_PARAM[name]) params.set("show", SHOW_PARAM[name] ?? "");
+    if (period === "history") params.set("period", "history");
+    if (period === "history" && historyTerm) params.set("history_term_id", historyTerm);
+    return withSynthetic(`/requirement-tracking?${params}`, includeSynthetic);
+  };
+  const { data, loading, error } = useListQuery<TrackingPage>(urlFor(show, page), revision);
+  useEffect(() => {
+    if (!data) return;
+    for (const name of ["All", "Needs review", "Missing", "No endorsement letter", "Complete"])
+      if (name !== show) prefetchList(urlFor(name, 1));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- prefetch once per search / test-data choice
+  }, [!!data, search, includeSynthetic, revision, period]);
+  // The top-bar "Test data" switch changed: start again from the first page.
+  useEffect(() => setPage(1), [includeSynthetic, period]);
   const refresh = () => setRevision((value) => value + 1);
+  useEffect(() => {
+    const reload = () => setRevision((value) => value + 1);
+    window.addEventListener("internmatch:requirements-changed", reload);
+    return () => window.removeEventListener("internmatch:requirements-changed", reload);
+  }, []);
   return (
     <>
-      <div className="mb-4 flex flex-wrap items-end gap-3">
-        <form
-          className="flex flex-wrap items-end gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            setPage(1);
-            setSearch(query.trim());
-          }}
-        >
-          <label className="text-sm">
-            Find student
-            <input
-              type="search"
-              className="mt-1 block rounded-lg border border-input bg-card px-3 py-2 text-sm"
-              placeholder="Name or student ID"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-          </label>
-          <Button type="submit" variant="outline">
-            Search
-          </Button>
-        </form>
-        <SyntheticToggle
-          checked={includeSynthetic}
-          onChange={(value) => {
-            setPage(1);
-            setIncludeSynthetic(value);
-          }}
-        />
-      </div>
       {error && (
         <p role="alert">
           {error}{" "}
@@ -816,166 +1212,634 @@ function RequirementTracking() {
           </button>
         </p>
       )}
-      {!data && !error && <p role="status">Loading requirement tracking…</p>}
-      {data && <RequirementCompliance summary={data.summary} onRefresh={refresh} />}
-      {data?.data.length === 0 && <Card>No enrollment records match.</Card>}
-      <div className="space-y-5">
-        {data?.data.map((row) => (
-          <RequirementsForEnrollment key={row.id} record={row} onChanged={refresh} />
-        ))}
-      </div>
-      {data && data.last_page > 1 && (
-        <div className="mt-4 flex items-center gap-3">
-          <Button variant="outline" disabled={page === 1} onClick={() => setPage((v) => v - 1)}>
-            Previous
-          </Button>
-          <span className="text-sm">
-            Page {data.current_page} of {data.last_page} · {data.total} enrollments
-          </span>
-          <Button
-            variant="outline"
-            disabled={page === data.last_page}
-            onClick={() => setPage((v) => v + 1)}
-          >
-            Next
-          </Button>
+      {/* The boxes and the toolbar are drawn straight away (with "—" until the numbers arrive), so the page
+          never shifts while loading. */}
+      {
+        <ListToolbar
+          tabs={
+            <FilterTabs
+              label="Show students"
+              value={show}
+              onChange={(name) => {
+                setShow(name);
+                setPage(1);
+              }}
+              options={(
+                ["All", "Needs review", "Missing", "No endorsement letter", "Complete"] as const
+              ).map(
+                (name) =>
+                  [
+                    name,
+                    SHOW_LABEL[name] ?? name,
+                    data
+                      ? (data.student_counts?.[
+                          (SHOW_PARAM[name] ?? "all") as keyof StudentCounts
+                        ] ?? 0)
+                      : undefined,
+                  ] as const,
+              )}
+            />
+          }
+          search={{
+            value: query,
+            onChange: setQuery,
+            placeholder: "Find a name or student ID",
+          }}
+        ></ListToolbar>
+      }
+      <p className="mb-3 text-xs text-muted-foreground">
+        Each student is counted once, in the step they are waiting on: first the documents they
+        still have to submit (or fix), then your review, then the endorsement letter. The groups add
+        up to All.
+      </p>
+      {!data && !error && (
+        <Card className="p-0">
+          <p role="status" className="px-4 py-10 text-center text-sm text-muted-foreground">
+            Loading students…
+          </p>
+        </Card>
+      )}
+      {data && (
+        <div aria-busy={loading} className="transition-opacity duration-150">
+          <StudentRequirementTable
+            rows={data.data}
+            onChanged={refresh}
+            filter={show}
+            onFilter={(name) => {
+              setShow(name);
+              setPage(1);
+            }}
+            counts={data.student_counts}
+          />
         </div>
+      )}
+      {data && (
+        <ListPager
+          page={data.current_page}
+          lastPage={data.last_page}
+          total={data.total}
+          perPage={20}
+          noun="students"
+          onPage={setPage}
+        />
       )}
     </>
   );
 }
 
-function RequirementsForEnrollment({
-  record,
+type CellStatus =
+  "Approved" | "To review" | "Missing" | "Returned" | "Completed" | "Not yet submitted";
+
+/** Status of one requirement for one student, in the same words students see. */
+function cellStatus(record: TrackingRow, requirement: Requirement): CellStatus {
+  if (requirement.requirement_type.coordinator_provided) {
+    return record.endorsement_received_on ? "Completed" : "Not yet submitted";
+  }
+  if (requirement.requirement_type.kind === "event") {
+    const attendance = record.attendances.find(
+      (item) => item.program_term_requirement_id === requirement.id,
+    );
+    return attendance?.confirmed_at ? "Approved" : attendance ? "To review" : "Missing";
+  }
+  const latest = record.submissions.find(
+    (item) => item.program_term_requirement_id === requirement.id,
+  );
+  return latest?.status === "approved"
+    ? "Approved"
+    : latest?.status === "rejected"
+      ? "Returned"
+      : latest
+        ? "To review"
+        : "Missing";
+}
+
+const CELL_TONE: Record<CellStatus, "success" | "warn" | "brand" | "muted" | "info"> = {
+  Approved: "success",
+  Completed: "success",
+  "To review": "warn",
+  Returned: "brand",
+  Missing: "muted",
+  "Not yet submitted": "muted",
+};
+const DONE: CellStatus[] = ["Approved", "Completed"];
+
+/**
+ * Coordinator view: one row per student, one column per requirement. Each cell is a plain status; clicking it
+ * opens the documents with Start review, Approve and Return for correction (or attendance for events).
+ */
+function StudentRequirementTable({
+  rows,
   onChanged,
+  filter,
+  onFilter,
+  counts,
 }: {
-  record: TrackingRow;
+  rows: TrackingRow[];
   onChanged: () => void;
+  filter: string;
+  onFilter: (name: string) => void;
+  counts?: StudentCounts | undefined;
 }) {
-  const user = useSessionUser();
-  const enrollment = record;
-  const data: RequirementData = record;
+  const [open, setOpen] = useState<{ row: number; requirement: number } | null>(null);
+  // Columns: every requirement name on this page, in the order the program lists them.
+  const columns = [
+    ...new Set(rows.flatMap((row) => row.requirements.map((r) => r.requirement_type.name))),
+  ];
+  const statuses = (row: TrackingRow) => row.requirements.map((r) => cellStatus(row, r));
+  // The server already filtered every student (not only this page); the counts cover them all too.
+  const visible = rows;
+  const count = (name: string) => counts?.[(SHOW_PARAM[name] ?? "all") as keyof StudentCounts] ?? 0;
+  const current = open ? rows.find((row) => row.id === open.row) : undefined;
+  const requirement = current?.requirements.find((r) => r.id === open?.requirement);
   return (
-    <Card>
-      <CardTitle>
-        {enrollment.student?.user?.name ?? enrollment.program_term.program.code} ·{" "}
-        {enrollment.program_term.academic_term.name}
-      </CardTitle>
-      {data?.requirements.length === 0 && (
-        <p>No requirements have been configured for this program and term.</p>
+    <Card className="p-0">
+      {visible.length === 0 ? (
+        <p className="px-4 py-3 text-sm text-muted-foreground">
+          {filter === "All"
+            ? "No students found."
+            : `No students under "${SHOW_LABEL[filter] ?? filter}".`}{" "}
+          {filter !== "All" && (
+            <button
+              type="button"
+              className="font-semibold text-brand hover:underline"
+              onClick={() => onFilter("All")}
+            >
+              Show all students
+            </button>
+          )}
+        </p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[720px] text-left text-sm">
+            <thead className="bg-muted/30 text-xs text-muted-foreground">
+              <tr>
+                <th scope="col" className="sticky left-0 z-10 bg-card px-4 py-3 font-semibold">
+                  Student
+                </th>
+                <th scope="col" className="px-3 py-3 font-semibold">
+                  Done
+                </th>
+                {columns.map((name) => (
+                  <th key={name} scope="col" className="px-3 py-3 font-semibold">
+                    {name}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {visible.map((row) => {
+                const list = statuses(row);
+                const done = list.filter((s) => DONE.includes(s)).length;
+                return (
+                  <tr key={row.id} className="hover:bg-muted/20">
+                    <th
+                      scope="row"
+                      className="sticky left-0 z-10 bg-card px-4 py-3 text-left font-normal"
+                    >
+                      <span className="font-medium">{row.student?.user?.name ?? "Student"}</span>
+                      <span className="block text-xs text-muted-foreground">
+                        {row.student?.student_number} · {row.program_term.program.code}
+                        {row.is_synthetic ? " · Test data" : ""}
+                      </span>
+                    </th>
+                    <td className="px-3 py-3 whitespace-nowrap text-muted-foreground">
+                      {done} of {list.length}
+                    </td>
+                    {columns.map((name) => {
+                      const item = row.requirements.find((r) => r.requirement_type.name === name);
+                      if (!item) {
+                        return (
+                          <td key={name} className="px-3 py-3 text-muted-foreground">
+                            Not required
+                          </td>
+                        );
+                      }
+                      const status = cellStatus(row, item);
+                      return (
+                        <td key={name} className="px-3 py-3 whitespace-nowrap">
+                          <button
+                            type="button"
+                            className="rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                            aria-label={`${name} for ${row.student?.user?.name ?? "student"}: ${status}. Open details`}
+                            onClick={() => setOpen({ row: row.id, requirement: item.id })}
+                          >
+                            <Pill tone={CELL_TONE[status]}>{status}</Pill>
+                          </button>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
-      <div className="divide-y">
-        {data?.requirements.map((requirement) => {
-          if (requirement.requirement_type.kind === "event") {
-            return (
+      {current &&
+        requirement &&
+        requirement.requirement_type.kind === "document" &&
+        !requirement.requirement_type.coordinator_provided && (
+          <ReviewDialog
+            rows={rows}
+            at={{ row: current.id, requirement: requirement.id }}
+            onMove={(next) => setOpen(next)}
+            onClose={() => setOpen(null)}
+            onChanged={onChanged}
+          />
+        )}
+      {current &&
+        requirement &&
+        (requirement.requirement_type.kind === "event" ||
+          requirement.requirement_type.coordinator_provided) && (
+          <ViewModal
+            open
+            onClose={() => setOpen(null)}
+            title={`${requirement.requirement_type.name} · ${current.student?.user?.name ?? "Student"}`}
+            description={`${current.student?.student_number ?? ""} · ${current.program_term.program.code} · ${current.program_term.academic_term.name}`}
+          >
+            {requirement.requirement_type.coordinator_provided ? (
+              <EndorsementCell record={current} onChanged={onChanged} />
+            ) : (
               <EventRequirement
-                key={requirement.id}
                 requirement={requirement}
-                enrollmentId={enrollment.id}
-                attendance={data.attendances.find(
+                enrollmentId={current.id}
+                attendance={current.attendances.find(
                   (item) => item.program_term_requirement_id === requirement.id,
                 )}
                 onSaved={onChanged}
               />
-            );
-          }
-          const submissions = data.submissions.filter(
-            (item) => item.program_term_requirement_id === requirement.id,
-          );
-          const latest = submissions[0];
-          return (
-            <section key={requirement.id} className="py-4">
-              <h3 className="font-semibold">
-                {requirement.requirement_type.name}
-                {requirement.is_required ? " (required)" : " (optional)"}
-              </h3>
-              <p className="text-sm">
-                Status: {latest?.status.replaceAll("_", " ") ?? "Not submitted"}
-                {requirement.due_at
-                  ? ` · Due ${new Date(requirement.due_at).toLocaleString()}`
-                  : ""}
-              </p>
-              <ul className="space-y-2 text-sm">
-                {submissions.map((item) => (
-                  <li key={item.id}>
-                    <a
-                      className="font-medium underline"
-                      href={`/api/v1/submissions/${item.id}/document`}
-                    >
-                      Revision {item.revision}: {item.document.original_name}
-                    </a>{" "}
-                    · {item.status.replaceAll("_", " ")}
-                    {item.reviews.map(
-                      (review, i) => review.comments && <p key={i}>{review.comments}</p>,
-                    )}
-                  </li>
-                ))}
-              </ul>
-              {user.role === "coordinator" &&
-                latest &&
-                ["submitted", "under_review"].includes(latest.status) && (
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    {latest.status === "submitted" && (
-                      <ConfirmButton
-                        size="sm"
-                        title={`Start reviewing ${requirement.requirement_type.name}?`}
-                        description={`Mark revision ${latest.revision} (${latest.document.original_name}) as under review. The student sees the new status.`}
-                        confirmLabel="Start review"
-                        success="Review started"
-                        onConfirm={() =>
-                          mutate(`/submissions/${latest.id}/review`, {
-                            status: "under_review",
-                            comments: null,
-                          })
-                        }
-                        onDone={onChanged}
-                      >
-                        Start review
-                      </ConfirmButton>
-                    )}
-                    <ConfirmButton
-                      size="sm"
-                      variant="primary"
-                      title={`Approve ${requirement.requirement_type.name}?`}
-                      description={`Approve revision ${latest.revision} (${latest.document.original_name}) for ${enrollment.student?.user?.name ?? "this student"}. The student is notified.`}
-                      confirmLabel="Approve"
-                      success="Requirement approved"
-                      onConfirm={() =>
-                        mutate(`/submissions/${latest.id}/review`, {
-                          status: "approved",
-                          comments: null,
-                        })
-                      }
-                      onDone={onChanged}
-                    >
-                      Approve
-                    </ConfirmButton>
-                    <ReasonButton
-                      size="sm"
-                      title={`Return ${requirement.requirement_type.name} for correction`}
-                      description="The student sees this reason and can upload a corrected revision."
-                      submitLabel="Return document"
-                      field="comments"
-                      success="Document returned to the student"
-                      onSubmit={(reason) =>
-                        mutate(`/submissions/${latest.id}/review`, {
-                          status: "rejected",
-                          comments: reason,
-                        })
-                      }
-                      onDone={onChanged}
-                    >
-                      Return for correction
-                    </ReasonButton>
-                  </div>
-                )}
-            </section>
-          );
-        })}
-      </div>
+            )}
+          </ViewModal>
+        )}
     </Card>
   );
 }
+
+/** Header button: one endorsement letter for a company, covering as many students as needed. */
+function EndorsementButton() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button variant="outline" onClick={() => setOpen(true)}>
+        <Upload size={16} aria-hidden="true" />
+        Upload endorsement letter
+      </Button>
+      {open && (
+        <LetterForm
+          editing={null}
+          onClose={() => setOpen(false)}
+          onSaved={() => {
+            setOpen(false);
+            listChanged();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/** The endorsement letter cell: status, and the upload form (company chosen in the form if not placed). */
+function EndorsementCell({ record, onChanged }: { record: TrackingRow; onChanged: () => void }) {
+  const [uploading, setUploading] = useState(false);
+  if (record.endorsement_received_on) {
+    return (
+      <div className="text-sm">
+        Completed. The endorsement letter covering this student was received on{" "}
+        {new Date(record.endorsement_received_on).toLocaleDateString("en-US", {
+          month: "short",
+          day: "numeric",
+          year: "numeric",
+        })}
+        . To edit it, open the company's page (Host Establishments).
+        {record.endorsement_letter?.file_name && (
+          <div className="mt-3">
+            <FilePreview
+              path={`/endorsements/${record.endorsement_letter.id}/file`}
+              fileName={record.endorsement_letter.file_name}
+              mimeType={record.endorsement_letter.file_mime}
+            />
+          </div>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-3 text-sm">
+      <p>
+        Not yet submitted. You upload the letter the school sends to the company, before placement.
+        One letter can cover many students; students do not upload it.
+      </p>
+      {record.is_synthetic ? (
+        <p className="rounded-lg border border-warn/40 bg-warn-soft p-3">
+          This is a test student. Endorsement letters are only for real students, so a letter cannot
+          be uploaded here.
+        </p>
+      ) : (
+        <Button onClick={() => setUploading(true)}>
+          <Upload size={16} aria-hidden="true" />
+          Upload endorsement letter
+        </Button>
+      )}
+      {uploading && (
+        <LetterForm
+          hostId={record.placement_host?.id}
+          preselect={[record.id]}
+          editing={null}
+          onClose={() => setUploading(false)}
+          onSaved={() => {
+            setUploading(false);
+            onChanged();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/** A submitted file in the review dialog. */
+function DocumentPreview({ submission }: { submission: Submission }) {
+  return (
+    <FilePreview
+      path={`/submissions/${submission.id}/document`}
+      fileName={submission.document.original_name}
+      mimeType={submission.document.mime_type}
+    />
+  );
+}
+
+/**
+ * Review one student's document: the file previewed on the left, details and actions on the right.
+ * Approve or return it (the reason is typed here), then go straight to the next document waiting for review.
+ */
+function ReviewDialog({
+  rows,
+  at,
+  onMove,
+  onClose,
+  onChanged,
+}: {
+  rows: TrackingRow[];
+  at: { row: number; requirement: number };
+  onMove: (next: { row: number; requirement: number }) => void;
+  onClose: () => void;
+  onChanged: () => void;
+}) {
+  const user = useSessionUser();
+  const record = rows.find((r) => r.id === at.row);
+  const requirement = record?.requirements.find((r) => r.id === at.requirement);
+  const submissions = (record?.submissions ?? []).filter(
+    (item) => item.program_term_requirement_id === at.requirement,
+  );
+  const latest = submissions[0];
+  const [shown, setShown] = useState<number | null>(null);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [done, setDone] = useState("");
+  // Approved by mistake: the coordinator can take the approval back (it goes back to "under review").
+  const [undoing, setUndoing] = useState(false);
+  useEffect(() => {
+    setShown(null);
+    setReason("");
+    setError("");
+    setDone("");
+    setUndoing(false);
+  }, [at.row, at.requirement]);
+  // Every document waiting for review on this page, in table order.
+  const queue = rows.flatMap((row) =>
+    row.requirements
+      .filter(
+        (r) =>
+          r.requirement_type.kind === "document" &&
+          !r.requirement_type.coordinator_provided &&
+          cellStatus(row, r) === "To review",
+      )
+      .map((r) => ({ row: row.id, requirement: r.id })),
+  );
+  const next =
+    queue.find(
+      (q, i) => i > queue.findIndex((x) => x.row === at.row && x.requirement === at.requirement),
+    ) ?? queue.find((q) => !(q.row === at.row && q.requirement === at.requirement));
+  if (!record || !requirement) return null;
+  const preview = submissions.find((s) => s.id === shown) ?? latest;
+  const pending = !!latest && ["submitted", "under_review"].includes(latest.status);
+  async function decide(status: "approved" | "rejected" | "under_review") {
+    if (!latest) return;
+    if (status === "rejected" && reason.trim().length < 5) {
+      setError("Write the reason (at least 5 characters) so the student knows what to fix.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await mutate(`/submissions/${latest.id}/review`, {
+        status,
+        comments: status === "rejected" ? reason.trim() : null,
+      });
+      toast.success(
+        status === "approved"
+          ? "Approved"
+          : status === "rejected"
+            ? "Returned to the student"
+            : "Marked as under review",
+      );
+      onChanged();
+      // Stay on this document so the coordinator sees the result; "Next to review" moves on when they choose.
+      setUndoing(false);
+      setDone(
+        status === "under_review" && latest.status === "approved"
+          ? "Approval undone. Approve it again, or return it to the student with a reason."
+          : status === "approved"
+            ? "Approved. The student has been notified."
+            : status === "rejected"
+              ? "Returned to the student with your reason."
+              : "Marked as under review.",
+      );
+      setReason("");
+    } catch (cause) {
+      setError(toFormError(cause, "Could not save the review.").message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <ViewModal
+      open
+      onClose={onClose}
+      size="xl"
+      title={`${requirement.requirement_type.name} · ${record.student?.user?.name ?? "Student"}`}
+      description={`${record.student?.student_number ?? ""} · ${record.program_term.program.code} · ${record.program_term.academic_term.name}`}
+    >
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
+        <div className="min-w-0">
+          {preview ? (
+            <DocumentPreview key={preview.id} submission={preview} />
+          ) : (
+            <div className="flex h-[40vh] items-center justify-center rounded-lg border border-dashed text-sm text-muted-foreground">
+              The student has not uploaded this document yet.
+            </div>
+          )}
+        </div>
+        <aside className="space-y-4 text-sm">
+          <div>
+            <p className="text-xs text-muted-foreground">Status</p>
+            <div className="mt-1">
+              <Pill tone={CELL_TONE[cellStatus(record, requirement)]}>
+                {cellStatus(record, requirement)}
+              </Pill>
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {requirement.is_required ? "Required" : "Optional"}
+              {requirement.due_at
+                ? ` · due ${new Date(requirement.due_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`
+                : ""}
+            </p>
+          </div>
+          {submissions.length > 0 && (
+            <div>
+              <p className="text-xs text-muted-foreground">Revisions</p>
+              <ul className="mt-1 space-y-1">
+                {submissions.map((item) => (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      onClick={() => setShown(item.id)}
+                      className={cx(
+                        "w-full rounded-md border px-2.5 py-1.5 text-left",
+                        preview?.id === item.id
+                          ? "border-brand bg-brand-soft/40"
+                          : "hover:bg-muted/50",
+                      )}
+                    >
+                      <span className="font-medium">Revision {item.revision}</span>
+                      <span className="text-muted-foreground">
+                        {" "}
+                        · {formatSubmission(item.status)}
+                      </span>
+                      {item.reviews.map(
+                        (review, i) =>
+                          review.comments && (
+                            <span key={i} className="mt-0.5 block text-xs text-muted-foreground">
+                              Returned with: {review.comments}
+                            </span>
+                          ),
+                      )}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {user.role === "coordinator" && pending && (
+            <div className="space-y-2 border-t pt-4">
+              <Button className="w-full" disabled={busy} onClick={() => void decide("approved")}>
+                Approve
+              </Button>
+              <label className="block">
+                <span className="text-xs text-muted-foreground">Reason, if you return it</span>
+                <textarea
+                  rows={3}
+                  maxLength={1000}
+                  value={reason}
+                  onChange={(event) => setReason(event.target.value)}
+                  placeholder="For example: The file is not signed."
+                  className={inputClass + " mt-1"}
+                />
+              </label>
+              <Button
+                className="w-full"
+                variant="outline"
+                disabled={busy}
+                onClick={() => void decide("rejected")}
+              >
+                Return for correction
+              </Button>
+              {latest?.status === "submitted" && (
+                <button
+                  type="button"
+                  className="w-full text-xs text-muted-foreground underline"
+                  disabled={busy}
+                  onClick={() => void decide("under_review")}
+                >
+                  Mark as under review (the student sees you are checking it)
+                </button>
+              )}
+              {error && (
+                <p role="alert" className="text-xs text-brand">
+                  {error}
+                </p>
+              )}
+            </div>
+          )}
+          {user.role === "coordinator" && latest?.status === "approved" && !done && (
+            <div className="space-y-2 border-t pt-4">
+              {!undoing ? (
+                <button
+                  type="button"
+                  className="text-xs font-semibold text-brand hover:underline"
+                  onClick={() => setUndoing(true)}
+                >
+                  Approved by mistake? Undo approval
+                </button>
+              ) : (
+                <div className="rounded-lg border border-warn/40 bg-warn-soft p-3 text-xs">
+                  <p className="font-semibold">Undo this approval?</p>
+                  <p className="mt-1">
+                    The document goes back to "under review". Then you can approve it again or
+                    return it to the student with a reason. An approved placement is not changed.
+                  </p>
+                  <div className="mt-2 flex gap-2">
+                    <Button size="sm" disabled={busy} onClick={() => void decide("under_review")}>
+                      Undo approval
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => setUndoing(false)}
+                    >
+                      Keep approved
+                    </Button>
+                  </div>
+                </div>
+              )}
+              {error && (
+                <p role="alert" className="text-xs text-brand">
+                  {error}
+                </p>
+              )}
+            </div>
+          )}
+          {done && (
+            <p role="status" className="rounded-lg bg-success-soft p-3 text-success">
+              {done}
+            </p>
+          )}
+          <div className="border-t pt-4">
+            <Button
+              className="w-full"
+              variant={done && next ? "primary" : "ghost"}
+              disabled={!next}
+              onClick={() => next && onMove(next)}
+            >
+              {next
+                ? `Next to review (${queue.length} waiting)`
+                : "Nothing else waiting on this page"}
+            </Button>
+          </div>
+        </aside>
+      </div>
+    </ViewModal>
+  );
+}
+
+const formatSubmission = (status: string) =>
+  ({
+    submitted: "waiting for review",
+    under_review: "under review",
+    approved: "approved",
+    rejected: "returned",
+  })[status] ?? status.replaceAll("_", " ");
 
 function EventRequirement({
   requirement,

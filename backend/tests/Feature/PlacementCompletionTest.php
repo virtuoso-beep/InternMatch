@@ -9,12 +9,14 @@ use App\Models\Program;
 use App\Models\User;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Str;
+use Tests\Concerns\OfficialEvaluations;
 use Tests\TestCase;
 
 /** Coordinator certifies a deployment's hours, then ends it; the chat becomes read-only for the supervisor. */
 class PlacementCompletionTest extends TestCase
 {
     use LazilyRefreshDatabase;
+    use OfficialEvaluations;
 
     private const LOG = ['time_in' => '2026-09-18T08:00:00+08:00', 'time_out' => '2026-09-18T17:00:00+08:00', 'break_minutes' => 60];
 
@@ -51,6 +53,10 @@ class PlacementCompletionTest extends TestCase
         $conversation = Conversation::withoutGlobalScope('participant')->where('placement_id', $placement->id)->firstOrFail();
         $this->actingAs($supervisor)->postJson("/api/v1/chat/conversations/{$conversation->id}/messages", ['body' => 'Before the end', 'client_id' => (string) Str::uuid()])->assertOk();
 
+        // Completed needs both official evaluations: the supervisor's and the intern's HTE evaluation.
+        $this->actingAs($coordinator)->postJson("/api/v1/placements/{$placement->id}/end")->assertUnprocessable()
+            ->assertJsonPath('message', "The internship cannot be marked Completed until the supervisor's evaluation and the intern's HTE Evaluation (F-13050-026) are submitted.");
+        $this->submitOfficialEvaluations($placement);
         $this->actingAs($coordinator)->postJson("/api/v1/placements/{$placement->id}/end")->assertOk()->assertJsonPath('data.status', 'completed');
         $this->assertDatabaseHas('placements', ['id' => $placement->id, 'status' => 'completed', 'completed_by' => $coordinator->id]);
         $this->assertNotNull($placement->fresh()->completed_at);
@@ -82,7 +88,7 @@ class PlacementCompletionTest extends TestCase
         $id = $this->actingAs($student)->postJson("/api/v1/placements/{$placement->id}/time-logs", self::LOG)->assertCreated()->json('data.id');
         $this->actingAs($supervisor)->postJson("/api/v1/time-logs/{$id}/verify", ['status' => 'verified'])->assertOk();
         $this->actingAs($coordinator)->postJson("/api/v1/placements/{$placement->id}/certify-hours")->assertOk();
-        $this->postJson("/api/v1/placements/{$placement->id}/end")->assertUnprocessable()->assertJsonPath('message', 'Certified hours (8) are below the required 400 hours.');
+        $this->postJson("/api/v1/placements/{$placement->id}/end")->assertUnprocessable()->assertJsonPath('message', 'Certified hours (8) are below the required 400 hours. End it as incomplete instead, so the student can finish the remaining hours at another placement.');
         $this->assertSame('active', $placement->fresh()->status->value);
     }
 

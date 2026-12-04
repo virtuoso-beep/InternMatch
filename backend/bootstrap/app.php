@@ -3,10 +3,12 @@
 use App\Http\Middleware\EnsureAccountIsEnabled;
 use App\Http\Middleware\EnsureActiveAccount;
 use App\Http\Middleware\EnsureRole;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -33,4 +35,10 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
+        // A missing record says so in plain words, never "No query results for model [...]".
+        $exceptions->render(function (NotFoundHttpException $e, Request $request) {
+            if (($request->is('api/*') || $request->expectsJson()) && $e->getPrevious() instanceof ModelNotFoundException) {
+                return response()->json(['message' => 'This record was not found. It may have been removed, or it is not available to you.'], 404);
+            }
+        });
     })->create();

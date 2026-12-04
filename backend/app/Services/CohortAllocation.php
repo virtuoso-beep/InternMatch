@@ -13,6 +13,7 @@ use App\Models\StudentEnrollment;
 use App\Models\User;
 use App\Notifications\PortalNotification;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 
@@ -25,13 +26,34 @@ class CohortAllocation
         abort_unless($actor->role === Role::Coordinator && $actor->hasPermission(Permission::DecidePlacements) && $actor->isAssignedToProgramTerm($term->id), 403);
     }
 
+    /**
+     * Students of a program term who still need a placement: enrolled, no pending, approved, active or completed
+     * placement, and the program's required hours not already certified. Includes students whose earlier
+     * placement ended incomplete. Ordered by year level (highest first), then name.
+     *
+     * @return Collection<int, StudentEnrollment>
+     */
+    public function needingPlacement(ProgramTerm $term): Collection
+    {
+        $enrollments = StudentEnrollment::where('program_term_id', $term->id)->where('status', 'enrolled')
+            ->whereDoesntHave('placements', fn ($q) => $q->whereIn('status', ['pending', 'approved', 'active', 'completed']))
+            ->with(['student.user' => fn ($q) => $q->withTrashed(), 'programTerm.program'])->orderBy('id')->get();
+        $required = (int) $term->program->required_ojt_hours * 60;
+        $done = PlacementReadiness::certifiedMinutes($enrollments->modelKeys());
+
+        return $enrollments->filter(fn ($e) => ! $required || ($done[$e->id] ?? 0) < $required)
+            ->sortBy([['year_level', 'desc'], fn ($a, $b) => strcasecmp($a->student->user?->name ?? '', $b->student->user?->name ?? '')])->values();
+    }
+
     public function generate(User $actor, ProgramTerm $term): int
     {
         $this->authorize($actor, $term);
 
         return DB::transaction(function () use ($actor, $term) {
             ProgramTerm::whereKey($term->id)->lockForUpdate()->firstOrFail();
-            $enrollments = StudentEnrollment::where('program_term_id', $term->id)->orderBy('id')->get();
+            // Only students who still need placement; anyone placed, finished or done with their hours is not
+            // part of a new batch (their earlier entries stay in History).
+            $enrollments = $this->needingPlacement($term);
             $choices = [];
             $reasons = [];
             $selected = [];
@@ -85,12 +107,42 @@ class CohortAllocation
         }, 3);
     }
 
+    /**
+     * The coordinator places a student without recommendations or a batch. It is recorded as a one-student
+     * proposal marked "manual" and approved through decide(), so every usual check applies (readiness,
+     * program, term, slots, MOA dates, supervisor at the host). If any check fails nothing is saved.
+     */
+    public function placeManually(User $actor, StudentEnrollment $enrollment, array $data): Placement
+    {
+        $term = $enrollment->programTerm;
+        $this->authorize($actor, $term);
+        $data = Validator::make($data, [
+            'opportunity_id' => ['required', 'integer', 'exists:opportunities,id'],
+            'supervisor_id' => ['required', 'integer', 'exists:users,id'],
+            'starts_on' => ['required', 'date_format:Y-m-d'],
+            'ends_on' => ['required', 'date_format:Y-m-d', 'after_or_equal:starts_on'],
+            'reason' => ['required', 'string', 'min:5', 'max:2000'],
+        ])->validate();
+
+        return DB::transaction(function () use ($actor, $enrollment, $term, $data) {
+            $proposal = DB::table('placement_proposals')->insertGetId(['program_term_id' => $term->id, 'created_by' => $actor->id, 'status' => 'under_review',
+                'constraints_snapshot' => json_encode(['source' => 'manual', 'method' => 'coordinator_manual_v1', 'automatic_finalization' => false]), 'created_at' => now(), 'updated_at' => now()]);
+            $item = DB::table('placement_proposal_items')->insertGetId(['placement_proposal_id' => $proposal, 'program_term_id' => $term->id, 'student_enrollment_id' => $enrollment->id,
+                'opportunity_id' => $data['opportunity_id'], 'reason' => 'Placed manually by the coordinator.', 'created_at' => now(), 'updated_at' => now()]);
+
+            return $this->decide($actor, $item, $data + ['decision' => 'approve']);
+        }, 3);
+    }
+
     public function decide(User $actor, int $itemId, array $data): ?Placement
     {
         $item = DB::table('placement_proposal_items')->find($itemId);
         abort_unless($item, 404);
         $term = ProgramTerm::findOrFail($item->program_term_id);
         $this->authorize($actor, $term);
+        abort_if(DB::table('placement_proposal_items')->where('student_enrollment_id', $item->student_enrollment_id)
+            ->where('program_term_id', $item->program_term_id)->where('id', '>', $item->id)->exists(), 409,
+            'A newer batch replaced this suggestion. Decide the student from the current list.');
 
         $data = Validator::make($data, [
             'decision' => ['required', 'in:approve,reject'], 'reason' => ['required', 'string', 'min:5', 'max:2000'],
@@ -120,8 +172,8 @@ class CohortAllocation
                 $opportunity = Opportunity::whereKey($opportunity->id)->lockForUpdate()->firstOrFail();
                 $facts = $this->eligibility->inspect($enrollment, $opportunity, $imported?->id);
                 abort_unless($facts, 422, 'Opportunity capacity, program, term or agreement eligibility changed.');
-                abort_if($data['ends_on'] > $facts['moa_expires_on'], 422, 'The MOA must cover the entire placement period.');
-                abort_if($data['starts_on'] < $facts['moa_effective_on'], 422, 'Placement starts before the MOA takes effect.');
+                abort_if($data['ends_on'] > $facts['moa_expires_on'], 422, 'The Memorandum of Agreement must cover the entire placement period.');
+                abort_if($data['starts_on'] < $facts['moa_effective_on'], 422, 'Placement starts before the Memorandum of Agreement takes effect.');
                 abort_if($opportunity->starts_on && $data['starts_on'] < $opportunity->starts_on->toDateString(), 422, 'Placement starts before the opportunity period.');
                 abort_if($opportunity->ends_on && $data['ends_on'] > $opportunity->ends_on->toDateString(), 422, 'Placement ends after the opportunity period.');
                 $supervisor = User::findOrFail($data['supervisor_id']);

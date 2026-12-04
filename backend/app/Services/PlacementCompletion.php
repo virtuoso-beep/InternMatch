@@ -5,11 +5,14 @@ namespace App\Services;
 use App\Enums\AccountStatus;
 use App\Enums\PlacementStatus;
 use App\Enums\Role;
+use App\Models\Evaluation;
+use App\Models\EvaluationRubric;
 use App\Models\Placement;
 use App\Models\StudentEnrollment;
 use App\Models\TimeLog;
 use App\Models\User;
 use App\Notifications\PortalNotification;
+use App\Support\AcademicCalendar;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -30,9 +33,21 @@ class PlacementCompletion
         return DB::transaction(function () use ($actor, $placementId) {
             $placement = self::lock($actor, $placementId);
             abort_unless($placement->status === PlacementStatus::Approved, 409, 'Only an approved placement can be started.');
+            abort_unless($placement->supervisor_id, 422, 'Assign a supervisor to this placement before starting the deployment.');
+            abort_unless(DeanApprovals::placementCleared($placement->id, (int) $placement->studentEnrollment->programTerm->program_id), 422,
+                'The Dean has not approved this placement yet. Send the placement list from Dean Approvals, then start the deployment.');
             $today = now(config('internmatch.timezone'))->toDateString();
             abort_if($placement->starts_on === null || $placement->starts_on->toDateString() > $today, 422, 'The deployment cannot start before its start date ('.$placement->starts_on?->toDateString().').');
             abort_if($placement->ends_on !== null && $placement->ends_on->toDateString() < $today, 422, 'The placement period has already ended.');
+            // Requirements can change after approval (an approval undone, a document returned): check again now.
+            $enrollment = $placement->studentEnrollment;
+            abort_unless($enrollment->status->value === 'enrolled', 422, 'The student is no longer enrolled, so the deployment cannot start.');
+            $readiness = app(PlacementReadiness::class);
+            $unmet = $readiness->unmetRequirements($enrollment);
+            abort_if($unmet !== [], 422, 'The deployment cannot start until these requirements are approved: '.implode(', ', $unmet).'.');
+            $required = (int) $enrollment->programTerm->program->required_ojt_hours;
+            $done = PlacementReadiness::certifiedMinutes([$enrollment->id])[$enrollment->id] ?? 0;
+            abort_if($required > 0 && $done >= $required * 60, 422, 'This student has already completed the required '.$required.' internship hours.');
             $placement->forceFill(['status' => PlacementStatus::Active])->save();
             Audit::record($actor, 'placement.started', $placement, [], $placement->studentEnrollment->programTerm->program_id);
             $body = 'The deployment at '.$placement->hostEstablishment->name.' has started. Time logs and journals can now be submitted.';
@@ -67,8 +82,15 @@ class PlacementCompletion
             abort_unless($placement->status === PlacementStatus::Active, 409, 'Only an active deployment can be ended.');
             abort_if($placement->hours_certified_at === null, 409, 'Certify the hours before ending the deployment.');
             $required = $placement->studentEnrollment->programTerm->program->required_ojt_hours;
-            abort_if($required !== null && $placement->certified_minutes < $required * 60, 422,
-                'Certified hours ('.round($placement->certified_minutes / 60, 2).') are below the required '.$required.' hours.');
+            // Hours certified at earlier placements of the same enrollment count too (a student who moved company).
+            $total = $placement->certified_minutes + self::earlierMinutes($placement);
+            abort_if($required !== null && $total < $required * 60, 422,
+                'Certified hours ('.round($total / 60, 2).') are below the required '.$required.' hours. End it as incomplete instead, so the student can finish the remaining hours at another placement.');
+            // Completed means everything is done: all required documents approved and both official evaluations in.
+            $unmet = app(PlacementReadiness::class)->unmetForCompletion($placement->studentEnrollment);
+            abort_if($unmet !== [], 422, 'The internship cannot be marked Completed until these requirements are approved: '.implode(', ', $unmet).'.');
+            $missing = self::missingEvaluations($placement);
+            abort_if($missing !== [], 422, 'The internship cannot be marked Completed until '.implode(' and ', $missing).(count($missing) > 1 ? ' are' : ' is').' submitted.');
             $placement->forceFill(['status' => PlacementStatus::Completed, 'completed_at' => now(), 'completed_by' => $actor->id])->save();
             Audit::record($actor, 'placement.completed', $placement, ['certified_minutes' => $placement->certified_minutes], $placement->studentEnrollment->programTerm->program_id);
             $title = 'Deployment ended';
@@ -78,6 +100,107 @@ class PlacementCompletion
 
             return $placement;
         });
+    }
+
+    /**
+     * End a deployment before the required hours (student stopped, company closed, term ended). The certified
+     * hours are kept and still count; the student can be placed again for the remaining hours.
+     */
+    public static function endIncomplete(User $actor, int $placementId, string $reason): Placement
+    {
+        return DB::transaction(function () use ($actor, $placementId, $reason) {
+            $placement = self::lock($actor, $placementId);
+            abort_unless($placement->status === PlacementStatus::Active, 409, 'Only an active deployment can be ended as incomplete.');
+            // Only supervisor-certified logs count; logs still pending are left out.
+            $minutes = (int) TimeLog::where('placement_id', $placement->id)->where('status', 'verified')->sum('credited_minutes');
+            $placement->forceFill([
+                'status' => PlacementStatus::Incomplete, 'completed_at' => now(), 'completed_by' => $actor->id, 'closure_reason' => $reason,
+                'certified_minutes' => $minutes, 'hours_certified_at' => $placement->hours_certified_at ?? now(), 'hours_certified_by' => $placement->hours_certified_by ?? $actor->id,
+            ])->save();
+            $required = (int) $placement->studentEnrollment->programTerm->program->required_ojt_hours;
+            $done = $minutes + self::earlierMinutes($placement);
+            $left = max(0, $required * 60 - $done);
+            Audit::record($actor, 'placement.ended_incomplete', $placement, ['certified_minutes' => $minutes, 'remaining_minutes' => $left, 'reason' => $reason], $placement->studentEnrollment->programTerm->program_id);
+            $body = 'The deployment at '.$placement->hostEstablishment->name.' ended before the required hours. '
+                .round($done / 60, 2).' of '.$required.' hours are certified; '.round($left / 60, 2).' hours remain. Your coordinator will arrange where to finish them.';
+            $placement->studentEnrollment->student->user->notify(new PortalNotification('Deployment ended as incomplete', $body));
+            $placement->supervisor?->notify(new PortalNotification('Deployment ended as incomplete', 'The deployment of '.$placement->studentEnrollment->student->user->name.' at '.$placement->hostEstablishment->name.' ended early. Chat for it is now read-only.'));
+
+            return $placement;
+        });
+    }
+
+    /**
+     * The official evaluations a completed internship needs: the supervisor's evaluation of the intern
+     * (F-13050-010 where the program uses it) and the intern's evaluation of the company (F-13050-026).
+     *
+     * @return list<string> what is still missing, in plain words
+     */
+    public static function missingEvaluations(Placement $placement): array
+    {
+        $submitted = Evaluation::query()->where('placement_id', $placement->id)->where('status', 'submitted')->with('evaluationRubric:id,code')->get();
+        $rubricId = $placement->studentEnrollment->programTerm->program->evaluation_rubric_id;
+        $official = $rubricId !== null && EvaluationRubric::whereKey($rubricId)->value('code') === EvaluationRubric::STUDENT_FORM;
+        $missing = [];
+        $bySupervisor = $submitted->contains(fn (Evaluation $e) => ! EvaluationRubric::isHtePeriod($e->period)
+            && (! $official || $e->evaluationRubric?->code === EvaluationRubric::STUDENT_FORM));
+        if (! $bySupervisor) {
+            $missing[] = $official ? "the supervisor's Individual Practicum Evaluation (F-13050-010)" : "the supervisor's evaluation";
+        }
+        if (! $submitted->contains(fn (Evaluation $e) => $e->evaluationRubric?->code === EvaluationRubric::HTE_FORM)) {
+            $missing[] = "the intern's HTE Evaluation (F-13050-026)";
+        }
+
+        return $missing;
+    }
+
+    /** Certified minutes from the enrollment's other, finished placements. */
+    /**
+     * Extend an internship that ended before the required hours: the student continues at the same company, with
+     * the same supervisor and agreement, from today to $endsOn, for the hours still owed. The hours already
+     * certified keep counting. Allowed after the student's own term has ended (they stay in the current lists).
+     */
+    public static function extend(User $actor, int $placementId, string $endsOn, ?string $note = null): Placement
+    {
+        return DB::transaction(function () use ($actor, $placementId, $endsOn, $note) {
+            $placement = self::lock($actor, $placementId);
+            abort_unless($placement->status === PlacementStatus::Incomplete, 409, 'Only an internship that ended before the required hours can be extended.');
+            $enrollment = $placement->studentEnrollment;
+            abort_if($enrollment->term_outcome !== null, 409, 'This student was moved to another term or marked as not continuing.');
+            abort_if(Placement::query()->where('student_enrollment_id', $enrollment->id)->whereIn('status', ['pending', 'approved', 'active', 'completed'])->exists(),
+                409, 'This student already has a current or completed internship.');
+            $required = (int) $enrollment->programTerm->program->required_ojt_hours * 60;
+            $done = (int) Placement::query()->where('student_enrollment_id', $enrollment->id)->whereIn('status', ['completed', 'incomplete'])->sum('certified_minutes');
+            $left = max(0, $required - $done);
+            abort_if($left === 0, 409, 'The required hours are already complete.');
+            $today = AcademicCalendar::today();
+            abort_if($endsOn < $today, 422, 'The new end date cannot be in the past.');
+            abort_if($placement->hostEstablishment?->archived_at !== null, 409, 'The company is archived. Restore it, or place the student at another company.');
+            $moa = $placement->moa;
+            abort_unless($moa && $moa->archived_at === null && $moa->expires_on && $moa->expires_on->toDateString() >= $endsOn, 422,
+                'The agreement with this company does not cover the new dates. Renew the agreement or choose an earlier end date.');
+            $extension = new Placement;
+            $extension->forceFill([
+                'student_enrollment_id' => $enrollment->id, 'host_establishment_id' => $placement->host_establishment_id, 'opportunity_id' => $placement->opportunity_id,
+                'moa_id' => $placement->moa_id, 'supervisor_id' => $placement->supervisor_id, 'status' => PlacementStatus::Active,
+                'starts_on' => $today, 'ends_on' => $endsOn, 'is_synthetic' => (bool) $placement->is_synthetic,
+            ])->save();
+            Audit::record($actor, 'placement.extended', $extension, ['from_placement_id' => $placement->id, 'remaining_minutes' => $left, 'ends_on' => $endsOn, 'note' => $note],
+                $enrollment->programTerm->program_id);
+            $hours = round($left / 60, 2);
+            $enrollment->student->user?->notify(new PortalNotification('Internship extended',
+                'Your internship at '.$placement->hostEstablishment->name.' continues until '.$endsOn.' to finish the remaining '.$hours.' hours.'));
+            $placement->supervisor?->notify(new PortalNotification('Internship extended',
+                ($enrollment->student->user?->name ?? 'The intern').' continues at your company until '.$endsOn.' to finish the remaining '.$hours.' hours.'));
+
+            return $extension;
+        });
+    }
+
+    private static function earlierMinutes(Placement $placement): int
+    {
+        return (int) Placement::query()->where('student_enrollment_id', $placement->student_enrollment_id)->whereKeyNot($placement->id)
+            ->whereIn('status', ['completed', 'incomplete'])->sum('certified_minutes');
     }
 
     private static function lock(User $actor, int $placementId): Placement

@@ -11,7 +11,10 @@ use App\Services\Audit;
 use App\Services\CohortAllocation;
 use App\Services\HostAccess;
 use App\Services\PlacementReadiness;
+use App\Services\RecommendationFreshness;
 use App\Services\StudentAccess;
+use App\Support\AcademicCalendar;
+use App\Support\SyntheticData;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -20,18 +23,47 @@ class AllocationController extends Controller
     public function index(Request $request, PlacementReadiness $readiness)
     {
         abort_unless($request->user()->role === Role::Coordinator, 403);
-        $terms = ProgramTerm::whereIn('program_id', $request->user()->programs()->select('programs.id'))->with(['program', 'academicTerm'])->get();
-        $enrollments = StudentAccess::enrollments($request->user())->with(['student.user', 'programTerm.program'])->get();
-        $proposals = DB::table('placement_proposals')->whereIn('program_term_id', $terms->pluck('id'))->orderByDesc('id')->limit(20)->get();
+        $terms = ProgramTerm::whereIn('program_id', $request->user()->programs()->select('programs.id'))
+            // Batches are per program + semester + academic year, for the open semesters only (closed ones are History).
+            ->whereHas('academicTerm', fn ($q) => $q->where('is_active', true)->when(SyntheticData::excluded($request), fn ($t) => $t->where('is_synthetic', false)))->with(['program', 'academicTerm'])->get();
+        $enrollments = AcademicCalendar::scope($request, SyntheticData::hide($request, StudentAccess::enrollments($request->user()), 'student_enrollments.is_synthetic'))->with(['student.user', 'programTerm.program'])->get();
+        // Batches (latest 20) and manual placements are listed separately, so a manual placement never hides the batch.
+        $manual = fn ($query) => $query->where('constraints_snapshot->source', 'manual');
+        $proposals = DB::table('placement_proposals')->whereIn('program_term_id', $terms->pluck('id'))
+            ->where(fn ($query) => $query->whereNull('constraints_snapshot->source')->orWhere('constraints_snapshot->source', '<>', 'manual'))
+            ->orderByDesc('id')->limit(20)->get()
+            ->concat(DB::table('placement_proposals')->whereIn('program_term_id', $terms->pluck('id'))->where($manual)->orderByDesc('id')->limit(500)->get());
+        $items = SyntheticData::hide($request, DB::table('placement_proposal_items as i'), 'e.is_synthetic')->join('student_enrollments as e', 'e.id', '=', 'i.student_enrollment_id')->join('students as s', 's.id', '=', 'e.student_id')->join('users as u', 'u.id', '=', 's.user_id')->leftJoin('opportunities as o', 'o.id', '=', 'i.opportunity_id')->leftJoin('host_establishments as h', 'h.id', '=', 'o.host_establishment_id')->leftJoin('recommendations as r', 'r.id', '=', 'i.recommendation_id')->whereIn('i.placement_proposal_id', $proposals->pluck('id'))->select(['i.*', 'u.name as student_name', 'e.year_level', 'o.title as opportunity_title', 'h.name as host_name', 'r.similarity_score', 'r.distance_km'])->orderBy('i.id')->get()->groupBy('placement_proposal_id');
+        // A student's newest entry is the one to decide; older ones were replaced by a later batch (History).
+        $newest = $items->flatten(1)->groupBy('student_enrollment_id')->map(fn ($rows) => $rows->max('id'));
+        $items->flatten(1)->each(fn ($item) => $item->superseded = $item->id !== $newest[$item->student_enrollment_id]);
         foreach ($proposals as $proposal) {
-            $proposal->items = DB::table('placement_proposal_items as i')->join('student_enrollments as e', 'e.id', '=', 'i.student_enrollment_id')->join('students as s', 's.id', '=', 'e.student_id')->join('users as u', 'u.id', '=', 's.user_id')->leftJoin('opportunities as o', 'o.id', '=', 'i.opportunity_id')->leftJoin('host_establishments as h', 'h.id', '=', 'o.host_establishment_id')->leftJoin('recommendations as r', 'r.id', '=', 'i.recommendation_id')->where('i.placement_proposal_id', $proposal->id)->select(['i.*', 'u.name as student_name', 'o.title as opportunity_title', 'h.name as host_name', 'r.similarity_score', 'r.distance_km'])->orderBy('i.id')->get();
+            $proposal->source = json_decode($proposal->constraints_snapshot, true)['source'] ?? null;
+            $proposal->items = $items->get($proposal->id, collect())->values();
         }
         $hosts = HostAccess::query($request->user())->pluck('id');
         $reasons = $readiness->reasonsForMany($enrollments);
 
-        return response()->json(['cohorts' => $terms, 'students' => $enrollments->map(fn ($e) => ['id' => $e->id, 'name' => $e->student->user?->name ?? 'Archived student account', 'program_term_id' => $e->program_term_id, 'academic_eligibility_confirmed' => $e->academic_eligibility_confirmed === null ? null : (bool) $e->academic_eligibility_confirmed, 'reasons' => $reasons[$e->id]]), 'proposals' => $proposals,
-            'opportunities' => Opportunity::whereIn('host_establishment_id', $hosts)->where('status', 'published')->get(['id', 'title', 'host_establishment_id']),
-            'supervisors' => User::where('role', Role::Supervisor)->where('status', 'active')->whereHas('hostEstablishments', fn ($q) => $q->whereIn('host_establishments.id', $hosts))->with('hostEstablishments:id')->get(['id', 'name'])]);
+        return response()->json(['holidays' => config('internmatch.holidays'), 'cohorts' => $terms, 'students' => $enrollments->map(fn ($e) => ['id' => $e->id, 'is_synthetic' => (bool) $e->is_synthetic, 'year_level' => $e->year_level,
+            // Hours already certified at earlier placements (a student finishing remaining hours).
+            'hours_done' => round(($readiness->lastMinutes[$e->id] ?? 0) / 60, 1), 'hours_required' => $e->programTerm->program->required_ojt_hours, 'name' => $e->student->user?->name ?? 'Archived student account', 'program_term_id' => $e->program_term_id, 'academic_eligibility_confirmed' => $e->academic_eligibility_confirmed === null ? null : (bool) $e->academic_eligibility_confirmed, 'reasons' => $reasons[$e->id]]), 'proposals' => $proposals,
+            'opportunities' => SyntheticData::hide($request, Opportunity::whereIn('host_establishment_id', $hosts))->where('status', 'published')->whereNull('archived_at')->with('hostEstablishment:id,name')->get(['id', 'title', 'host_establishment_id', 'academic_term_id'])
+                ->map(fn (Opportunity $o) => ['id' => $o->id, 'title' => $o->title, 'host_establishment_id' => $o->host_establishment_id, 'academic_term_id' => $o->academic_term_id, 'host_name' => $o->hostEstablishment?->name]),
+            'supervisors' => SyntheticData::hide($request, User::where('role', Role::Supervisor))->where('status', 'active')->whereHas('hostEstablishments', fn ($q) => $q->whereIn('host_establishments.id', $hosts))->with('hostEstablishments:id')->get(['id', 'name'])]);
+    }
+
+    /**
+     * Before a batch: the students of this program term who still need placement, and whether each one's saved
+     * recommendations are current, missing, outdated, or impossible yet (no skills). Read-only.
+     */
+    public function recommendationStatus(Request $request, ProgramTerm $programTerm, CohortAllocation $allocation)
+    {
+        $allocation->authorize($request->user(), $programTerm);
+        $students = $allocation->needingPlacement($programTerm);
+        $fresh = RecommendationFreshness::forEnrollments($students);
+
+        return response()->json(['data' => $students->map(fn ($e) => ['id' => $e->id, 'name' => $e->student->user?->name ?? 'Archived student account',
+            'year_level' => $e->year_level] + $fresh[$e->id])->values()], headers: ['Cache-Control' => 'no-store']);
     }
 
     public function assess(Request $request, int $enrollment, CohortAllocation $allocation)
@@ -52,6 +84,15 @@ class AllocationController extends Controller
     public function generate(Request $request, ProgramTerm $programTerm, CohortAllocation $allocation)
     {
         return response()->json(['id' => $allocation->generate($request->user(), $programTerm)], 201);
+    }
+
+    /** Place a student by hand (no recommendations or batch needed); the usual approval checks apply. */
+    public function place(Request $request, int $enrollment, CohortAllocation $allocation)
+    {
+        abort_unless($request->user()->role === Role::Coordinator, 403);
+        $student = StudentAccess::enrollments($request->user())->findOrFail($enrollment);
+
+        return response()->json(['data' => $allocation->placeManually($request->user(), $student, $request->all())], 201);
     }
 
     public function decide(Request $request, int $item, CohortAllocation $allocation)

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Button, Card, CardTitle, Modal, PageHeader } from "@/components/im/ui";
+import { Button, Card, CardTitle, ConfirmDialog, Modal, PageHeader } from "@/components/im/ui";
+import { displayPhone } from "@/lib/phone";
+import { PhoneInput, type PhoneStatus } from "./PhoneInput";
 import { api, mutate, upload } from "@/lib/api";
 import { ROLES, type RoleKey } from "@/lib/internmatch";
 import { useSessionUser, useUpdateSessionUser } from "./SessionGuard";
@@ -18,6 +20,12 @@ type Profile = {
   latitude: string | null;
   longitude: string | null;
   preferred_internship_location: string | null;
+  /** Students only: cities where their program's host establishments are. */
+  location_options?: string[];
+  /** How far the student can travel from home in km (null = anywhere). */
+  preferred_distance_km?: number | null;
+  /** Up to three preferred places, from location_options. */
+  preferred_cities?: string[];
   knowledge_areas: string | null;
   notify_email: boolean;
   notify_digest: boolean;
@@ -36,6 +44,8 @@ type Form = {
   address: string;
   bio: string;
   preferred_internship_location: string;
+  preferred_distance_km: number | null;
+  preferred_cities: string[];
   knowledge_areas: string;
   latitude: string;
   longitude: string;
@@ -50,6 +60,8 @@ const toForm = (profile: Profile): Form => ({
   latitude: profile.latitude ?? "",
   longitude: profile.longitude ?? "",
   preferred_internship_location: profile.preferred_internship_location ?? "",
+  preferred_distance_km: profile.preferred_distance_km ?? null,
+  preferred_cities: profile.preferred_cities ?? [],
   knowledge_areas: profile.knowledge_areas ?? "",
   notify_email: profile.notify_email,
   notify_digest: profile.notify_digest,
@@ -68,7 +80,12 @@ function profileCompleteness(profile: Profile, role: RoleKey): number {
     !!profile.avatar_url,
   ];
   if (role === "student") {
-    checks.push(!!profile.preferred_internship_location, !!profile.knowledge_areas);
+    checks.push(
+      !!profile.preferred_cities?.length ||
+        profile.preferred_distance_km != null ||
+        !!profile.preferred_internship_location,
+      !!profile.knowledge_areas,
+    );
     checks.push(profile.enrollments.length > 0);
   }
   checks.push(!!profile.latitude && !!profile.longitude);
@@ -100,6 +117,9 @@ export function ProfileEditor({ role }: { role: RoleKey }) {
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [locating, setLocating] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  const [phone, setPhone] = useState<PhoneStatus>({ number: null, blocking: false });
+  // Replacing a saved contact number asks first (old and new are shown).
+  const [confirmNumber, setConfirmNumber] = useState(false);
   const photoInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -138,6 +158,36 @@ export function ProfileEditor({ role }: { role: RoleKey }) {
   const set = <K extends keyof Form>(key: K, value: Form[K]) => {
     setForm((previous) => (previous ? { ...previous, [key]: value } : previous));
     setMessage(null);
+  };
+
+  const numberChanged = form.contact_number !== (profile.contact_number ?? "");
+  const save = async () => {
+    setSaving(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const { data } = await mutate<{ data: Profile }>(
+        "/profile",
+        {
+          ...form,
+          // An untouched number is not sent, so an old number never blocks saving other fields.
+          contact_number: numberChanged ? phone.number : undefined,
+          address: form.address.trim() || null,
+          bio: form.bio.trim() || null,
+          latitude: form.latitude === "" ? null : Number(form.latitude),
+          longitude: form.longitude === "" ? null : Number(form.longitude),
+        },
+        "PATCH",
+      );
+      setProfile(data);
+      setForm(toForm(data));
+      updateSession({ ...session, name: data.name });
+      setMessage("Profile saved. Your changes are stored in InternMatch.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to save. Please try again.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   /** Validate a chosen photo, then ask for confirmation with a preview before uploading. */
@@ -185,22 +235,35 @@ export function ProfileEditor({ role }: { role: RoleKey }) {
       | "latitude"
       | "longitude",
     label: string,
-  ) => (
-    <label className="block">
-      <span className={labelClass}>{label}</span>
-      <input
-        className={inputClass}
-        value={form[key]}
-        required={key === "name"}
-        type={key === "latitude" || key === "longitude" ? "number" : "text"}
-        step="any"
-        min={key === "latitude" ? -90 : key === "longitude" ? -180 : undefined}
-        max={key === "latitude" ? 90 : key === "longitude" ? 180 : undefined}
-        maxLength={key === "contact_number" ? 40 : 255}
-        onChange={(event) => set(key, event.target.value)}
-      />
-    </label>
-  );
+  ) =>
+    key === "contact_number" ? (
+      // Philippine mobile number; the same rule as the server (lib/phone.ts). Nothing typed is changed.
+      <label className="block">
+        <span className={labelClass}>{label}</span>
+        <PhoneInput
+          kind="mobile"
+          checkFor="profile"
+          value={form.contact_number}
+          onChange={(value) => set("contact_number", value)}
+          onStatus={setPhone}
+        />
+      </label>
+    ) : (
+      <label className="block">
+        <span className={labelClass}>{label}</span>
+        <input
+          className={inputClass}
+          value={form[key]}
+          required={key === "name"}
+          type={key === "latitude" || key === "longitude" ? "number" : "text"}
+          step="any"
+          min={key === "latitude" ? -90 : key === "longitude" ? -180 : undefined}
+          max={key === "latitude" ? 90 : key === "longitude" ? 180 : undefined}
+          maxLength={255}
+          onChange={(event) => set(key, event.target.value)}
+        />
+      </label>
+    );
 
   /** Read-only field matching the reference look. */
   const readOnlyField = (label: string, value: string) => (
@@ -258,31 +321,15 @@ export function ProfileEditor({ role }: { role: RoleKey }) {
             setError("Provide both coordinates, or clear both together.");
             return;
           }
-          setSaving(true);
-          setError(null);
-          setMessage(null);
-          try {
-            const { data } = await mutate<{ data: Profile }>(
-              "/profile",
-              {
-                ...form,
-                contact_number: form.contact_number.trim() || null,
-                address: form.address.trim() || null,
-                bio: form.bio.trim() || null,
-                latitude: form.latitude === "" ? null : Number(form.latitude),
-                longitude: form.longitude === "" ? null : Number(form.longitude),
-              },
-              "PATCH",
-            );
-            setProfile(data);
-            setForm(toForm(data));
-            updateSession({ ...session, name: data.name });
-            setMessage("Profile saved. Your changes are stored in InternMatch.");
-          } catch (cause) {
-            setError(cause instanceof Error ? cause.message : "Unable to save. Please try again.");
-          } finally {
-            setSaving(false);
+          if (numberChanged && phone.blocking) {
+            setError("Check the contact number first: the message under it says what to fix.");
+            return;
           }
+          if (numberChanged && profile.contact_number && phone.number !== profile.contact_number) {
+            setConfirmNumber(true);
+            return;
+          }
+          await save();
         }}
       >
         {/* ── Left column: Account details ── */}
@@ -300,7 +347,13 @@ export function ProfileEditor({ role }: { role: RoleKey }) {
             {role === "student" && field("address", "Location")}
 
             {role === "student" && (
-              <>{field("preferred_internship_location", "Preferred internship location")}</>
+              <LocationPreferences
+                form={form}
+                options={profile.location_options ?? []}
+                hasHome={!!form.latitude && !!form.longitude}
+                onDistance={(km) => set("preferred_distance_km", km)}
+                onCities={(cities) => set("preferred_cities", cities)}
+              />
             )}
 
             <label className="block sm:col-span-2">
@@ -611,6 +664,141 @@ export function ProfileEditor({ role }: { role: RoleKey }) {
           </Card>
         </div>
       </form>
+      <ConfirmDialog
+        open={confirmNumber}
+        tone="primary"
+        title="Replace your contact number?"
+        description={`Your coordinator and supervisor will use the new number. Saved now: ${displayPhone(profile.contact_number)}. New: ${phone.number ? displayPhone(phone.number) : "none (the number is removed)"}.`}
+        confirmLabel={phone.number ? "Replace number" : "Remove number"}
+        busy={saving}
+        onCancel={() => setConfirmNumber(false)}
+        onConfirm={() => {
+          setConfirmNumber(false);
+          void save();
+        }}
+      />
     </>
+  );
+}
+
+const DISTANCES: { km: number | null; label: string }[] = [
+  { km: null, label: "Anywhere" },
+  { km: 5, label: "Within 5 km" },
+  { km: 10, label: "Within 10 km" },
+  { km: 20, label: "Within 20 km" },
+];
+
+/**
+ * Where the student would like their internship: how far they can travel from home and up to three places
+ * (cities where their program has host establishments). Coordinators see both; on Opportunities they preset
+ * the filters. Recommendations do not use them.
+ */
+function LocationPreferences({
+  form,
+  options,
+  hasHome,
+  onDistance,
+  onCities,
+}: {
+  form: Form;
+  options: string[];
+  hasHome: boolean;
+  onDistance: (km: number | null) => void;
+  onCities: (cities: string[]) => void;
+}) {
+  const places = [...options, ...form.preferred_cities.filter((city) => !options.includes(city))];
+  const full = form.preferred_cities.length >= 3;
+  return (
+    <fieldset className="space-y-4 rounded-lg border border-border p-4 sm:col-span-2">
+      <legend className="px-1 text-sm font-semibold">Internship location preferences</legend>
+      <div>
+        <p className={labelClass} id="travel-label">
+          How far can you travel from home?
+        </p>
+        <div
+          role="radiogroup"
+          aria-labelledby="travel-label"
+          className="mt-2 grid grid-cols-2 gap-1 rounded-lg border border-border bg-muted/50 p-0.5 sm:inline-grid sm:grid-cols-4"
+        >
+          {DISTANCES.map((option) => {
+            const on = form.preferred_distance_km === option.km;
+            return (
+              <button
+                key={option.label}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                onClick={() => onDistance(option.km)}
+                className={
+                  "rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors " +
+                  (on
+                    ? "bg-brand text-brand-foreground shadow-xs"
+                    : "text-muted-foreground hover:bg-background hover:text-foreground")
+                }
+              >
+                {option.label}
+              </button>
+            );
+          })}
+        </div>
+        {form.preferred_distance_km !== null && !hasHome && (
+          <p className="mt-2 text-xs text-warn">
+            Add your home location (below) so internships can be measured from your home.
+          </p>
+        )}
+      </div>
+      <div>
+        <p className={labelClass} id="places-label">
+          Preferred places <span className="font-normal text-muted-foreground">(up to 3)</span>
+        </p>
+        {places.length === 0 ? (
+          <p className="mt-2 text-sm text-muted-foreground">
+            No host establishments are listed for your program yet.
+          </p>
+        ) : (
+          <div role="group" aria-labelledby="places-label" className="mt-2 flex flex-wrap gap-2">
+            {places.map((city) => {
+              const on = form.preferred_cities.includes(city);
+              return (
+                <label
+                  key={city}
+                  className={
+                    "inline-flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-sm transition-colors has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50 " +
+                    (on
+                      ? "border-brand bg-brand-soft text-brand"
+                      : "border-border bg-background hover:border-brand/50")
+                  }
+                >
+                  <input
+                    type="checkbox"
+                    className="accent-[var(--color-brand)]"
+                    checked={on}
+                    disabled={!on && full}
+                    onChange={() =>
+                      onCities(
+                        on
+                          ? form.preferred_cities.filter((c) => c !== city)
+                          : [...form.preferred_cities, city],
+                      )
+                    }
+                  />
+                  {city}
+                </label>
+              );
+            })}
+          </div>
+        )}
+        {form.preferred_internship_location && form.preferred_cities.length === 0 && (
+          <p className="mt-2 text-xs text-muted-foreground">
+            Your earlier answer: “{form.preferred_internship_location}”. Choose places above to
+            replace it.
+          </p>
+        )}
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Your coordinator sees these when arranging placements. On Opportunities they preset the
+        filters, which you can change there.
+      </p>
+    </fieldset>
   );
 }

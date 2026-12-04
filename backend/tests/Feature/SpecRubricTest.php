@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Console\Commands\ConfigureSpecRubrics;
 use App\Enums\Role;
 use App\Models\Evaluation;
+use App\Models\EvaluationRubric;
 use App\Models\EvaluationScore;
 use App\Models\Program;
 use App\Models\User;
@@ -30,8 +31,20 @@ class SpecRubricTest extends TestCase
             $this->assertSame(1, $rubric->version);
             $this->assertCount(14, $rubric->criteria);
         }
-        $this->assertDatabaseCount('evaluation_rubrics', 3);
+        // One per program; the two official UM forms are installed separately by a migration.
+        $this->assertSame(3, EvaluationRubric::where('code', 'like', 'PROGRAM-%')->count());
         $this->assertDatabaseHas('audit_logs', ['action' => 'evaluation_rubric.configured']);
+    }
+
+    public function test_a_program_on_the_official_um_form_keeps_it(): void
+    {
+        User::factory()->withRole(Role::Admin)->create();
+        $official = EvaluationRubric::where('code', EvaluationRubric::STUDENT_FORM)->value('id');
+        $program = Program::factory()->create(['code' => 'BSA', 'evaluation_rubric_id' => $official]);
+
+        $this->artisan('internmatch:configure-spec-rubrics')->assertSuccessful();
+
+        $this->assertSame($official, $program->fresh()->evaluation_rubric_id);
     }
 
     public function test_weighted_score_equals_the_spec_area_weighted_average(): void

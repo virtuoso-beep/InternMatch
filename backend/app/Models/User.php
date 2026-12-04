@@ -7,12 +7,14 @@ use App\Enums\Permission;
 use App\Enums\Role;
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
 use App\Notifications\PasswordResetLink;
+use App\Support\PersonName;
 use Database\Factories\UserFactory;
 use Filament\Models\Contracts\FilamentUser;
 use Filament\Models\Contracts\HasName;
 use Filament\Panel;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -51,6 +53,12 @@ class User extends Authenticatable implements FilamentUser, HasName
      *
      * @return array<string, string>
      */
+    /** People's names in title case, when saved and when shown ("rhea palomo omega" -> "Rhea Palomo Omega"). */
+    protected function name(): Attribute
+    {
+        return Attribute::make(get: fn (?string $value) => PersonName::format($value), set: fn (?string $value) => PersonName::format($value));
+    }
+
     protected function casts(): array
     {
         return [

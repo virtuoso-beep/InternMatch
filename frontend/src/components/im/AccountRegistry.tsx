@@ -1,12 +1,27 @@
+import { capitalizeName } from "@/lib/personName";
+import { Select } from "./Select";
+import { RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, mutate } from "@/lib/api";
 import type { PlacementReference } from "@/lib/placement";
 import { useSessionUser } from "./SessionGuard";
 import { Plus } from "lucide-react";
 import { toast } from "sonner";
-import { Button, Card, FormField, FormGrid, FormModal, FormSection, Modal, PageHeader } from "./ui";
+import {
+  Button,
+  Card,
+  FilterTabs,
+  ListToolbar,
+  FormField,
+  FormGrid,
+  FormModal,
+  FormSection,
+  Modal,
+  PageHeader,
+  ListPager,
+} from "./ui";
 import { ConfirmButton } from "./actions";
-import { inputClass, toFormError, type FormError } from "./formUtils";
+import { inputClass, selectClass, toFormError, type FormError } from "./formUtils";
 
 type Account = {
   id: number;
@@ -41,6 +56,12 @@ export function AccountRegistry({ studentsOnly = false }: { studentsOnly?: boole
   const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState(studentsOnly ? "student" : "");
   const [statusFilter, setStatusFilter] = useState("");
+  // Counts over every account (not one page), for the role and status tabs.
+  const [counts, setCounts] = useState<{
+    roles: Record<string, number>;
+    statuses: Record<string, number>;
+  } | null>(null);
+  const [total, setTotal] = useState(0);
   const [selected, setSelected] = useState<number | null>(null);
   const [loadError, setLoadError] = useState("");
   const emptyDraft = {
@@ -59,10 +80,15 @@ export function AccountRegistry({ studentsOnly = false }: { studentsOnly?: boole
   };
   useEffect(() => {
     let active = true;
-    setItems(null);
+    // Keep what is on screen until the new results arrive, so nothing jumps.
     setLoadError("");
     Promise.all([
-      api<{ data: Account[]; last_page: number }>(
+      api<{
+        data: Account[];
+        last_page: number;
+        total?: number;
+        counts?: { roles: Record<string, number>; statuses: Record<string, number> };
+      }>(
         `/users?${new URLSearchParams({ page: String(page), search, role: studentsOnly ? "student" : roleFilter, status: statusFilter })}`,
       ),
       api<PlacementReference>("/placement-reference"),
@@ -71,6 +97,8 @@ export function AccountRegistry({ studentsOnly = false }: { studentsOnly?: boole
         if (active) {
           setItems(accounts.data);
           setLast(accounts.last_page);
+          setCounts(accounts.counts ?? null);
+          setTotal(accounts.total ?? accounts.data.length);
           setReference(refs);
         }
       })
@@ -146,7 +174,9 @@ export function AccountRegistry({ studentsOnly = false }: { studentsOnly?: boole
                 maxLength={255}
                 className={inputClass}
                 value={draft.name}
-                onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+                onChange={(event) =>
+                  setDraft({ ...draft, name: capitalizeName(event.target.value) })
+                }
               />
             </FormField>
             <FormField label="Institutional email" required>
@@ -176,7 +206,7 @@ export function AccountRegistry({ studentsOnly = false }: { studentsOnly?: boole
         <FormSection title="Role and status">
           <FormGrid>
             <FormField label="Role">
-              <select
+              <Select
                 name="role"
                 className={inputClass}
                 value={draft.role}
@@ -187,10 +217,10 @@ export function AccountRegistry({ studentsOnly = false }: { studentsOnly?: boole
                     {label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </FormField>
             <FormField label="Account status">
-              <select
+              <Select
                 name="status"
                 className={inputClass}
                 value={draft.status}
@@ -199,107 +229,87 @@ export function AccountRegistry({ studentsOnly = false }: { studentsOnly?: boole
                 <option value="pending">Pending</option>
                 <option value="active">Active</option>
                 <option value="disabled">Disabled</option>
-              </select>
+              </Select>
             </FormField>
           </FormGrid>
         </FormSection>
       </FormModal>
       <Card>
-        {!studentsOnly && (
-          <div
-            role="tablist"
-            aria-label="Account roles"
-            className="mb-5 flex overflow-auto border-b"
-          >
-            {[["", "All Users"], ...roles].map(([value, label]) => (
-              <button
-                key={value}
-                role="tab"
-                aria-selected={roleFilter === value}
-                className={`whitespace-nowrap border-b-2 px-4 py-3 text-sm ${roleFilter === value ? "border-brand font-bold text-brand" : "border-transparent"}`}
-                onClick={() => {
-                  setRoleFilter(value ?? "");
+        <ListToolbar
+          tabs={
+            !studentsOnly && (
+              <FilterTabs
+                label="Account roles"
+                value={roleFilter}
+                onChange={(value) => {
+                  setRoleFilter(value);
                   setPage(1);
                 }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        )}
-        <div className="mb-4 flex flex-wrap items-end gap-3">
-          <label className="text-sm">
-            Find account
-            <input
-              className="mt-1 block rounded border p-2"
-              value={search}
-              onChange={(event) => {
-                setPage(1);
-                setSearch(event.target.value);
-              }}
-              placeholder="Name or email"
-            />
-          </label>
-          <label className="text-sm">
-            Filter role
-            <select
-              className="mt-1 block rounded border p-2"
-              aria-label="Filter role"
-              value={roleFilter}
-              disabled={studentsOnly}
-              onChange={(event) => {
-                setPage(1);
-                setRoleFilter(event.target.value);
-              }}
-            >
-              <option value="">All roles</option>
-              {roles.map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="text-sm">
-            Filter status
-            <select
-              className="mt-1 block rounded border p-2"
-              aria-label="Filter status"
-              value={statusFilter}
-              onChange={(event) => {
-                setPage(1);
-                setStatusFilter(event.target.value);
-              }}
-            >
-              <option value="">All statuses</option>
-              <option value="active">Active</option>
-              <option value="pending">Pending</option>
-              <option value="disabled">Disabled</option>
-            </select>
-          </label>
-          <Button
-            onClick={() => {
-              setSearch("");
-              setRoleFilter(studentsOnly ? "student" : "");
+                options={[
+                  [
+                    "",
+                    "All users",
+                    counts
+                      ? Object.values(counts?.roles ?? {}).reduce((x, y) => x + y, 0)
+                      : undefined,
+                  ],
+                  ...roles.map(
+                    ([value, label]) =>
+                      [value ?? "", label ?? "", counts?.roles[value ?? ""] ?? 0] as const,
+                  ),
+                ]}
+              />
+            )
+          }
+          search={{
+            value: search,
+            onChange: (value) => {
               setPage(1);
-              setStatusFilter("");
+              setSearch(value);
+            },
+            placeholder: "Find a name, email or student ID",
+          }}
+        >
+          <Select
+            aria-label="Account status"
+            className={selectClass}
+            value={statusFilter}
+            onChange={(event) => {
+              setStatusFilter(event.target.value);
+              setPage(1);
             }}
           >
-            Clear filters
-          </Button>
-          <Button
-            disabled={!items && !loadError}
-            onClick={() => {
-              setSelected(null);
-              setRevision((value) => value + 1);
-            }}
-          >
-            Refresh accounts
-          </Button>
-        </div>
-        <p className="mb-3 text-sm text-muted-foreground">
-          Search and filters apply to all account records.
-        </p>
+            <option value="">
+              Any status
+              {counts ? ` (${Object.values(counts.statuses).reduce((x, y) => x + y, 0)})` : ""}
+            </option>
+            {(
+              [
+                ["active", "Active"],
+                ["pending", "Pending"],
+                ["disabled", "Disabled"],
+              ] as const
+            ).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label} ({counts?.statuses[value] ?? 0})
+              </option>
+            ))}
+          </Select>
+          {(search || statusFilter || (!studentsOnly && roleFilter)) && (
+            <Button
+              variant="ghost"
+              className="h-9 min-h-0"
+              onClick={() => {
+                setSearch("");
+                setRoleFilter(studentsOnly ? "student" : "");
+                setPage(1);
+                setStatusFilter("");
+              }}
+            >
+              Clear
+            </Button>
+          )}
+        </ListToolbar>
         {loadError && <p role="alert">{loadError} Use Refresh accounts to retry.</p>}
         {!items && !loadError && <p role="status">Loading accounts…</p>}
         {items && (
@@ -407,11 +417,11 @@ export function AccountRegistry({ studentsOnly = false }: { studentsOnly?: boole
             </div>
             {!visible?.length && (
               <p className="py-5" role="status">
-                No accounts match these filters on this page.
+                No accounts match these filters.
               </p>
             )}
             <p className="mt-3 text-sm text-muted-foreground">
-              Showing {visible?.length} of {items.length} accounts on page {page}.
+              Showing {visible?.length} of {total} accounts.
             </p>
           </>
         )}
@@ -434,29 +444,17 @@ export function AccountRegistry({ studentsOnly = false }: { studentsOnly?: boole
             ))}
       </div>
       {last > 1 && (
-        <div className="mt-4 flex gap-3">
-          <Button
-            disabled={!items || page === 1}
-            onClick={() => {
-              setSelected(null);
-              setPage(page - 1);
-            }}
-          >
-            Previous
-          </Button>
-          <span>
-            {page} / {last}
-          </span>
-          <Button
-            disabled={!items || page === last}
-            onClick={() => {
-              setSelected(null);
-              setPage(page + 1);
-            }}
-          >
-            Next
-          </Button>
-        </div>
+        <ListPager
+          page={page}
+          lastPage={last}
+          total={total}
+          perPage={50}
+          noun="accounts"
+          onPage={(next) => {
+            setSelected(null);
+            setPage(next);
+          }}
+        />
       )}
     </>
   );
@@ -509,11 +507,6 @@ function AccountForm({
       dismissible={!busy}
       title={`Manage access: ${account.name}`}
       description={`${account.email} · ${account.program_label}. Save each section separately; closing discards unsaved changes.`}
-      footer={
-        <Button variant="outline" disabled={busy} onClick={close}>
-          Close
-        </Button>
-      }
     >
       {actor.id === account.id && (
         <p className="mb-3 text-sm">You cannot change your own role or account status.</p>
@@ -522,9 +515,9 @@ function AccountForm({
         <div className="flex flex-wrap items-end gap-3">
           <label className="text-sm">
             Role
-            <select
+            <Select
               aria-label={`${account.email} role`}
-              className="mt-1 block rounded border p-2"
+              className={`mt-1 ${selectClass} block`}
               value={role}
               onChange={(event) => setRole(event.target.value)}
             >
@@ -534,20 +527,20 @@ function AccountForm({
                   {label}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           <label className="text-sm">
             Status
-            <select
+            <Select
               aria-label={`${account.email} status`}
-              className="mt-1 block rounded border p-2"
+              className={`mt-1 ${selectClass} block`}
               value={status}
               onChange={(event) => setStatus(event.target.value)}
             >
               <option value="pending">Pending</option>
               <option value="active">Active</option>
               <option value="disabled">Disabled</option>
-            </select>
+            </Select>
           </label>
           <Button
             disabled={busy || actor.id === account.id || !role}

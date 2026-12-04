@@ -7,6 +7,7 @@ use App\Models\Program;
 use App\Models\RequirementType;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use RuntimeException;
 
 class ImportAccountancySource extends Command
@@ -63,12 +64,21 @@ class ImportAccountancySource extends Command
             }
             foreach ($sheets['Internship Requirements'] as $row) {
                 $v = $row['values'];
-                $type = RequirementType::firstOrCreate(['code' => 'dae-'.strtolower($v[0])], [
-                    'name' => $v[1], 'description' => $v[2].' Submission: '.$v[5].'.', 'kind' => 'document', 'is_active' => true,
-                ]);
-                DB::table('program_requirement_templates')->updateOrInsert(['program_id' => $program->id, 'requirement_type_id' => $type->id], [
-                    'is_required' => $v[6] === 'Required', 'required_before_deployment' => $v[4] === 'Before Placement',
-                ]);
+                // A source row listing several items ("Resume; Application Letter; Institutional Requirmeents")
+                // becomes one requirement per item, each with its own status and upload (spelling corrected).
+                $names = array_values(array_filter(array_map(fn ($name) => strtr(trim($name), ['Requirmeents' => 'Requirements']), explode(';', $v[1]))));
+                foreach ($names as $name) {
+                    $code = count($names) > 1 ? Str::limit('dae-'.strtolower($v[0]).'-'.Str::slug($name), 50, '') : 'dae-'.strtolower($v[0]);
+                    $type = RequirementType::firstOrCreate(['code' => $code], [
+                        'name' => $name, 'description' => $v[2].' Submission: '.$v[5].'.', 'kind' => 'document', 'is_active' => true,
+                        'coordinator_provided' => mb_strtolower($name) === 'endorsement letter',
+                    ]);
+                    DB::table('program_requirement_templates')->updateOrInsert(['program_id' => $program->id, 'requirement_type_id' => $type->id], [
+                        'is_required' => $v[6] === 'Required',
+                        // A weekly report is written during the internship, so it can never be a condition for starting it.
+                        'required_before_deployment' => $v[4] === 'Before Placement' && ! str_contains(mb_strtolower($name), 'weekly'),
+                    ]);
+                }
             }
             DB::table('audit_logs')->insert(['actor_id' => null, 'program_id' => $program->id, 'action' => 'program.coordinator_data_imported',
                 'subject_type' => $program->getMorphClass(), 'subject_id' => $program->id,

@@ -62,6 +62,30 @@ class SemanticMatchingTest extends TestCase
         Http::assertSentCount(1);
     }
 
+    public function test_coordinator_generates_for_many_students_in_one_request(): void
+    {
+        config(['matching.reranker' => 'off']);
+        [$student, $opportunity] = $this->context();
+        $this->cache($student->student);
+        $this->cache($opportunity);
+        $notReady = StudentEnrollment::factory()->create(['program_term_id' => $student->program_term_id]); // no embeddings yet
+        $otherProgram = StudentEnrollment::factory()->create();
+        $coordinator = User::factory()->withRole(Role::Coordinator)->create();
+        $coordinator->programs()->attach($student->programTerm->program_id);
+        Http::fake(['*/recommendations' => Http::response(['data' => [['id' => $opportunity->id, 'similarity_score' => 0.83]], 'model_name' => config('matching.model'), 'model_version' => config('matching.revision')])]);
+
+        $this->actingAs($student->student->user)->postJson('/api/v1/recommendations/batch', ['enrollment_ids' => [$student->id]])->assertForbidden();
+        $rows = $this->actingAs($coordinator)->postJson('/api/v1/recommendations/batch', ['enrollment_ids' => [$student->id, $notReady->id, $otherProgram->id]])
+            ->assertOk()->json('data');
+        $this->assertSame(['Updated', 'Failed', 'Failed'], array_column($rows, 'status'));
+        $this->assertSame(0.83, $rows[0]['current']['similarity']);
+        $this->assertStringContainsString('Competency embeddings are not ready', $rows[1]['reason']);
+        $this->assertSame('This student is not in your programs.', $rows[2]['reason']);
+        // Running again with the same result reports "Unchanged"; one request did all students.
+        $this->assertSame('Unchanged', $this->postJson('/api/v1/recommendations/batch', ['enrollment_ids' => [$student->id]])->json('data.0.status'));
+        $this->postJson('/api/v1/recommendations/batch', ['enrollment_ids' => range(1, 26)])->assertUnprocessable();
+    }
+
     public function test_missing_or_stale_vectors_and_cross_student_generation_are_rejected(): void
     {
         [$student, $opportunity] = $this->context();

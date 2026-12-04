@@ -33,7 +33,7 @@ class Moa extends Model
     }
 
     /** Days of remaining validity at or below which an active agreement counts as expiring (spec §5). */
-    public const EXPIRING_DAYS = 90;
+    public const EXPIRING_DAYS = 60;
 
     protected $appends = ['lifecycle_status'];
 
@@ -83,6 +83,13 @@ class Moa extends Model
     public function document(): BelongsTo
     {
         return $this->belongsTo(Document::class);
+    }
+
+    /** Files this agreement had before they were replaced (newest first). */
+    public function documentVersions(): BelongsToMany
+    {
+        return $this->belongsToMany(Document::class, 'moa_document_versions')
+            ->withPivot(['replaced_by', 'replaced_at'])->orderByPivot('replaced_at', 'desc');
     }
 
     /** @return HasMany<Placement, $this> */

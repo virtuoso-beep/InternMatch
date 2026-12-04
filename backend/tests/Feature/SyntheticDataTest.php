@@ -99,7 +99,9 @@ class SyntheticDataTest extends TestCase
         $this->assertSame('test_record', last($mixed->json('data.payload.columns')));
         $flags = collect($mixed->json('data.payload.rows'))->mapWithKeys(fn ($row) => [$row[0] => last($row)]);
         $this->assertSame(['yes', 'no'], [$flags[$synthetic->id], $flags[$real->id]]);
-        $this->getJson('/api/v1/reports?kind=progress')->assertJsonPath('reports.data.0.contains_synthetic', true);
+        // "Include test data" off: a report containing test data is left out of the list; on: it is listed and labelled.
+        $this->getJson('/api/v1/reports?kind=progress')->assertJsonPath('reports.total', 1)->assertJsonPath('reports.data.0.contains_synthetic', false);
+        $this->getJson('/api/v1/reports?kind=progress&include_synthetic=1')->assertJsonPath('reports.total', 2)->assertJsonPath('reports.data.0.contains_synthetic', true);
 
         $id = $mixed->json('data.id');
         $csv = $this->get("/api/v1/reports/{$id}/download")->assertOk();

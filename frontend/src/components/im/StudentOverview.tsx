@@ -1,3 +1,4 @@
+import { Select } from "./Select";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { useSessionUser } from "./SessionGuard";
@@ -149,6 +150,29 @@ function EligibleOpportunities({ enrollmentId }: { enrollmentId: number }) {
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [details, setDetails] = useState<Opportunity | null>(null);
+  // Location filters, preset from the student's profile preferences and changeable here.
+  const [preferred, setPreferred] = useState<string[]>([]);
+  const [maxKm, setMaxKm] = useState("");
+  const [place, setPlace] = useState("all");
+  useEffect(() => {
+    let active = true;
+    api<{ data: { preferred_distance_km?: number | null; preferred_cities?: string[] } }>(
+      "/profile",
+    )
+      .then(({ data }) => {
+        if (!active) return;
+        const cities = data.preferred_cities ?? [];
+        setPreferred(cities);
+        setMaxKm(data.preferred_distance_km ? String(data.preferred_distance_km) : "");
+        setPlace(cities.length ? "preferred" : "all");
+      })
+      .catch(() => {
+        // Without the profile the filters simply start at "any distance" and "all places".
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -172,7 +196,24 @@ function EligibleOpportunities({ enrollmentId }: { enrollmentId: number }) {
     };
   }, [enrollmentId, revision]);
   const query = search.trim().toLocaleLowerCase();
-  const filtered = (items ?? [])
+  const sameCity = (a: string | null, b: string) =>
+    (a ?? "").trim().toLocaleLowerCase() === b.trim().toLocaleLowerCase();
+  const inPlace = (item: Opportunity) =>
+    place === "all" ||
+    (place === "preferred"
+      ? preferred.some((city) => sameCity(item.city, city))
+      : sameCity(item.city, place));
+  const byLocation = (items ?? []).filter(
+    (item) =>
+      inPlace(item) && (!maxKm || (item.distance_km !== null && item.distance_km <= Number(maxKm))),
+  );
+  const unmeasured = maxKm
+    ? (items ?? []).filter((item) => item.distance_km === null && inPlace(item)).length
+    : 0;
+  const cities = [
+    ...new Set((items ?? []).map((item) => item.city).filter((city): city is string => !!city)),
+  ].sort();
+  const filtered = byLocation
     .filter((item) =>
       [item.title, item.host_name, item.city, item.description].some((value) =>
         value?.toLocaleLowerCase().includes(query),
@@ -200,8 +241,39 @@ function EligibleOpportunities({ enrollmentId }: { enrollmentId: number }) {
           />
         </label>
         <label className="text-sm font-medium">
+          Distance
+          <Select
+            value={maxKm}
+            onChange={(event) => setMaxKm(event.target.value)}
+            className="mt-2 block rounded-lg border bg-card px-4 py-2.5 font-normal"
+          >
+            <option value="">Any distance</option>
+            <option value="5">Within 5 km</option>
+            <option value="10">Within 10 km</option>
+            <option value="20">Within 20 km</option>
+          </Select>
+        </label>
+        <label className="text-sm font-medium">
+          Place
+          <Select
+            value={place}
+            onChange={(event) => setPlace(event.target.value)}
+            className="mt-2 block rounded-lg border bg-card px-4 py-2.5 font-normal"
+          >
+            <option value="all">All places</option>
+            {preferred.length > 0 && (
+              <option value="preferred">My preferred places ({preferred.join(", ")})</option>
+            )}
+            {cities.map((city) => (
+              <option key={city} value={city}>
+                {city}
+              </option>
+            ))}
+          </Select>
+        </label>
+        <label className="text-sm font-medium">
           Sort by
-          <select
+          <Select
             value={sort}
             onChange={(event) => setSort(event.target.value)}
             className="mt-2 block rounded-lg border bg-card px-4 py-2.5 font-normal"
@@ -209,7 +281,7 @@ function EligibleOpportunities({ enrollmentId }: { enrollmentId: number }) {
             <option>Title</option>
             <option>Nearest</option>
             <option>Most slots</option>
-          </select>
+          </Select>
         </label>
         <Button
           variant="outline"
@@ -233,6 +305,8 @@ function EligibleOpportunities({ enrollmentId }: { enrollmentId: number }) {
           <p role="status" className="text-sm text-muted-foreground">
             {filtered.length} of {items.length} eligible opportunities · Straight-line distance in
             km
+            {unmeasured > 0 &&
+              ` · ${unmeasured} hidden because their distance is not known (add your home location in your profile, or choose "Any distance")`}
           </p>
           {filtered.length === 0 && (
             <Card>
@@ -241,12 +315,20 @@ function EligibleOpportunities({ enrollmentId }: { enrollmentId: number }) {
               </h2>
               <p className="mt-2 text-sm text-muted-foreground">
                 {items.length
-                  ? "Try another role, host or city, or clear your search."
-                  : "Listings require an active program enrollment, valid MOA and available program capacity. Check again later or contact your coordinator."}
+                  ? "Try another distance or place, or clear your search."
+                  : "Listings require an active program enrollment, valid Memorandum of Agreement and available program capacity. Check again later or contact your coordinator."}
               </p>
-              {search && (
-                <Button className="mt-4" variant="outline" onClick={() => setSearch("")}>
-                  Clear search
+              {(search || maxKm || place !== "all") && (
+                <Button
+                  className="mt-4"
+                  variant="outline"
+                  onClick={() => {
+                    setSearch("");
+                    setMaxKm("");
+                    setPlace("all");
+                  }}
+                >
+                  Clear search and filters
                 </Button>
               )}
             </Card>
@@ -280,7 +362,10 @@ function EligibleOpportunities({ enrollmentId }: { enrollmentId: number }) {
                     label="Available program slots"
                     value={String(item.eligibility.capacity_remaining)}
                   />
-                  <Field label="MOA valid through" value={item.eligibility.moa_expires_on} />
+                  <Field
+                    label="Memorandum of Agreement valid through"
+                    value={item.eligibility.moa_expires_on}
+                  />
                 </div>
                 <div className="mt-auto flex flex-wrap items-center gap-4 pt-6">
                   <Button variant="outline" onClick={() => setDetails(item)}>
@@ -326,8 +411,9 @@ function OpportunityDetails({ item, onClose }: { item: Opportunity; onClose: () 
         {item.tasks || "No tasks recorded."}
       </p>
       <p className="mt-5 rounded-lg bg-muted p-4 text-sm">
-        {item.eligibility.capacity_remaining} program slots available · MOA valid through{" "}
-        {item.eligibility.moa_expires_on}. Placement remains subject to coordinator approval.
+        {item.eligibility.capacity_remaining} program slots available · Memorandum of Agreement
+        valid through {item.eligibility.moa_expires_on}. Placement remains subject to coordinator
+        approval.
       </p>
     </ViewModal>
   );

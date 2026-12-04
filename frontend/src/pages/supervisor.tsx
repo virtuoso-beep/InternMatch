@@ -1,14 +1,37 @@
+import { LoadingBlock } from "@/components/im/ds";
+import { lazy, Suspense } from "react";
 import { PageHeader } from "@/components/im/ui";
-import { ChatWorkspace } from "@/components/im/ChatWorkspace";
-import { NotificationList } from "@/components/im/NotificationList";
-import { MoaWorkspace } from "@/components/im/MoaWorkspace";
-import { SupervisorDashboard } from "@/components/im/SupervisorDashboard";
-import { MonitoringWorkspace } from "@/components/im/MonitoringWorkspace";
-import { OpportunityWorkspace } from "@/components/im/OpportunityWorkspace";
-import { HostWorkspace } from "@/components/im/HostWorkspace";
-import { ProfileEditor } from "@/components/im/ProfileEditor";
 
-export function SupervisorSection({ section }: { section: string }) {
+// Each screen's code is loaded only when that screen is opened (faster first load).
+const AssignedInterns = lazy(() =>
+  import("@/components/im/AssignedInterns").then((m) => ({ default: m.AssignedInterns })),
+);
+const ChatWorkspace = lazy(() =>
+  import("@/components/im/ChatWorkspace").then((m) => ({ default: m.ChatWorkspace })),
+);
+const NotificationList = lazy(() =>
+  import("@/components/im/NotificationList").then((m) => ({ default: m.NotificationList })),
+);
+const MoaWorkspace = lazy(() =>
+  import("@/components/im/MoaWorkspace").then((m) => ({ default: m.MoaWorkspace })),
+);
+const SupervisorDashboard = lazy(() =>
+  import("@/components/im/SupervisorDashboard").then((m) => ({ default: m.SupervisorDashboard })),
+);
+const MonitoringWorkspace = lazy(() =>
+  import("@/components/im/MonitoringWorkspace").then((m) => ({ default: m.MonitoringWorkspace })),
+);
+const OpportunityWorkspace = lazy(() =>
+  import("@/components/im/OpportunityWorkspace").then((m) => ({ default: m.OpportunityWorkspace })),
+);
+const HostWorkspace = lazy(() =>
+  import("@/components/im/HostWorkspace").then((m) => ({ default: m.HostWorkspace })),
+);
+const ProfileEditor = lazy(() =>
+  import("@/components/im/ProfileEditor").then((m) => ({ default: m.ProfileEditor })),
+);
+
+function SupervisorSectionBody({ section }: { section: string }) {
   switch (section) {
     case "inbox":
       return <ChatWorkspace />;
@@ -19,7 +42,7 @@ export function SupervisorSection({ section }: { section: string }) {
     case "":
       return <SupervisorDashboard />;
     case "interns":
-      return <MonitoringWorkspace key="interns" view="interns" />;
+      return <AssignedInterns />;
     case "attendance":
       return <MonitoringWorkspace key="attendance" view="attendance" />;
     case "evaluations":
@@ -33,4 +56,12 @@ export function SupervisorSection({ section }: { section: string }) {
     default:
       return <PageHeader title="Not found" subtitle="This supervisor page does not exist." />;
   }
+}
+
+export function SupervisorSection(props: { section: string }) {
+  return (
+    <Suspense fallback={<LoadingBlock label="Loading…" />}>
+      <SupervisorSectionBody {...props} />
+    </Suspense>
+  );
 }

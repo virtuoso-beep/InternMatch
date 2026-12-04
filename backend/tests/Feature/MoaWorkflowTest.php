@@ -3,12 +3,15 @@
 namespace Tests\Feature;
 
 use App\Enums\Role;
+use App\Models\AcademicTerm;
 use App\Models\HostEstablishment;
 use App\Models\Moa;
 use App\Models\Program;
 use App\Models\User;
+use Dompdf\Dompdf;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -33,6 +36,78 @@ class MoaWorkflowTest extends TestCase
         $this->postJson('/api/v1/moas', [...$payload, 'reference_number' => 'QA-NO-COVERAGE', 'program_ids' => []])->assertUnprocessable();
         $this->assertDatabaseCount('documents', 1);
         $this->assertDatabaseCount('audit_logs', 3);
+    }
+
+    public function test_edit_replaces_the_file_of_an_active_agreement_and_keeps_the_old_one(): void
+    {
+        Storage::fake('local');
+        $coordinator = User::factory()->withRole(Role::Coordinator)->create();
+        $program = Program::factory()->create();
+        $coordinator->programs()->attach($program);
+        $host = HostEstablishment::factory()->create();
+        // A coordinator sees a company through its capacity for the coordinator's program.
+        DB::table('host_program_capacity')->insert(['host_establishment_id' => $host->id, 'program_id' => $program->id, 'academic_term_id' => AcademicTerm::factory()->create()->id, 'capacity' => 3]);
+        $payload = ['host_establishment_id' => $host->id, 'reference_number' => 'QA-MOA-REPLACE', 'status' => 'draft', 'effective_on' => '2026-09-01', 'expires_on' => '2027-03-01', 'is_institution_wide' => false, 'program_ids' => [$program->id]];
+        $id = $this->actingAs($coordinator)->postJson('/api/v1/moas', $payload)->assertCreated()->json('data.id');
+        $this->postJson("/api/v1/moas/$id/document", ['file' => UploadedFile::fake()->create('first.pdf', 10, 'application/pdf')])->assertOk();
+        $this->putJson("/api/v1/moas/$id", [...$payload, 'status' => 'active'])->assertOk();
+
+        $this->postJson("/api/v1/moas/$id/replace-document", ['file' => UploadedFile::fake()->create('corrected.pdf', 12, 'application/pdf')])
+            ->assertOk()->assertJsonPath('data.document.original_name', 'corrected.pdf')->assertJsonPath('data.document_versions_count', 1);
+        $this->get("/api/v1/moas/$id/document")->assertDownload('corrected.pdf');
+        $versions = $this->getJson("/api/v1/moas/$id/versions")->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.original_name', 'first.pdf')->assertJsonPath('data.0.replaced_by', $coordinator->name)->json('data');
+        $this->get("/api/v1/moas/$id/versions/{$versions[0]['id']}")->assertDownload('first.pdf');
+        $this->assertDatabaseHas('audit_logs', ['action' => 'moa.document_replaced']);
+        $this->assertDatabaseCount('documents', 2);
+
+        // Only files that really were this agreement's can be downloaded; other roles and programs are refused.
+        $this->get("/api/v1/moas/$id/versions/999999")->assertNotFound();
+        $this->postJson("/api/v1/moas/$id/replace-document", ['file' => UploadedFile::fake()->create('virus.exe', 10)])->assertUnprocessable();
+        // Agreements are PDFs only.
+        $this->postJson("/api/v1/moas/$id/replace-document", ['file' => UploadedFile::fake()->create('agreement.docx', 10, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')])->assertUnprocessable();
+        $outsider = User::factory()->withRole(Role::Coordinator)->create();
+        $outsider->programs()->attach(Program::factory()->create());
+        $this->actingAs($outsider)->postJson("/api/v1/moas/$id/replace-document", ['file' => UploadedFile::fake()->create('x.pdf', 10, 'application/pdf')])->assertNotFound();
+        $this->actingAs($outsider)->getJson("/api/v1/moas/$id/versions")->assertNotFound();
+    }
+
+    public function test_adding_an_agreement_reads_the_pdf_then_saves_it_with_its_file(): void
+    {
+        Storage::fake('local');
+        $coordinator = User::factory()->withRole(Role::Coordinator)->create();
+        $program = Program::factory()->create(['code' => 'BSA', 'name' => 'Bachelor of Science in Accountancy']);
+        $coordinator->programs()->attach($program);
+        $host = HostEstablishment::factory()->create(['name' => 'AURELIO-YAP AND SOLAS LAW AND ACCOUNTING']);
+        DB::table('host_program_capacity')->insert(['host_establishment_id' => $host->id, 'program_id' => $program->id, 'academic_term_id' => AcademicTerm::factory()->create()->id, 'capacity' => 3]);
+        $pdf = new Dompdf;
+        $pdf->loadHtml('<h1>MEMORANDUM OF AGREEMENT</h1><p>MOA No. UMTC-BSA-MOA-2030-001</p><table>'
+            .'<tr><td>Host Training Establishment</td><td>Aurelio-Yap and Solas Law and Accounting (HTE-001)</td></tr>'
+            .'<tr><td>Program Covered</td><td>Bachelor of Science in Accountancy (BSA)</td></tr>'
+            .'<tr><td>Effective Date</td><td>July 1, 2026</td></tr><tr><td>Valid Until</td><td>July 1, 2029</td></tr></table>');
+        $pdf->render();
+        $path = tempnam(sys_get_temp_dir(), 'moa').'.pdf';
+        file_put_contents($path, $pdf->output());
+        $file = fn () => new UploadedFile($path, 'moa-2030-001.pdf', 'application/pdf', null, true);
+
+        $scan = $this->actingAs($coordinator)->post('/api/v1/moas/scan', ['file' => $file()], ['Accept' => 'application/json'])->assertOk()->json('data');
+        $this->assertSame('UMTC-BSA-MOA-2030-001', $scan['reference_number']);
+        $this->assertSame($host->id, $scan['host_establishment_id']);
+        $this->assertSame('2026-07-01', $scan['effective_on']);
+        $this->assertSame('2029-07-01', $scan['expires_on']);
+        $this->assertSame([$program->id], $scan['program_ids']);
+        $this->assertDatabaseCount('moas', 0); // reading saves nothing
+
+        // Confirmed: the details and the PDF are saved together, already active.
+        $this->post('/api/v1/moas', ['file' => $file(), 'host_establishment_id' => $host->id, 'reference_number' => $scan['reference_number'], 'status' => 'active',
+            'effective_on' => $scan['effective_on'], 'expires_on' => $scan['expires_on'], 'program_ids' => $scan['program_ids']], ['Accept' => 'application/json'])
+            ->assertCreated()->assertJsonPath('data.document.original_name', 'moa-2030-001.pdf')->assertJsonPath('data.status', 'active');
+        // The same reference again is refused; a Word file is refused; nothing extra is stored.
+        $this->post('/api/v1/moas', ['file' => $file(), 'host_establishment_id' => $host->id, 'reference_number' => 'UMTC-BSA-MOA-2030-001', 'status' => 'draft', 'program_ids' => [$program->id]], ['Accept' => 'application/json'])->assertUnprocessable();
+        $this->post('/api/v1/moas/scan', ['file' => UploadedFile::fake()->create('moa.docx', 10, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')], ['Accept' => 'application/json'])->assertUnprocessable();
+        $this->assertDatabaseCount('documents', 1);
+        $this->assertCount(1, Storage::disk('local')->allFiles('agreements'));
+        @unlink($path);
     }
 
     public function test_coordinator_cannot_view_foreign_program_agreements_on_a_shared_host(): void

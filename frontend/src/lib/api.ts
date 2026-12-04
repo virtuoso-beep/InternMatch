@@ -11,6 +11,8 @@ export type SessionUser = {
   permissions: string[];
   program_codes?: string[];
   program_label?: string;
+  /** Supervisors: the companies they are linked to (one supervisor can have several). */
+  companies?: { id: number; name: string; city: string | null }[];
 };
 
 export class ApiError extends Error {
@@ -28,7 +30,103 @@ export class ApiError extends Error {
 
 const base = "/api/v1";
 
+/*
+ * Page data is remembered for a short time, so going back to a page or tab you just saw shows it at once.
+ * Any change you save (POST, PUT, PATCH, DELETE) forgets everything, and the refresh button forgets too,
+ * so you never see your own change missing. Session, chat, the notification bell and exports are never kept.
+ */
+const FRESH_MS = 30_000;
+const NEVER_KEEP = /^\/(csrf|session|chat|login|logout)|^\/notifications$|export=/;
+const kept = new Map<string, { at: number; value: unknown }>();
+const inFlight = new Map<string, Promise<unknown>>();
+
+export function clearApiCache() {
+  kept.clear();
+}
+
+/** Loading activity for the thin bar at the top of the page. */
+let pending = 0;
+const watchers = new Set<(count: number) => void>();
+export function watchApiActivity(watcher: (count: number) => void) {
+  watchers.add(watcher);
+  return () => void watchers.delete(watcher);
+}
+const track = (delta: number) => {
+  pending = Math.max(0, pending + delta);
+  for (const watcher of watchers) watcher(pending);
+};
+
+/** Like api(), but quietly: it never shows the loading bar or fades the list (for loading ahead of time). */
+export function quietApi<T>(path: string): Promise<T> {
+  path = withTestData(path);
+  const entry = kept.get(path);
+  if (entry && Date.now() - entry.at < FRESH_MS) return Promise.resolve(entry.value as T);
+  const running = inFlight.get(path);
+  if (running) return running as Promise<T>;
+  return load<T>(path, {}, false);
+}
+
+/** Load a page's data in the background (for example when the pointer rests on a sidebar link). */
+export function preload(path: string) {
+  path = withTestData(path);
+  const entry = kept.get(path);
+  if ((entry && Date.now() - entry.at < FRESH_MS) || inFlight.has(path)) return;
+  void load(path, {}, false).catch(() => undefined);
+}
+
+/*
+ * "Include test data" is one switch for the whole app. While it is on, every page's data request asks the
+ * server for test records too; while it is off, none does, so the server leaves test records out everywhere.
+ */
+let includeTestData = false;
+export function setIncludeTestData(on: boolean) {
+  if (on === includeTestData) return;
+  includeTestData = on;
+  clearApiCache();
+}
+function withTestData(path: string) {
+  if (!includeTestData || /[?&]include_synthetic=/.test(path)) return path;
+  return `${path}${path.includes("?") ? "&" : "?"}include_synthetic=1`;
+}
+
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const method = (init.method ?? "GET").toUpperCase();
+  // Every request carries the "Test data" switch: reads show test records, and what is saved while the
+  // switch is on is saved as test data (the server marks it).
+  path = withTestData(path);
+  if (method !== "GET") {
+    try {
+      return await load<T>(path, init, true);
+    } finally {
+      clearApiCache();
+    }
+  }
+  if (init.body || NEVER_KEEP.test(path)) return load<T>(path, init, true);
+  const entry = kept.get(path);
+  if (entry && Date.now() - entry.at < FRESH_MS) return entry.value as T;
+  const running = inFlight.get(path);
+  if (running) return running as Promise<T>;
+  return load<T>(path, init, true);
+}
+
+function load<T>(path: string, init: RequestInit, visible: boolean): Promise<T> {
+  const method = (init.method ?? "GET").toUpperCase();
+  const keep = method === "GET" && !init.body && !NEVER_KEEP.test(path);
+  if (visible) track(1);
+  const promise = request<T>(path, init)
+    .then((value) => {
+      if (keep) kept.set(path, { at: Date.now(), value });
+      return value;
+    })
+    .finally(() => {
+      if (keep) inFlight.delete(path);
+      if (visible) track(-1);
+    });
+  if (keep) inFlight.set(path, promise);
+  return promise;
+}
+
+async function request<T>(path: string, init: RequestInit): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set("Accept", "application/json");
   if (init.body && !(init.body instanceof FormData))

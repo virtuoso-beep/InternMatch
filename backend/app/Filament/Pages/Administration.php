@@ -31,7 +31,7 @@ class Administration extends Page
         'opportunities' => 'Opportunities',
         'programs' => 'Programs & Curriculum',
         'monitoring-settings' => 'Monitoring Settings',
-        'moa' => 'MOA Records',
+        'moa' => 'Memorandum of Agreement',
         'audit' => 'Audit Trail',
         'backup' => 'Backup & Recovery',
         'notifications' => 'Notifications',

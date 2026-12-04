@@ -1,3 +1,5 @@
+import { Select } from "./Select";
+import { inputClass, selectClass } from "./formUtils";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
@@ -190,8 +192,8 @@ export function AttendanceTable({
       <div className="flex flex-wrap items-end gap-3">
         <label className="text-sm">
           Status
-          <select
-            className="ml-2 rounded border p-2"
+          <Select
+            className={`ml-2 ${selectClass}`}
             value={status}
             onChange={(e) => {
               setStatus(e.target.value);
@@ -203,12 +205,12 @@ export function AttendanceTable({
                 {value === "all" ? "All statuses" : formatStatus(value)}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <label className="text-sm">
           Work date (Manila)
           <input
-            className="ml-2 rounded border p-2"
+            className={`ml-2 ${inputClass} max-w-48`}
             type="date"
             value={date}
             onChange={(e) => {

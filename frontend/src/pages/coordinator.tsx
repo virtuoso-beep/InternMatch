@@ -1,24 +1,70 @@
-import { useEffect, useState } from "react";
-import {
-  CoordinatorStudents,
-  CoordinatorRecommendations,
-} from "@/components/im/CoordinatorRecords";
+import { LoadingBlock } from "@/components/im/ds";
+import { useEffect, useState, lazy, Suspense } from "react";
 import { PageHeader } from "@/components/im/ui";
-import { ChatWorkspace } from "@/components/im/ChatWorkspace";
-import { NotificationList } from "@/components/im/NotificationList";
-import { AllocationWorkspace } from "@/components/im/AllocationWorkspace";
-import { CoordinatorAnalytics } from "@/components/im/CoordinatorAnalytics";
-import { MoaWorkspace } from "@/components/im/MoaWorkspace";
-import { CoordinatorDashboard } from "@/components/im/CoordinatorDashboard";
-import { CoordinatorMonitoring } from "@/components/im/CoordinatorMonitoring";
-import { ProgramMonitoringSettings } from "@/components/im/ProgramMonitoringSettings";
-import { OpportunityWorkspace } from "@/components/im/OpportunityWorkspace";
-import { RequirementWorkspace } from "@/components/im/RequirementWorkspace";
-import { HostWorkspace } from "@/components/im/HostWorkspace";
-import { AccessibilityMap } from "@/components/im/AccessibilityMap";
-import { ProfileEditor } from "@/components/im/ProfileEditor";
 
-export function CoordinatorSection({ section }: { section: string }) {
+// Each screen's code is loaded only when that screen is opened (faster first load).
+const DeanApprovals = lazy(() =>
+  import("@/components/im/DeanApprovals").then((m) => ({ default: m.DeanApprovals })),
+);
+const CoordinatorPlaceProposals = lazy(() =>
+  import("@/components/im/PlaceProposals").then((m) => ({ default: m.CoordinatorPlaceProposals })),
+);
+const CoordinatorStudents = lazy(() =>
+  import("@/components/im/CoordinatorRecords").then((m) => ({ default: m.CoordinatorStudents })),
+);
+const CoordinatorRecommendations = lazy(() =>
+  import("@/components/im/CoordinatorRecords").then((m) => ({
+    default: m.CoordinatorRecommendations,
+  })),
+);
+const ChatWorkspace = lazy(() =>
+  import("@/components/im/ChatWorkspace").then((m) => ({ default: m.ChatWorkspace })),
+);
+const NotificationList = lazy(() =>
+  import("@/components/im/NotificationList").then((m) => ({ default: m.NotificationList })),
+);
+const AllocationWorkspace = lazy(() =>
+  import("@/components/im/AllocationWorkspace").then((m) => ({ default: m.AllocationWorkspace })),
+);
+const CoordinatorAnalytics = lazy(() =>
+  import("@/components/im/CoordinatorAnalytics").then((m) => ({ default: m.CoordinatorAnalytics })),
+);
+const MoaWorkspace = lazy(() =>
+  import("@/components/im/MoaWorkspace").then((m) => ({ default: m.MoaWorkspace })),
+);
+const CoordinatorDashboard = lazy(() =>
+  import("@/components/im/CoordinatorDashboard").then((m) => ({ default: m.CoordinatorDashboard })),
+);
+const CoordinatorMonitoring = lazy(() =>
+  import("@/components/im/CoordinatorMonitoring").then((m) => ({
+    default: m.CoordinatorMonitoring,
+  })),
+);
+const ProgramMonitoringSettings = lazy(() =>
+  import("@/components/im/ProgramMonitoringSettings").then((m) => ({
+    default: m.ProgramMonitoringSettings,
+  })),
+);
+const OpportunityWorkspace = lazy(() =>
+  import("@/components/im/OpportunityWorkspace").then((m) => ({ default: m.OpportunityWorkspace })),
+);
+const RequirementWorkspace = lazy(() =>
+  import("@/components/im/RequirementWorkspace").then((m) => ({ default: m.RequirementWorkspace })),
+);
+const HostWorkspace = lazy(() =>
+  import("@/components/im/HostWorkspace").then((m) => ({ default: m.HostWorkspace })),
+);
+const AccessibilityMap = lazy(() =>
+  import("@/components/im/AccessibilityMap").then((m) => ({ default: m.AccessibilityMap })),
+);
+const ProfileEditor = lazy(() =>
+  import("@/components/im/ProfileEditor").then((m) => ({ default: m.ProfileEditor })),
+);
+const ImportHistoryPage = lazy(() =>
+  import("@/components/im/ImportHistory").then((m) => ({ default: m.ImportHistoryPage })),
+);
+
+function CoordinatorSectionBody({ section }: { section: string }) {
   const [importRevision, setImportRevision] = useState(0);
   useEffect(() => {
     const refresh = () => setImportRevision((value) => value + 1);
@@ -33,6 +79,8 @@ export function CoordinatorSection({ section }: { section: string }) {
     };
   }, []);
   switch (section) {
+    case "dean-approvals":
+      return <DeanApprovals />;
     case "inbox":
       return <ChatWorkspace />;
     case "notifications":
@@ -46,9 +94,18 @@ export function CoordinatorSection({ section }: { section: string }) {
     case "recommendations":
       return <CoordinatorRecommendations />;
     case "approvals":
-      return <AllocationWorkspace key={importRevision} />;
+      return (
+        <>
+          <AllocationWorkspace
+            key={importRevision}
+            studentProposals={<CoordinatorPlaceProposals />}
+          />
+        </>
+      );
     case "students":
       return <CoordinatorStudents />;
+    case "import-history":
+      return <ImportHistoryPage />;
     case "opportunities":
       return <OpportunityWorkspace />;
     case "hosts":
@@ -79,4 +136,12 @@ export function CoordinatorSection({ section }: { section: string }) {
     default:
       return <PageHeader title="Not found" subtitle="This coordinator page does not exist." />;
   }
+}
+
+export function CoordinatorSection(props: { section: string }) {
+  return (
+    <Suspense fallback={<LoadingBlock label="Loading…" />}>
+      <CoordinatorSectionBody {...props} />
+    </Suspense>
+  );
 }

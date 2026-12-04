@@ -12,6 +12,7 @@ use App\Models\Student;
 use App\Models\StudentEnrollment;
 use App\Models\User;
 use App\Services\CoordinatorWorkbook;
+use App\Support\AcademicCalendar;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -73,6 +74,42 @@ class CoordinatorExcelImportTest extends TestCase
         $second = $this->batch($actor);
         $next = $this->preview($second, $program, $term, [$this->row()])->assertOk()->assertJsonPath('rows.0.errors', [])->json();
         $this->postJson("/api/v1/coordinator-imports/{$second}/confirm", ['revision' => $next['revision']])->assertOk()->assertJsonPath('skipped', 1);
+    }
+
+    /** The one-step student import: typed term variants match, problems are explained, ready rows import alone. */
+    public function test_simple_student_import_matches_typed_terms_and_imports_only_ready_rows(): void
+    {
+        [$actor, $program] = $this->setupImport();
+        $term = AcademicTerm::factory()->create(['name' => 'AY 2025–2026 First Semester']); // stored with an en dash
+        DB::table('program_terms')->insert(['program_id' => $program->id, 'academic_term_id' => $term->id, 'required_minutes' => 486 * 60, 'created_at' => now(), 'updated_at' => now()]);
+        $this->getJson('/api/v1/coordinator-imports/reference')->assertOk()
+            ->assertJsonFragment(['program_id' => $program->id, 'academic_term_id' => $term->id]);
+
+        $student = fn (string $id, string $first, string $termText, ?string $email) => ['kind' => 'student', 'student_id' => $id, 'first_name' => $first, 'last_name' => 'Tester',
+            'program' => 'bsit', 'academic_term' => $termText, 'year_level' => '4', 'email' => $email];
+        $rows = [
+            $student('990101', 'Ana', 'AY 2025-2026 First Semester', 'ana@example.test'),     // typed with a hyphen
+            $student('990102', 'Ben', 'ay 2025 - 2026  first semester', 'ben@example.test'),  // spacing and case
+            $student('990103', 'Dan', 'AY 2025-2026 First Semester', null),                   // no e-mail
+            $student('12345', 'Eva', 'AY 2025-2026 First Semester', 'eva@example.test'),       // five digits
+        ];
+        $id = $this->batch($actor);
+        $checked = $this->preview($id, $program, $term, $rows)->assertOk()->json('rows');
+        $this->assertSame([[], []], [$checked[0]['errors'], $checked[1]['errors']]);
+        $this->assertSame(['E-mail is missing. New students need one: the link to set their password is sent there.'], $checked[2]['errors']);
+        $this->assertStringContainsString('exactly 6 digits', $checked[3]['errors'][0]);
+
+        $other = AcademicTerm::factory()->create(['name' => 'AY 2026–2027 Second Semester']);
+        $mismatch = $this->preview($id, $program, $other, [$rows[0]])->assertOk()->json('rows.0.errors.0');
+        $this->assertSame('Academic Term is "AY 2025-2026 First Semester", but you chose '.AcademicCalendar::label($other).'. Choose that term, or import it separately.', $mismatch);
+
+        // "Import 2 students": the rows that need fixing are left out, the rest is saved.
+        $ready = array_map(fn ($entry) => $entry['errors'] ? $entry['row'] + ['skip' => true] : $entry['row'], $checked);
+        $revision = $this->preview($id, $program, $term, $ready)->assertOk()->json('revision');
+        $this->postJson("/api/v1/coordinator-imports/{$id}/confirm", ['revision' => $revision])->assertOk()
+            ->assertJsonPath('successful', 2)->assertJsonPath('skipped', 2)->assertJsonPath('failed', 0);
+        $this->assertSame(['990101', '990102'], Student::orderBy('student_number')->pluck('student_number')->all());
+        $this->assertSame(2, StudentEnrollment::whereHas('programTerm', fn ($q) => $q->where('academic_term_id', $term->id))->count());
     }
 
     public function test_same_name_different_ids_are_separate_and_existing_password_is_preserved(): void

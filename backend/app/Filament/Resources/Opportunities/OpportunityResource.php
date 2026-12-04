@@ -67,7 +67,7 @@ class OpportunityResource extends Resource
                             $query->whereIn('id', $user->programs()->select('programs.id'));
                         }
 
-                        return $query->orderBy('code')->pluck('name', 'id');
+                        return $query->orderByRaw(Program::DISPLAY_ORDER)->pluck('name', 'id');
                     }),
                     TextInput::make('capacity')->label('Slots')->integer()->required()->minValue(0)->maxValue(100000),
                 ])->columnSpanFull(),

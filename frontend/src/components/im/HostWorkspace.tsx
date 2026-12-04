@@ -1,17 +1,33 @@
+import { capitalizeName } from "@/lib/personName";
+import { termName as termLabel, termWithDates } from "@/lib/term";
+import { displayPhone } from "@/lib/phone";
+import { PhoneInput, type PhoneStatus } from "./PhoneInput";
+import { Select } from "./Select";
+import { EndorsedStudents, HostEndorsements } from "./EndorsementWorkspace";
+import { HostInterns } from "./HostInterns";
+import { HostSupervisors } from "./HostSupervisors";
+import { ArchiveTabs } from "./TermBar";
 import { useEffect, useState } from "react";
 import { api, mutate } from "@/lib/api";
 import { Plus } from "lucide-react";
 import { toast } from "sonner";
 import {
   Button,
+  ConfirmDialog,
   Card,
   CardTitle,
   FormField,
   FormGrid,
   FormModal,
   FormSection,
+  FilterTabs,
+  ListPager,
+  ListToolbar,
   PageHeader,
   Pill,
+  Row,
+  Table,
+  ViewModal,
 } from "./ui";
 import { ConfirmButton } from "./actions";
 import { inputClass, toFormError, type FormError } from "./formUtils";
@@ -45,31 +61,45 @@ export function HostWorkspace() {
   const [coordinates, setCoordinates] = useState("");
   const [selected, setSelected] = useState<number | null>(null);
   const [showArchived, setShowArchived] = useState(false);
-  const isAdmin = user.role === "admin";
-  const visible = hosts?.filter(
-    (host) =>
-      `${host.name} ${host.code} ${host.city}`
-        .toLowerCase()
-        .includes(search.trim().toLowerCase()) &&
-      (!coordinates ||
-        (coordinates === "missing"
-          ? host.latitude == null || host.longitude == null
-          : host.latitude != null && host.longitude != null)),
+  // Admins and coordinators get the list (details open in a window); a supervisor sees their company profile.
+  const listView = user.role === "admin" || user.role === "coordinator";
+  const visible = hosts;
+  const [counts, setCounts] = useState<{ all: number; recorded: number; missing: number } | null>(
+    null,
   );
+  const [total, setTotal] = useState(0);
+  const [term, setTerm] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setTerm(search.trim());
+      setPage(1);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [search]);
   useEffect(() => {
     let active = true;
-    setHosts(null);
+    // Keep what is on screen until the new results arrive, so nothing jumps.
     setError("");
+    // Search and location are applied by the server to every establishment, not only this page.
+    const params = new URLSearchParams({ page: String(page) });
+    if (showArchived) params.set("archived", "1");
+    if (term) params.set("search", term);
+    if (coordinates) params.set("location", coordinates);
     Promise.all([
-      api<{ data: Host[]; last_page: number }>(
-        `/hosts?page=${page}${showArchived ? "&include_archived=1" : ""}`,
-      ),
+      api<{
+        data: Host[];
+        last_page: number;
+        total?: number;
+        counts?: { all: number; recorded: number; missing: number };
+      }>(`/hosts?${params}`),
       api<PlacementReference>("/placement-reference"),
     ])
       .then(([result, refs]) => {
         if (active) {
           setHosts(result.data);
           setLast(result.last_page);
+          setCounts(result.counts ?? null);
+          setTotal(result.total ?? result.data.length);
           setReference(refs);
         }
       })
@@ -79,145 +109,169 @@ export function HostWorkspace() {
     return () => {
       active = false;
     };
-  }, [page, revision, showArchived]);
+  }, [page, revision, showArchived, term, coordinates]);
   return (
     <>
       <PageHeader
         title={user.role === "supervisor" ? "Company profile" : "Host establishments"}
         subtitle="Contact details and coordinates for establishments in your access scope."
-      />
-      <ExcelImportButton module="host" onImported={() => setRevision((v) => v + 1)} />
-      {reference && (user.role === "admin" || user.role === "coordinator") && (
-        <CreateHost reference={reference} onCreated={() => setRevision((value) => value + 1)} />
-      )}
-      {error && <p role="alert">{error}</p>}
-      {(user.role === "admin" || user.role === "coordinator") && (
-        <label className="mb-4 flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={showArchived}
-            onChange={(event) => {
-              setSelected(null);
-              setPage(1);
-              setShowArchived(event.target.checked);
-            }}
-          />
-          Show archived establishments
-        </label>
-      )}
-      {isAdmin && (
-        <Card>
-          <div className="mb-4 flex flex-wrap items-end gap-3">
-            <label className="text-sm">
-              Find establishment
-              <input
-                className="mt-1 block rounded border p-2"
-                placeholder="Name, code or city"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
+        action={
+          listView && (
+            <>
+              <ArchiveTabs
+                label="Establishments"
+                value={showArchived ? "archive" : "current"}
+                onChange={(next) => {
+                  setSelected(null);
+                  setPage(1);
+                  setShowArchived(next === "archive");
+                }}
               />
-            </label>
-            <label className="text-sm">
-              Coordinates
-              <select
-                aria-label="Filter coordinates"
-                className="mt-1 block rounded border p-2"
+              <ExcelImportButton module="host" onImported={() => setRevision((v) => v + 1)} />
+              {reference && (
+                <CreateHost
+                  reference={reference}
+                  onCreated={() => setRevision((value) => value + 1)}
+                />
+              )}
+            </>
+          )
+        }
+      />
+      {error && (
+        <p role="alert" className="mb-4 text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      {listView && (
+        <>
+          <ListToolbar
+            tabs={
+              <FilterTabs
+                label="Location"
                 value={coordinates}
-                onChange={(event) => setCoordinates(event.target.value)}
-              >
-                <option value="">All locations</option>
-                <option value="recorded">Coordinates recorded</option>
-                <option value="missing">Coordinates missing</option>
-              </select>
-            </label>
-            <Button
-              onClick={() => {
-                setSearch("");
-                setCoordinates("");
-              }}
-            >
-              Clear filters
-            </Button>
-            <Button
-              disabled={!hosts && !error}
-              onClick={() => {
-                setSelected(null);
-                setRevision((value) => value + 1);
-              }}
-            >
-              Refresh establishments
-            </Button>
-          </div>
-          <p className="mb-3 text-sm text-muted-foreground">
-            Search and filters apply to this page. Open an establishment to view its program and
-            term capacities.
-          </p>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b text-xs text-muted-foreground">
-                <tr>
-                  {["Establishment", "City", "Contact", "Coordinates", "Action"].map((label) => (
-                    <th key={label} className="p-3">
-                      {label}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {visible?.map((host) => (
-                  <tr className="border-b" key={host.id}>
-                    <td className="p-3">
-                      <strong>{host.name}</strong>{" "}
-                      {host.archived_at && <Pill tone="muted">Archived</Pill>}
-                      <p>{host.code}</p>
-                    </td>
-                    <td className="p-3">{host.city || "Not recorded"}</td>
-                    <td className="p-3">
-                      {host.contact_name || "Not recorded"}
-                      <p>{host.contact_email}</p>
-                    </td>
-                    <td className="p-3">
-                      {host.latitude != null && host.longitude != null ? "Recorded" : "Missing"}
-                    </td>
-                    <td className="p-3">
-                      <Button variant="outline" onClick={() => setSelected(host.id)}>
-                        View details <span className="sr-only">{host.name}</span>
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {hosts && (
-            <p role="status" className="mt-3 text-sm">
-              {visible?.length
-                ? `Showing ${visible.length} of ${hosts.length} establishments on page ${page}.`
-                : "No establishments match these filters on this page."}
+                onChange={(value) => {
+                  setCoordinates(value);
+                  setPage(1);
+                }}
+                options={[
+                  ["", "All", counts?.all],
+                  ["recorded", "Location recorded", counts?.recorded ?? 0],
+                  ["missing", "Location missing", counts?.missing ?? 0],
+                ]}
+              />
+            }
+            search={{
+              value: search,
+              onChange: setSearch,
+              placeholder: "Find a company, code or city",
+            }}
+          ></ListToolbar>
+          {!hosts && !error && (
+            <p role="status" className="py-10 text-center text-sm text-muted-foreground">
+              Loading establishments…
             </p>
           )}
-        </Card>
-      )}
-      {!hosts && !error && <p role="status">Loading establishments…</p>}
-      {hosts?.length === 0 && <Card>No host establishments are assigned to your account.</Card>}
-      <div className="space-y-4">
-        {hosts
-          ?.filter((host) => !isAdmin || host.id === selected)
-          .map((host) => (
-            <div key={host.id}>
-              {isAdmin && (
-                <div className="my-3">
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      setSelected(null);
-                      setRevision((value) => value + 1);
-                    }}
-                  >
-                    Close establishment details
-                  </Button>
-                </div>
+          {hosts && (
+            <Card>
+              {!visible?.length ? (
+                <p className="text-sm text-muted-foreground">
+                  {term || coordinates
+                    ? "No establishments match."
+                    : "No host establishments are assigned to your account."}{" "}
+                  {(term || coordinates) && (
+                    <button
+                      type="button"
+                      className="font-semibold text-brand hover:underline"
+                      onClick={() => {
+                        setSearch("");
+                        setCoordinates("");
+                      }}
+                    >
+                      Show all establishments
+                    </button>
+                  )}
+                </p>
+              ) : (
+                <Table head={["Company", "City", "Contact", "Location", ""]}>
+                  {visible.map((host) => (
+                    <Row key={host.id}>
+                      <td>
+                        <span className="font-semibold">{host.name}</span>{" "}
+                        {host.archived_at && <Pill tone="muted">Archived</Pill>}
+                        <span className="block text-xs text-muted-foreground">{host.code}</span>
+                      </td>
+                      <td>{host.city || "Not recorded"}</td>
+                      <td>
+                        {host.contact_name || "Not recorded"}
+                        {host.contact_email && (
+                          <span className="block text-xs text-muted-foreground">
+                            {host.contact_email}
+                          </span>
+                        )}
+                      </td>
+                      <td>
+                        {host.latitude != null && host.longitude != null ? (
+                          <Pill tone="success">Recorded</Pill>
+                        ) : (
+                          <Pill tone="warn">Missing</Pill>
+                        )}
+                      </td>
+                      <td className="text-right">
+                        <Button size="sm" variant="outline" onClick={() => setSelected(host.id)}>
+                          View <span className="sr-only">{host.name}</span>
+                        </Button>
+                      </td>
+                    </Row>
+                  ))}
+                </Table>
               )}
+            </Card>
+          )}
+          <ListPager
+            page={page}
+            lastPage={last}
+            total={total}
+            perPage={50}
+            noun="establishments"
+            onPage={(next) => {
+              setSelected(null);
+              setPage(next);
+            }}
+          />
+        </>
+      )}
+      {!listView && !hosts && !error && <p role="status">Loading establishments…</p>}
+      {listView ? (
+        (() => {
+          const host = hosts?.find((entry) => entry.id === selected);
+          return (
+            <ViewModal
+              open={!!host}
+              onClose={() => setSelected(null)}
+              size="xl"
+              title={host ? host.name : ""}
+            >
+              {host && (
+                <HostDetailTabs
+                  key={host.id}
+                  host={host}
+                  reference={reference}
+                  role={user.role}
+                  onChanged={() => {
+                    setSelected(null);
+                    setRevision((value) => value + 1);
+                  }}
+                />
+              )}
+            </ViewModal>
+          );
+        })()
+      ) : (
+        <div className="space-y-4">
+          {hosts?.length === 0 && <Card>No host establishments are assigned to your account.</Card>}
+          {hosts?.map((host) => (
+            <div key={host.id}>
               <div className="grid items-start gap-5 xl:grid-cols-[2fr_1fr]">
                 <HostForm
                   key={`${host.id}:${host.archived_at ?? ""}`}
@@ -238,32 +292,21 @@ export function HostWorkspace() {
                   </Card>
                 )}
               </div>
+              {user.role === "coordinator" && !host.archived_at && (
+                <div className="mt-5">
+                  <HostEndorsements hostId={host.id} />
+                </div>
+              )}
+              {user.role === "supervisor" && (
+                <div className="mt-5">
+                  <EndorsedStudents hostId={host.id} />
+                </div>
+              )}
+              <div className="mt-5">
+                <HostInterns hostId={host.id} />
+              </div>
             </div>
           ))}
-      </div>
-      {hosts && last > 1 && (
-        <div className="mt-4 flex gap-3">
-          <Button
-            disabled={page === 1}
-            onClick={() => {
-              setSelected(null);
-              setPage(page - 1);
-            }}
-          >
-            Previous
-          </Button>
-          <span>
-            {page} / {last}
-          </span>
-          <Button
-            disabled={page === last}
-            onClick={() => {
-              setSelected(null);
-              setPage(page + 1);
-            }}
-          >
-            Next
-          </Button>
         </div>
       )}
     </>
@@ -297,17 +340,22 @@ function CreateHost({
   };
   return (
     <>
-      <div className="mb-5">
-        <Button
-          onClick={() => {
-            setError(null);
-            setCreating(true);
-          }}
-        >
-          <Plus size={16} aria-hidden="true" />
-          Add host
-        </Button>
-      </div>
+      <Button
+        variant="outline"
+        onClick={() => {
+          setError(null);
+          setCreating(true);
+          // The next free reference code is filled in; it can still be changed.
+          api<{ code: string }>("/hosts/next-code")
+            .then((result) =>
+              setValue((current) => (current.code ? current : { ...current, code: result.code })),
+            )
+            .catch(() => undefined);
+        }}
+      >
+        <Plus size={16} aria-hidden="true" />
+        Add host
+      </Button>
       <FormModal
         open={creating}
         onClose={close}
@@ -353,9 +401,16 @@ function CreateHost({
                 ["city", "Host city"],
               ] as const
             ).map(([key, label]) => (
-              <FormField key={key} label={label} required>
+              <FormField
+                key={key}
+                label={label}
+                required={key !== "code"}
+                {...(key === "code"
+                  ? { helper: "Filled in automatically (the next number). You can change it." }
+                  : {})}
+              >
                 <input
-                  required
+                  required={key !== "code"}
                   name={key}
                   className={inputClass}
                   value={value[key]}
@@ -421,44 +476,82 @@ function ProgramTermFields({
   programName?: string;
   termName?: string;
 }) {
+  // Only one program or one open semester: nothing to choose, so it is filled in and shown as text.
+  const onlyProgram = reference.programs.length === 1 ? reference.programs[0] : undefined;
+  const onlyTerm = reference.terms.length === 1 ? reference.terms[0] : undefined;
+  useEffect(() => {
+    if (onlyProgram && program !== String(onlyProgram.id)) onProgram(String(onlyProgram.id));
+    if (onlyTerm && term !== String(onlyTerm.id)) onTerm(String(onlyTerm.id));
+  }, [onlyProgram, onlyTerm, program, term, onProgram, onTerm]);
+  const fixed = (label: string, text: string, name: string, value: string) => (
+    <FormField label={label}>
+      <p className="flex min-h-10 items-center rounded-lg border border-border bg-muted/40 px-3 text-sm font-medium">
+        {text}
+      </p>
+      <input type="hidden" name={name} value={value} />
+    </FormField>
+  );
   return (
     <>
-      <FormField label="Program" required>
-        <select
-          required
-          name={programName}
-          className={inputClass}
-          value={program}
-          onChange={(event) => onProgram(event.target.value)}
-        >
-          <option value="">Select program</option>
-          {reference.programs.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.code}
-            </option>
-          ))}
-        </select>
-      </FormField>
-      <FormField label="Academic term" required>
-        <select
-          required
-          name={termName}
-          className={inputClass}
-          value={term}
-          onChange={(event) => onTerm(event.target.value)}
-        >
-          <option value="">Select term</option>
-          {reference.terms.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.code}
-            </option>
-          ))}
-        </select>
-      </FormField>
+      {onlyProgram ? (
+        fixed("Program", onlyProgram.code, programName, String(onlyProgram.id))
+      ) : (
+        <FormField label="Program" required>
+          <Select
+            required
+            name={programName}
+            className={inputClass}
+            value={program}
+            onChange={(event) => onProgram(event.target.value)}
+          >
+            <option value="">Select program</option>
+            {reference.programs.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.code}
+              </option>
+            ))}
+          </Select>
+        </FormField>
+      )}
+      {onlyTerm ? (
+        fixed("Semester", termWithDates(onlyTerm), termName, String(onlyTerm.id))
+      ) : (
+        <FormField label="Semester" required>
+          <Select
+            required
+            name={termName}
+            className={inputClass}
+            value={term}
+            onChange={(event) => onTerm(event.target.value)}
+          >
+            <option value="">Select semester</option>
+            {reference.terms.map((item) => (
+              <option key={item.id} value={item.id}>
+                {termWithDates(item)}
+              </option>
+            ))}
+          </Select>
+        </FormField>
+      )}
     </>
   );
 }
 
+type CapacityRow = {
+  program_id: number;
+  academic_term_id: number;
+  capacity: number;
+  program_code?: string | null;
+  term_label?: string | null;
+  term_is_active?: boolean;
+  term_archived?: boolean;
+  used?: number;
+};
+
+/**
+ * Program capacity: how many interns of one program this company takes in one semester. Shown as a short table
+ * (program, semester, slots, taken, left); "Edit" and "Add program capacity" open the same small form.
+ */
 function HostCapacity({
   host,
   reference,
@@ -468,55 +561,150 @@ function HostCapacity({
   reference: PlacementReference;
   readOnly: boolean;
 }) {
-  const [rows, setRows] = useState<
-    { program_id: number; academic_term_id: number; capacity: number }[]
-  >([]);
+  const [rows, setRows] = useState<CapacityRow[] | null>(null);
   const [message, setMessage] = useState("");
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [page, setPage] = useState(1);
   const [value, setValue] = useState({ program: "", term: "", capacity: "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FormError | null>(null);
   const load = () =>
-    api<{ data: typeof rows }>(`/hosts/${host.id}/capacities`)
-      .then((result) => setRows(result.data))
+    api<{ data: CapacityRow[] }>(`/hosts/${host.id}/capacities`)
+      .then((result) => {
+        setRows(result.data);
+        setMessage("");
+      })
       .catch((cause: Error) => setMessage(cause.message));
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [host.id]);
+  const perPage = 8;
+  const list = rows ?? [];
+  const lastPage = Math.max(1, Math.ceil(list.length / perPage));
+  const shown = list.slice((page - 1) * perPage, page * perPage);
+  const programCode = (row: CapacityRow) =>
+    row.program_code ??
+    reference.programs.find((item) => item.id === row.program_id)?.code ??
+    `Program ${row.program_id}`;
+  const termText = (row: CapacityRow) => {
+    if (row.term_label) return row.term_label;
+    const term = reference.terms.find((item) => item.id === row.academic_term_id);
+    return term ? termLabel(term) : `Term ${row.academic_term_id}`;
+  };
+  const openForm = (row?: CapacityRow) => {
+    setEditing(Boolean(row));
+    setValue(
+      row
+        ? {
+            program: String(row.program_id),
+            term: String(row.academic_term_id),
+            capacity: String(row.capacity),
+          }
+        : { program: "", term: "", capacity: "" },
+    );
+    setError(null);
+    setOpen(true);
+  };
   return (
-    <details
-      className="rounded border p-4"
-      onToggle={(event) => {
-        if (event.currentTarget.open) void load();
-      }}
-    >
-      <summary className="cursor-pointer font-semibold">{host.code} program capacities</summary>
-      <ul className="my-3 text-sm">
-        {rows.map((row) => (
-          <li key={`${row.program_id}:${row.academic_term_id}`}>
-            {reference.programs.find((item) => item.id === row.program_id)?.code ?? row.program_id}{" "}
-            ·{" "}
-            {reference.terms.find((item) => item.id === row.academic_term_id)?.code ??
-              row.academic_term_id}
-            : {row.capacity} slots
-          </li>
-        ))}
-      </ul>
-      {message && <p role="status">{message}</p>}
-      {!readOnly && (
-        <Button
-          variant="outline"
-          onClick={() => {
-            setValue({ program: "", term: "", capacity: "" });
-            setError(null);
-            setOpen(true);
-          }}
-        >
-          Set program capacity
-        </Button>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-muted-foreground">
+          How many interns of each program {host.name} can take in a semester.
+        </p>
+        {!readOnly && (
+          <Button variant="outline" onClick={() => openForm()}>
+            <Plus size={16} aria-hidden="true" />
+            Add program capacity
+          </Button>
+        )}
+      </div>
+      {message && <p role="alert">{message}</p>}
+      {rows === null && !message && <p role="status">Loading capacity…</p>}
+      {rows !== null && list.length === 0 && (
+        <p className="rounded-lg border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
+          No program capacity yet. Add one so students of that program can be placed here.
+        </p>
       )}
+      {shown.length > 0 && (
+        <div className="overflow-x-auto rounded-lg border border-border">
+          <table className="w-full text-sm">
+            <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
+              <tr>
+                <th className="px-3 py-2 font-medium">Program</th>
+                <th className="px-3 py-2 font-medium">Semester</th>
+                <th className="px-3 py-2 text-right font-medium">Slots</th>
+                <th className="px-3 py-2 text-right font-medium">Taken</th>
+                <th className="px-3 py-2 text-right font-medium">Left</th>
+                {!readOnly && (
+                  <th className="px-3 py-2 font-medium">
+                    <span className="sr-only">Actions</span>
+                  </th>
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((row) => {
+                const used = row.used ?? 0;
+                const left = Math.max(0, row.capacity - used);
+                return (
+                  <tr
+                    key={`${row.program_id}:${row.academic_term_id}`}
+                    className="border-t border-border"
+                  >
+                    <td className="px-3 py-2 font-medium">{programCode(row)}</td>
+                    <td className="px-3 py-2">
+                      {termText(row)}
+                      {row.term_is_active && (
+                        <span className="ml-2">
+                          <Pill tone="info">Current</Pill>
+                        </span>
+                      )}
+                      {row.term_archived && (
+                        <span className="ml-2">
+                          <Pill tone="muted">Archived</Pill>
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 text-right tabular-nums">{row.capacity}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{used}</td>
+                    <td className="px-3 py-2 text-right">
+                      <Pill tone={left === 0 ? "warn" : "success"}>
+                        {left === 0 ? "Full" : `${left} left`}
+                      </Pill>
+                    </td>
+                    {!readOnly && (
+                      <td className="px-3 py-2 text-right">
+                        {!row.term_archived && (
+                          <Button size="sm" variant="outline" onClick={() => openForm(row)}>
+                            Edit
+                          </Button>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <ListPager
+        page={page}
+        lastPage={lastPage}
+        total={list.length}
+        perPage={perPage}
+        noun="capacities"
+        onPage={setPage}
+      />
       <FormModal
         open={open}
         onClose={() => setOpen(false)}
-        title={`Set program capacity: ${host.name}`}
-        description="Total slots this establishment offers one program in one term. Saving replaces the current value."
+        title={
+          editing ? `Edit program capacity: ${host.name}` : `Add program capacity: ${host.name}`
+        }
+        description="The total number of interns of this program the company takes in this semester. Saving replaces the old number."
         submitLabel="Save capacity"
         busy={busy}
         error={error}
@@ -557,7 +745,11 @@ function HostCapacity({
             onProgram={(program) => setValue((v) => ({ ...v, program }))}
             onTerm={(term) => setValue((v) => ({ ...v, term }))}
           />
-          <FormField label="Total slots for this program" required>
+          <FormField
+            label="Number of interns (slots)"
+            required
+            helper="For example 5 means this company can take 5 interns of this program."
+          >
             <input
               required
               name="capacities.0.capacity"
@@ -571,7 +763,7 @@ function HostCapacity({
           </FormField>
         </FormGrid>
       </FormModal>
-    </details>
+    </div>
   );
 }
 
@@ -582,6 +774,8 @@ function HostForm({ host, onChanged }: { host: Host; onChanged: () => void }) {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FormError | null>(null);
+  const [phone, setPhone] = useState<PhoneStatus>({ number: null, blocking: false });
+  const [confirmNumber, setConfirmNumber] = useState(false);
   const fields = [
     ["name", "Establishment name"],
     ["address", "Address"],
@@ -592,6 +786,32 @@ function HostForm({ host, onChanged }: { host: Host; onChanged: () => void }) {
     ["latitude", "Latitude"],
     ["longitude", "Longitude"],
   ] as const;
+  /** Save the edit form. An untouched contact number is not sent, so an old one never blocks other fields. */
+  const save = async () => {
+    const numberChanged = (value.contact_number ?? "") !== (saved.contact_number ?? "");
+    setBusy(true);
+    setError(null);
+    const payload = {
+      ...Object.fromEntries(
+        fields
+          .filter(([key]) => key !== "contact_number")
+          .map(([key]) => [key, value[key] === "" ? null : value[key]]),
+      ),
+      ...(numberChanged ? { contact_number: phone.number } : {}),
+      description: value.description || null,
+    };
+    try {
+      const result = await mutate<{ data: Host }>(`/hosts/${host.id}`, payload, "PATCH");
+      setSaved(result.data);
+      setValue(result.data);
+      setEditing(false);
+      toast.success("Company profile saved");
+    } catch (cause) {
+      setError(toFormError(cause, "Unable to save profile."));
+    } finally {
+      setBusy(false);
+    }
+  };
   const archived = Boolean(saved.archived_at);
   const manages = user.role === "admin" || user.role === "coordinator";
   return (
@@ -603,6 +823,7 @@ function HostForm({ host, onChanged }: { host: Host; onChanged: () => void }) {
         <div className="flex flex-wrap gap-2">
           {!archived && (
             <Button
+              variant="outline"
               onClick={() => {
                 setValue(saved);
                 setError(null);
@@ -640,7 +861,7 @@ function HostForm({ host, onChanged }: { host: Host; onChanged: () => void }) {
           {manages && (
             <ConfirmButton
               tone="danger"
-              variant="ghost"
+              variant="outline"
               title={`Delete ${saved.name}?`}
               description="Only an establishment that has never had opportunities, agreements or placements can be deleted. This cannot be undone. Anything with history must be archived instead."
               confirmLabel="Delete"
@@ -653,16 +874,20 @@ function HostForm({ host, onChanged }: { host: Host; onChanged: () => void }) {
           )}
         </div>
       </div>
-      <dl className="grid gap-6 sm:grid-cols-2">
+      <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
         {fields.map(([key, label]) => (
-          <div key={key}>
-            <dt className="mb-1 text-xs text-muted-foreground">{label}</dt>
-            <dd className="break-words">{saved[key] ?? "Not provided"}</dd>
+          <div key={key} className={key === "address" ? "sm:col-span-2" : undefined}>
+            <dt className="mb-0.5 text-xs text-muted-foreground">{label}</dt>
+            <dd className="break-words">
+              {key === "contact_number"
+                ? displayPhone(saved.contact_number) || "Not provided"
+                : (saved[key] ?? "Not provided")}
+            </dd>
           </div>
         ))}
-        <div className="sm:col-span-2">
+        <div className="sm:col-span-2 lg:col-span-3">
           <dt className="text-xs text-muted-foreground">About the establishment</dt>
-          <dd className="mt-1 whitespace-pre-wrap">
+          <dd className="mt-0.5 whitespace-pre-wrap">
             {saved.description || "No description provided."}
           </dd>
         </div>
@@ -684,49 +909,61 @@ function HostForm({ host, onChanged }: { host: Host; onChanged: () => void }) {
             });
             return;
           }
-          setBusy(true);
-          setError(null);
-          const payload = {
-            ...Object.fromEntries(
-              fields.map(([key]) => [key, value[key] === "" ? null : value[key]]),
-            ),
-            description: value.description || null,
-          };
-          try {
-            const result = await mutate<{ data: Host }>(`/hosts/${host.id}`, payload, "PATCH");
-            setSaved(result.data);
-            setValue(result.data);
-            setEditing(false);
-            toast.success("Company profile saved");
-          } catch (cause) {
-            setError(toFormError(cause, "Unable to save profile."));
-          } finally {
-            setBusy(false);
+          const numberChanged = (value.contact_number ?? "") !== (saved.contact_number ?? "");
+          if (numberChanged && phone.blocking) {
+            setError({
+              message: "Check the contact number: the message under it says what to fix.",
+              fields: {},
+            });
+            return;
           }
+          if (numberChanged && saved.contact_number && phone.number !== saved.contact_number) {
+            setConfirmNumber(true);
+            return;
+          }
+          await save();
         }}
       >
         <FormGrid>
           {fields.map(([key, label]) => (
             <FormField key={key} label={label} required={["name", "address", "city"].includes(key)}>
-              <input
-                name={key}
-                className={inputClass}
-                required={["name", "address", "city"].includes(key)}
-                type={
-                  key === "contact_email"
-                    ? "email"
-                    : ["latitude", "longitude"].includes(key)
-                      ? "number"
-                      : "text"
-                }
-                step="any"
-                {...(key === "latitude" ? { min: -90, max: 90 } : {})}
-                {...(key === "longitude" ? { min: -180, max: 180 } : {})}
-                value={value[key] ?? ""}
-                onChange={(event) =>
-                  setValue((current) => ({ ...current, [key]: event.target.value }))
-                }
-              />
+              {key === "contact_number" ? (
+                <PhoneInput
+                  kind="any"
+                  checkFor="host"
+                  hostId={host.id}
+                  name={key}
+                  value={value.contact_number ?? ""}
+                  onChange={(next) => setValue((current) => ({ ...current, contact_number: next }))}
+                  onStatus={setPhone}
+                />
+              ) : (
+                <input
+                  name={key}
+                  className={inputClass}
+                  required={["name", "address", "city"].includes(key)}
+                  type={
+                    key === "contact_email"
+                      ? "email"
+                      : ["latitude", "longitude"].includes(key)
+                        ? "number"
+                        : "text"
+                  }
+                  step="any"
+                  {...(key === "latitude" ? { min: -90, max: 90 } : {})}
+                  {...(key === "longitude" ? { min: -180, max: 180 } : {})}
+                  value={value[key] ?? ""}
+                  onChange={(event) =>
+                    setValue((current) => ({
+                      ...current,
+                      [key]:
+                        key === "contact_name"
+                          ? capitalizeName(event.target.value)
+                          : event.target.value,
+                    }))
+                  }
+                />
+              )}
             </FormField>
           ))}
         </FormGrid>
@@ -743,6 +980,68 @@ function HostForm({ host, onChanged }: { host: Host; onChanged: () => void }) {
           />
         </FormField>
       </FormModal>
+      <ConfirmDialog
+        open={confirmNumber}
+        tone="primary"
+        title="Replace the company's contact number?"
+        description={`Students and coordinators will use the new number. Saved now: ${displayPhone(saved.contact_number)}. New: ${phone.number ? displayPhone(phone.number) : "none (the number is removed)"}.`}
+        confirmLabel={phone.number ? "Replace number" : "Remove number"}
+        busy={busy}
+        onCancel={() => setConfirmNumber(false)}
+        onConfirm={() => {
+          setConfirmNumber(false);
+          void save();
+        }}
+      />
     </Card>
+  );
+}
+
+/** The company window, one part at a time: Details, Interns, Endorsements, Program capacity. */
+function HostDetailTabs({
+  host,
+  reference,
+  role,
+  onChanged,
+}: {
+  host: Host;
+  reference: PlacementReference | null;
+  role: string;
+  onChanged: () => void;
+}) {
+  const [tab, setTab] = useState("details");
+  const options: [string, string, undefined][] = [
+    ["details", "Details", undefined],
+    ["interns", "Interns", undefined],
+    ...((role === "coordinator" || role === "admin") && !host.archived_at
+      ? ([["supervisors", "Supervisors", undefined]] as [string, string, undefined][])
+      : []),
+    ...(role === "coordinator" && !host.archived_at
+      ? ([["letters", "Endorsements", undefined]] as [string, string, undefined][])
+      : []),
+    ...(role === "supervisor"
+      ? ([["letters", "Endorsed students", undefined]] as [string, string, undefined][])
+      : []),
+    ...(reference
+      ? ([["capacity", "Program capacity", undefined]] as [string, string, undefined][])
+      : []),
+  ];
+  return (
+    <div className="space-y-4">
+      <FilterTabs label="Company details" value={tab} onChange={setTab} options={options} />
+      {tab === "details" && (
+        <HostForm key={`${host.id}:${host.archived_at ?? ""}`} host={host} onChanged={onChanged} />
+      )}
+      {tab === "interns" && <HostInterns hostId={host.id} />}
+      {tab === "supervisors" && <HostSupervisors hostId={host.id} hostName={host.name} />}
+      {tab === "letters" && role === "coordinator" && <HostEndorsements hostId={host.id} />}
+      {tab === "letters" && role === "supervisor" && <EndorsedStudents hostId={host.id} />}
+      {tab === "capacity" && reference && (
+        <Card>
+          <CardTitle>Program capacity</CardTitle>
+          <HostCapacity host={host} reference={reference} readOnly={Boolean(host.archived_at)} />
+        </Card>
+      )}
+    </div>
   );
 }

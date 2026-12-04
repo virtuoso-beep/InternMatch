@@ -93,7 +93,7 @@ needs Docker, Git, Python 3 and certbot.
 
    `restore.sh` checks the checksums and restores into a new, separate `internmatch_recovery_..._testing`
    database and folder; it never touches live data. Copy `backend/storage/app/backups/` to another machine
-   regularly. The newest 14 backups are kept (`INTERNMATCH_BACKUP_KEEP` changes this).
+   regularly. On the server the newest 14 backups are kept (`INTERNMATCH_BACKUP_KEEP` changes this). Local backups on a developer machine are never deleted automatically.
 
 ## 3. Updating
 

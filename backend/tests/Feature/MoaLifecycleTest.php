@@ -12,17 +12,17 @@ use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
-/** Spec §5: MOA status is computed from the dates; a 90-day expiry notice goes to coordinators and administrators. */
+/** Spec §5: MOA status is computed from the dates; a 60-day expiry notice goes to coordinators and administrators. */
 class MoaLifecycleTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
-    public function test_status_is_derived_from_dates_at_the_ninety_day_boundary(): void
+    public function test_status_is_derived_from_dates_at_the_sixty_day_boundary(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-11-18 09:00'));
         $moa = fn (array $attrs) => Moa::factory()->make($attrs);
-        $this->assertSame('active', $moa(['expires_on' => '2027-02-17'])->lifecycle_status); // 91 days left
-        $this->assertSame('expiring', $moa(['expires_on' => '2027-02-16'])->lifecycle_status); // 90 days left
+        $this->assertSame('active', $moa(['expires_on' => '2027-01-18'])->lifecycle_status); // 61 days left
+        $this->assertSame('expiring', $moa(['expires_on' => '2027-01-17'])->lifecycle_status); // 60 days left
         $this->assertSame('expiring', $moa(['expires_on' => '2026-11-18'])->lifecycle_status); // last day
         $this->assertSame('expired', $moa(['expires_on' => '2026-11-17'])->lifecycle_status);
         $this->assertSame('pending', $moa(['effective_on' => '2026-11-19'])->lifecycle_status);
@@ -34,7 +34,7 @@ class MoaLifecycleTest extends TestCase
     {
         $this->travelTo(CarbonImmutable::parse('2026-11-18 09:00'));
         [$covered, $other] = Program::factory()->count(2)->create();
-        $moa = Moa::factory()->create(['expires_on' => '2027-01-31']);
+        $moa = Moa::factory()->create(['expires_on' => '2027-01-10']);
         $moa->programs()->attach($covered->id);
         Moa::factory()->create(['expires_on' => '2027-12-31'])->programs()->attach($covered->id); // not yet expiring
         $coordinator = User::factory()->withRole(Role::Coordinator)->create();

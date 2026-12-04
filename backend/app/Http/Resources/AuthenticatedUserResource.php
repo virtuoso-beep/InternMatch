@@ -26,10 +26,16 @@ class AuthenticatedUserResource extends JsonResource
     public function toArray(Request $request): array
     {
         $programs = match ($this->role?->value) {
-            'student' => Program::whereHas('programTerms.enrollments.student', fn ($query) => $query->where('user_id', $this->id))->orderBy('code')->pluck('code')->all(),
-            'coordinator', 'dean' => $this->programs()->orderBy('code')->pluck('code')->all(),
+            'student' => Program::whereHas('programTerms.enrollments.student', fn ($query) => $query->where('user_id', $this->id))->orderByRaw(Program::DISPLAY_ORDER)->pluck('code')->all(),
+            'coordinator', 'dean' => $this->programs()->orderByRaw(Program::DISPLAY_ORDER)->pluck('code')->all(),
             default => [],
         };
+
+        // A supervisor can be linked to several companies; show which ones they supervise interns at.
+        $companies = $this->role?->value === 'supervisor'
+            ? $this->hostEstablishments()->whereNull('archived_at')->orderBy('name')->get(['host_establishments.id', 'name', 'city'])
+                ->map(fn ($host) => ['id' => $host->id, 'name' => $host->name, 'city' => $host->city])->values()->all()
+            : [];
 
         return [
             'id' => $this->id,
@@ -43,9 +49,14 @@ class AuthenticatedUserResource extends JsonResource
             'role' => $this->role?->value,
             'status' => $this->status->value,
             'program_codes' => $programs,
+            'companies' => $companies,
             'program_label' => match ($this->role?->value) {
                 'admin' => 'All programs',
-                'supervisor' => 'Assigned interns',
+                'supervisor' => match (count($companies)) {
+                    0 => 'No company linked yet',
+                    1 => $companies[0]['name'],
+                    default => count($companies).' companies',
+                },
                 default => $programs ? implode(', ', $programs) : 'No program assigned',
             },
             'permissions' => array_values(array_map(

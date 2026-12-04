@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-#[Fillable(['code', 'name', 'description', 'is_active', 'kind'])]
+#[Fillable(['code', 'name', 'description', 'is_active', 'kind', 'coordinator_provided'])]
 class RequirementType extends Model
 {
     /** @use HasFactory<RequirementTypeFactory> */
@@ -18,6 +18,8 @@ class RequirementType extends Model
     {
         return [
             'is_active' => 'boolean',
+            // The endorsement letter: uploaded once by the coordinator for a group, never by the student.
+            'coordinator_provided' => 'boolean',
         ];
     }
 

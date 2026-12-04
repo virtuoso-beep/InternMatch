@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\PlacementStatus;
 use App\Models\Evaluation;
+use App\Models\EvaluationRubric;
 use App\Models\EventAttendance;
 use App\Models\Placement;
 use App\Models\ProgramTerm;
@@ -76,7 +77,7 @@ class ReportBuilder
                 break;
             case 'evaluation':
                 $columns = ['evaluation_id', 'student', 'host', 'period', 'rubric', 'rubric_version', 'weighted_percentage', 'submitted_at'];
-                foreach (Evaluation::whereIn('placement_id', $placements->pluck('id'))->where('status', 'submitted')->with(['evaluationRubric.criteria', 'scores'])->orderBy('id')->get() as $evaluation) {
+                foreach (Evaluation::whereIn('placement_id', $placements->pluck('id'))->where('status', 'submitted')->where('period', 'not like', EvaluationRubric::HTE_PERIOD.'%')->with(['evaluationRubric.criteria', 'scores'])->orderBy('id')->get() as $evaluation) {
                     $p = $placements->firstWhere('id', $evaluation->placement_id);
                     $rows[] = [$evaluation->id, $names[$p->student_enrollment_id], $p->hostEstablishment->name, $evaluation->period, $evaluation->evaluationRubric->name, $evaluation->evaluationRubric->version, app(EvaluationScoring::class)->percentage($evaluation), $evaluation->submitted_at?->toIso8601String()];
                     $owners[] = $p->student_enrollment_id;

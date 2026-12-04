@@ -28,6 +28,14 @@ class OpportunityEligibility
             || ($opportunity->ends_on && $opportunity->ends_on->isBefore(today()))) {
             return null;
         }
+        // The company's own requirements (spec follow-up: coordinator questionnaire F-6): year level and, when the
+        // company asks for it, all pre-deployment requirements already approved.
+        if ($opportunity->min_year_level && (int) $enrollment->year_level < $opportunity->min_year_level) {
+            return null;
+        }
+        if ($opportunity->requires_cleared_requirements && app(PlacementReadiness::class)->unmetRequirements($enrollment) !== []) {
+            return null;
+        }
         $capacity = $opportunity->programs()->whereKey($programId)->first()?->pivot->capacity;
         $hostCapacity = DB::table('host_program_capacity')
             ->where('host_establishment_id', $opportunity->host_establishment_id)

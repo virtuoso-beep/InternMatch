@@ -72,7 +72,7 @@ export function ConfirmButton({
           try {
             await onConfirm();
             setOpen(false);
-            toast.success(success);
+            if (success) toast.success(success);
             onDone?.();
           } catch (cause) {
             setError(toFormError(cause, "The action could not be completed.").message);
@@ -152,7 +152,7 @@ export function ReasonButton({
           try {
             await onSubmit(reason.trim());
             setOpen(false);
-            toast.success(success);
+            if (success) toast.success(success);
             onDone?.();
           } catch (cause) {
             setError(toFormError(cause, "The action could not be completed."));

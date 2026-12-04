@@ -45,6 +45,27 @@ class RecoveryGuards(unittest.TestCase):
             with self.assertRaises(ValueError):
                 recovery.prune(0)
 
+    def test_local_backups_are_never_pruned_unless_asked(self):
+        """Retention runs only in production or with INTERNMATCH_BACKUP_KEEP; a local backup never deletes."""
+        import os
+        cases = [({}, None), ({'INTERNMATCH_PRODUCTION': '1'}, 14), ({'INTERNMATCH_BACKUP_KEEP': '30'}, 30)]
+        for env, expected in cases:
+            with tempfile.TemporaryDirectory() as temp, patch.object(recovery, 'STORE', Path(temp)), \
+                    patch.object(recovery, 'compose') as docker, patch.object(recovery, 'prune') as prune, \
+                    patch.object(recovery.gzip, 'open'), patch.object(recovery.tarfile, 'open'), \
+                    patch.object(recovery, 'digest', return_value='x'), patch.dict(os.environ, env, clear=False):
+                for name in ('INTERNMATCH_PRODUCTION', 'INTERNMATCH_BACKUP_KEEP'):
+                    if name not in env:
+                        os.environ.pop(name, None)
+                recovery.gzip.open.return_value.__enter__.return_value.read.side_effect = [b'-- Dump completed', b'']
+                recovery.tarfile.open.return_value.__enter__.return_value.__iter__.return_value = iter([])
+                docker.side_effect = lambda *args, **kwargs: kwargs['stdout'].write(b'data') if 'stdout' in kwargs else None
+                recovery.backup()
+                if expected is None:
+                    prune.assert_not_called()
+                else:
+                    prune.assert_called_once_with(expected)
+
 
 if __name__ == '__main__':
     unittest.main()

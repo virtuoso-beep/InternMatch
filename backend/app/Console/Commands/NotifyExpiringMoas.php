@@ -11,14 +11,14 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Spec §5: when an active MOA has 90 days or fewer left, notify the coordinators of the
+ * Spec §5: when an active MOA has 60 days or fewer left (Moa::EXPIRING_DAYS), notify the coordinators of the
  * programs it covers and every administrator — once per agreement per recipient.
  */
 class NotifyExpiringMoas extends Command
 {
     protected $signature = 'internmatch:notify-expiring-moas';
 
-    protected $description = 'Notify coordinators and administrators about agreements entering the 90-day expiry window';
+    protected $description = 'Notify coordinators and administrators about agreements entering the 60-day expiry window';
 
     public function handle(): int
     {
@@ -41,7 +41,7 @@ class NotifyExpiringMoas extends Command
                         continue;
                     }
                     $user->notify(new PortalNotification('Agreement expiring soon',
-                        sprintf('MOA %s with %s (%s) expires on %s.', $moa->reference_number, $moa->hostEstablishment?->name ?? 'a host establishment',
+                        sprintf('Memorandum of Agreement %s with %s (%s) expires on %s.', $moa->reference_number, $moa->hostEstablishment?->name ?? 'a host establishment',
                             $moa->programs->pluck('code')->join(', '), $moa->expires_on->toFormattedDateString()),
                         ['moa_expiring_id' => $moa->id]));
                     $sent++;

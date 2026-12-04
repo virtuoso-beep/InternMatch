@@ -9,6 +9,8 @@ use App\Models\ProgramTerm;
 use App\Models\Student;
 use App\Models\StudentEnrollment;
 use App\Models\User;
+use App\Support\AcademicCalendar;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 
@@ -19,6 +21,7 @@ class StudentAccountImport
     {
         $program = CoordinatorExcelImport::authorize($actor, (int) $input['program_id']);
         $term = AcademicTerm::findOrFail($input['academic_term_id']);
+        abort_unless($term->is_active, 422, 'The term '.$term->name.' is closed. Import into the current open term; earlier terms are kept under History.');
         $rows = [];
         $ids = [];
         $emails = [];
@@ -30,7 +33,23 @@ class StudentAccountImport
 
                 continue;
             }
+            // A name column next to separate Middle/Last Name columns but no First Name: the first name is what is left of
+            // it after taking out the middle and last name ("Patricia Mae" or "Patricia Mae Larica Abrenica" -> "Patricia Mae").
+            if (blank($row['first_name'] ?? null) && filled($row['name'] ?? null) && filled($row['last_name'] ?? null)) {
+                $first = ' '.preg_replace('/\s+/u', ' ', trim((string) $row['name'])).' ';
+                foreach (array_filter([$row['last_name'] ?? null, $row['middle_name'] ?? null], 'filled') as $part) {
+                    $first = preg_replace('/\s'.preg_quote(trim((string) $part), '/').'(?=\s)/iu', '', $first);
+                }
+                if (trim($first) !== '') {
+                    $row['first_name'] = trim($first);
+                }
+            }
             $parts = array_intersect_key($row, array_flip(['first_name', 'middle_name', 'last_name']));
+            // A full-name column is used only when the separate name columns are all empty. A row with some parts
+            // filled must have both First and Last Name (a "name" built from those parts at the check is not enough).
+            if (filled($row['name'] ?? null) && ! array_filter($parts, fn ($v) => filled($v))) {
+                $parts = [];
+            }
             if (array_filter($parts, fn ($v) => filled($v))) {
                 $row['name'] = implode(' ', array_filter([$row['first_name'] ?? '', $row['middle_name'] ?? '', $row['last_name'] ?? ''], fn ($v) => filled($v)));
             }
@@ -38,20 +57,32 @@ class StudentAccountImport
                 'first_name' => 'nullable|string|max:100', 'middle_name' => 'nullable|string|max:100', 'last_name' => 'nullable|string|max:100',
                 'email' => 'nullable|email|max:255', 'year_level' => 'required|integer|between:1,10',
                 'enrolled_on' => 'nullable|date_format:Y-m-d', 'student_address' => 'nullable|string|max:255'];
-            $errors = Validator::make($row, $rules)->errors()->all();
-            if ($parts && (empty($row['first_name']) || empty($row['last_name']))) {
-                $errors[] = 'First Name and Last Name are required when using separate name columns.';
+            $errors = Validator::make($row, $rules, [
+                'student_id.required' => 'Student ID is missing.',
+                'student_id.regex' => 'Student ID must be exactly 6 digits (for example 001234; format the column as Text in Excel).',
+                'name.required' => 'First Name and Last Name are missing.',
+                'year_level.required' => 'Year Level is missing.',
+                'year_level.integer' => 'Year Level must be a number from 1 to 10.',
+                'year_level.between' => 'Year Level must be a number from 1 to 10.',
+                'email.email' => 'E-mail address is not valid.',
+            ])->errors()->all();
+            if ($parts && empty($row['first_name']) && empty($row['last_name'])) {
+                $errors[] = 'First Name and Last Name are missing.';
+            } elseif ($parts && empty($row['first_name'])) {
+                $errors[] = 'First Name is missing.';
+            } elseif ($parts && empty($row['last_name'])) {
+                $errors[] = 'Last Name is missing.';
             }
             foreach ($row as $v) {
                 if (is_string($v) && str_contains($v, '[Formula:')) {
                     $errors[] = 'Replace formula cells with confirmed values.';
                 }
             }
-            if (filled($row['program'] ?? null) && ! in_array(CoordinatorExcelImport::norm($row['program']), [CoordinatorExcelImport::norm($program->code), CoordinatorExcelImport::norm($program->name)], true)) {
-                $errors[] = 'Program must match the selected assigned program.';
+            if (filled($row['program'] ?? null) && ! self::programMatches($row['program'], $program)) {
+                $errors[] = "Program is \"{$row['program']}\", but you are importing into {$program->code} ({$program->name}).";
             }
-            if (filled($row['academic_term'] ?? null) && ! in_array(CoordinatorExcelImport::norm($row['academic_term']), [CoordinatorExcelImport::norm($term->code), CoordinatorExcelImport::norm($term->name)], true)) {
-                $errors[] = 'Academic Term must match the selected term. Import different terms separately.';
+            if (filled($row['academic_term'] ?? null) && ! self::termMatches($row['academic_term'], $term)) {
+                $errors[] = 'Academic Term is "'.$row['academic_term'].'", but you chose '.AcademicCalendar::label($term).'. Choose that term, or import it separately.';
             }
             $matched = [];
             $warnings = [];
@@ -69,7 +100,8 @@ class StudentAccountImport
                     $errors[] = 'Student has records outside your assigned active programs. Administrator review is required.';
                 }
                 foreach (['name', 'email'] as $field) {
-                    if ($user && filled($row[$field] ?? null) && CoordinatorExcelImport::norm($row[$field]) !== CoordinatorExcelImport::norm((string) $user->$field)) {
+                    if ($user && filled($row[$field] ?? null) && CoordinatorExcelImport::norm($row[$field]) !== CoordinatorExcelImport::norm((string) $user->$field)
+                        && ! ($field === 'name' && CoordinatorExcelImport::sameName($row[$field], (string) $user->name))) {
                         $errors[] = "Existing {$field} conflicts. Correct the source or request an identity review; import cannot overwrite identity.";
                     }
                 }
@@ -97,7 +129,7 @@ class StudentAccountImport
             }
             // Spec §17A-B: every new account is activated by an emailed link, so an e-mail address is required.
             if (! $student && ! isset($matched['user_id']) && ! filled($row['email'] ?? null)) {
-                $errors[] = 'E-mail is required for a new student account; the activation link is sent there. Add it and validate again.';
+                $errors[] = 'E-mail is missing. New students need one: the link to set their password is sent there.';
             }
             if (! $enrollment && ! $program->required_ojt_hours) {
                 $errors[] = 'Confirm program OJT hours before creating enrollments.';
@@ -155,6 +187,50 @@ class StudentAccountImport
         return ['program_id' => $program->id, 'academic_term_id' => $term->id, 'rows' => $rows, 'counts' => $counts];
     }
 
+    /**
+     * Program and term comparison that ignores case, spacing and dash style, so "AY 2025-2026 First Semester"
+     * typed in Excel matches the stored "AY 2025–2026 First Semester" (en dash).
+     */
+    /** "BSA", "BS Accountancy", "Bachelor of Science in Accountancy" all mean the program BSA. */
+    public static function programMatches(string $value, $program): bool
+    {
+        $short = fn (string $v) => preg_replace('/^bachelor of science in /', 'bs ', self::key($v));
+
+        return in_array($short($value), [$short($program->code), $short($program->name)], true);
+    }
+
+    /**
+     * The term written any usual way: its code or name, "AY 2026-2027 1st Semester", "First Semester 2026-2027",
+     * "AY 2026–2027 · 1st Semester (Aug – Dec 18, 2026)". The academic year (when written) and the semester must match.
+     */
+    public static function termMatches(string $value, AcademicTerm $term): bool
+    {
+        $text = self::key($value);
+        if (in_array($text, [self::key((string) $term->code), self::key((string) $term->name), self::key(AcademicCalendar::label($term)),
+            self::key(AcademicCalendar::label($term, true))], true)) {
+            return true;
+        }
+        $semester = fn (string $v) => match (true) {
+            (bool) preg_match('/\b(first|1st)\b/', $v) => 1, (bool) preg_match('/\b(second|2nd)\b/', $v) => 2,
+            (bool) preg_match('/\bsummer\b/', $v) => 3, default => 0,
+        };
+        $years = fn (string $v) => preg_match('/(20\d\d)\s*-\s*(20\d\d)/', $v, $m) ? $m[1].'-'.$m[2] : null;
+        $want = $semester(self::key((string) $term->name));
+        if ($want === 0 || $semester($text) !== $want) {
+            return false;
+        }
+        $written = $years($text);
+
+        return $written === null || $written === $years(self::key((string) $term->academic_year));
+    }
+
+    public static function key(string $value): string
+    {
+        $value = preg_replace('/[\x{2010}-\x{2015}\x{2212}]/u', '-', $value);
+
+        return preg_replace('/\s*-\s*/', '-', CoordinatorExcelImport::norm($value));
+    }
+
     public static function save(User $actor, array $preview, array $entry, array &$credentials): string
     {
         $r = $entry['row'];
@@ -178,6 +254,15 @@ class StudentAccountImport
         $pt = ProgramTerm::firstOrCreate(['program_id' => $program->id, 'academic_term_id' => $preview['academic_term_id']], ['required_minutes' => $program->required_ojt_hours * 60]);
         $enrollment = StudentEnrollment::firstOrCreate(['student_id' => $student->id, 'program_term_id' => $pt->id], [
             'year_level' => $r['year_level'], 'required_minutes' => $program->required_ojt_hours * 60, 'status' => 'enrolled', 'enrolled_on' => filled($r['enrolled_on'] ?? null) ? $r['enrolled_on'] : now()->toDateString()]);
+        // Students imported into a TEST term are test data too (only records created by this import), so the
+        // Test data switch hides them with the rest of the test semester.
+        if ($enrollment->wasRecentlyCreated && DB::table('academic_terms')->where('id', $preview['academic_term_id'])->where('is_synthetic', true)->exists()) {
+            DB::table('student_enrollments')->where('id', $enrollment->id)->update(['is_synthetic' => true]);
+            if ($created) {
+                DB::table('students')->where('id', $student->id)->update(['is_synthetic' => true]);
+                DB::table('users')->where('id', $student->user_id)->where('role', 'student')->update(['is_synthetic' => true]);
+            }
+        }
         $updated = false;
         if ($enrollment->wasRecentlyCreated) {
             ProgramRequirementTemplates::apply($pt);

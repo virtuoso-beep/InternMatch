@@ -1,7 +1,9 @@
+import { Select } from "./Select";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import { Button, Card, PageHeader, downloadText, formatAction } from "./ui";
+import { Button, Card, ListToolbar, PageHeader, downloadText, formatAction, ListPager } from "./ui";
 import { useSessionUser } from "./SessionGuard";
+import { inputClass, selectClass } from "./formUtils";
 
 type AuditPage = {
   data: {
@@ -13,6 +15,8 @@ type AuditPage = {
   }[];
   current_page: number;
   last_page: number;
+  total?: number;
+  actions?: Record<string, number>;
 };
 export function AuditLog() {
   const user = useSessionUser();
@@ -22,19 +26,27 @@ export function AuditLog() {
   const [search, setSearch] = useState("");
   const [revision, setRevision] = useState(0);
   const [action, setAction] = useState("");
-  const visible =
-    data?.data.filter(
-      (item) =>
-        (!action || item.action === action) &&
-        `${item.actor_name ?? "System"} ${item.action} ${item.subject_id}`
-          .toLowerCase()
-          .includes(search.trim().toLowerCase()),
-    ) ?? [];
+  // Search and the action filter are applied by the server to every record, not only this page.
+  const visible = data?.data ?? [];
+  const [term, setTerm] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setTerm(search.trim());
+      setPage(1);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [search]);
+  const query = (extra: Record<string, string>) => {
+    const params = new URLSearchParams(extra);
+    if (term) params.set("search", term);
+    if (action) params.set("action", action);
+    return `/audit-logs?${params}`;
+  };
   useEffect(() => {
     let active = true;
-    setData(null);
+    // Keep what is on screen until the new results arrive, so nothing jumps.
     setError("");
-    api<AuditPage>(`/audit-logs?page=${page}`)
+    api<AuditPage>(query({ page: String(page) }))
       .then((result) => {
         if (active) setData(result);
       })
@@ -44,69 +56,51 @@ export function AuditLog() {
     return () => {
       active = false;
     };
-  }, [page, revision]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- query() reads term and action, listed here
+  }, [page, revision, term, action]);
   return (
     <>
       <PageHeader
         title="Audit trail"
         subtitle="Read-only actions within your authorized scope. Times are shown in Asia/Manila."
-        action={
-          <Button
-            variant="outline"
-            disabled={!data && !error}
-            onClick={() => setRevision((v) => v + 1)}
-          >
-            Refresh audit trail
-          </Button>
-        }
       />
       {error && <p role="alert">{error}</p>}
       {!data && !error && <p role="status">Loading audit records…</p>}
-      <div className="mb-5 flex flex-wrap gap-3">
-        <label className="text-sm">
-          Search this page
-          <input
-            type="search"
-            className="ml-2 rounded border p-2"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </label>
-        <Button variant="outline" onClick={() => setSearch("")}>
-          Clear search
-        </Button>
+      <ListToolbar
+        search={{
+          value: search,
+          onChange: setSearch,
+          placeholder: "Find a person, action or record ID",
+        }}
+      >
         {user.role === "admin" && (
           <>
-            <select
+            <Select
               aria-label="Filter audit action"
-              className="rounded border p-2"
+              className={selectClass}
               value={action}
-              onChange={(event) => setAction(event.target.value)}
-            >
-              <option value="">All actions on this page</option>
-              {[...new Set(data?.data.map((item) => item.action) ?? [])].sort().map((value) => (
-                <option key={value} value={value}>
-                  {formatAction(value)}
-                </option>
-              ))}
-            </select>
-            <Button
-              variant="outline"
-              onClick={() => {
-                setAction("");
-                setSearch("");
+              onChange={(event) => {
+                setAction(event.target.value);
+                setPage(1);
               }}
             >
-              Clear filters
-            </Button>
+              <option value="">All actions</option>
+              {Object.entries(data?.actions ?? {}).map(([value, n]) => (
+                <option key={value} value={value}>
+                  {formatAction(value)} ({n})
+                </option>
+              ))}
+            </Select>
             <Button
-              disabled={!data || visible.length === 0}
-              onClick={() => {
+              variant="outline"
+              disabled={!data || !data.total}
+              onClick={async () => {
+                const all = await api<{ data: AuditPage["data"] }>(query({ export: "1" }));
                 const cell = (value: unknown) => {
                   const raw = String(value ?? "");
                   return `"${(/^[\s]*[=+@-]/.test(raw) ? `'${raw}` : raw).replace(/"/g, '""')}"`;
                 };
-                const rows = visible.map((item) => [
+                const rows = all.data.map((item) => [
                   item.id,
                   item.created_at,
                   item.actor_name ?? "System / unavailable actor",
@@ -114,7 +108,7 @@ export function AuditLog() {
                   item.subject_id,
                 ]);
                 downloadText(
-                  `internmatch-audit-page-${page}.csv`,
+                  "internmatch-audit.csv",
                   "\uFEFF" +
                     [["Audit ID", "Timestamp (ISO)", "Actor", "Action", "Record ID"], ...rows]
                       .map((row) => row.map(cell).join(","))
@@ -123,19 +117,30 @@ export function AuditLog() {
                 );
               }}
             >
-              Export visible records
+              Export all matching
             </Button>
           </>
         )}
-      </div>
+        {(search || action) && (
+          <Button
+            variant="ghost"
+            className="h-9 min-h-0"
+            onClick={() => {
+              setAction("");
+              setSearch("");
+            }}
+          >
+            Clear
+          </Button>
+        )}
+      </ListToolbar>
       {data && (
         <Card>
           <p className="mb-3 text-sm text-muted-foreground">
-            Showing {visible.length} of {data.data.length} records on this page. Search, action
-            filtering and export apply only to this page.
+            {data.total ?? visible.length} records match. Export includes all of them (up to 5,000).
           </p>
           {visible.length === 0 ? (
-            <p>No audit records match this page and search.</p>
+            <p>No audit records match.</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
@@ -166,17 +171,14 @@ export function AuditLog() {
               </table>
             </div>
           )}
-          <div className="mt-4 flex gap-3">
-            <Button disabled={page === 1} onClick={() => setPage(page - 1)}>
-              Previous
-            </Button>
-            <span>
-              Page {page} of {data.last_page}
-            </span>
-            <Button disabled={page >= data.last_page} onClick={() => setPage(page + 1)}>
-              Next
-            </Button>
-          </div>
+          <ListPager
+            page={page}
+            lastPage={data.last_page}
+            total={data.total}
+            perPage={50}
+            noun="records"
+            onPage={setPage}
+          />
         </Card>
       )}
     </>

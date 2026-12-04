@@ -1,13 +1,5 @@
-import { useState } from "react";
-import { AdminTerms, AdminSettings } from "@/components/im/AdminWorkspace";
-import { AdminOverview } from "@/components/im/AdminOverview";
-import { ExcelImportWorkspace } from "@/components/im/ExcelImportWorkspace";
-import { ImportHistory } from "@/components/im/ImportHistory";
-import { BackupHistory } from "@/components/im/BackupHistory";
-import { NotificationList } from "@/components/im/NotificationList";
-import { ChatSettings } from "@/components/im/ChatWorkspace";
-import { MoaWorkspace } from "@/components/im/MoaWorkspace";
-import { ProgramMonitoringSettings } from "@/components/im/ProgramMonitoringSettings";
+import { LoadingBlock } from "@/components/im/ds";
+import { useState, lazy, Suspense } from "react";
 import {
   Button,
   downloadText,
@@ -18,14 +10,60 @@ import {
   Row,
   Table,
 } from "@/components/im/ui";
-import { ProgramRegistry } from "@/components/im/ProgramRegistry";
-import { AuditLog } from "@/components/im/AuditLog";
-import { OpportunityWorkspace } from "@/components/im/OpportunityWorkspace";
-import { HostWorkspace } from "@/components/im/HostWorkspace";
-import { AccountRegistry } from "@/components/im/AccountRegistry";
-import { ProfileEditor } from "@/components/im/ProfileEditor";
 
-export function AdminSection({ section }: { section: string }) {
+// Each screen's code is loaded only when that screen is opened (faster first load).
+const AdminTerms = lazy(() =>
+  import("@/components/im/AdminWorkspace").then((m) => ({ default: m.AdminTerms })),
+);
+const AdminSettings = lazy(() =>
+  import("@/components/im/AdminWorkspace").then((m) => ({ default: m.AdminSettings })),
+);
+const AdminOverview = lazy(() =>
+  import("@/components/im/AdminOverview").then((m) => ({ default: m.AdminOverview })),
+);
+const ExcelImportWorkspace = lazy(() =>
+  import("@/components/im/ExcelImportWorkspace").then((m) => ({ default: m.ExcelImportWorkspace })),
+);
+const ImportHistory = lazy(() =>
+  import("@/components/im/ImportHistory").then((m) => ({ default: m.ImportHistory })),
+);
+const BackupHistory = lazy(() =>
+  import("@/components/im/BackupHistory").then((m) => ({ default: m.BackupHistory })),
+);
+const NotificationList = lazy(() =>
+  import("@/components/im/NotificationList").then((m) => ({ default: m.NotificationList })),
+);
+const ChatSettings = lazy(() =>
+  import("@/components/im/ChatWorkspace").then((m) => ({ default: m.ChatSettings })),
+);
+const MoaWorkspace = lazy(() =>
+  import("@/components/im/MoaWorkspace").then((m) => ({ default: m.MoaWorkspace })),
+);
+const ProgramMonitoringSettings = lazy(() =>
+  import("@/components/im/ProgramMonitoringSettings").then((m) => ({
+    default: m.ProgramMonitoringSettings,
+  })),
+);
+const ProgramRegistry = lazy(() =>
+  import("@/components/im/ProgramRegistry").then((m) => ({ default: m.ProgramRegistry })),
+);
+const AuditLog = lazy(() =>
+  import("@/components/im/AuditLog").then((m) => ({ default: m.AuditLog })),
+);
+const OpportunityWorkspace = lazy(() =>
+  import("@/components/im/OpportunityWorkspace").then((m) => ({ default: m.OpportunityWorkspace })),
+);
+const HostWorkspace = lazy(() =>
+  import("@/components/im/HostWorkspace").then((m) => ({ default: m.HostWorkspace })),
+);
+const AccountRegistry = lazy(() =>
+  import("@/components/im/AccountRegistry").then((m) => ({ default: m.AccountRegistry })),
+);
+const ProfileEditor = lazy(() =>
+  import("@/components/im/ProfileEditor").then((m) => ({ default: m.ProfileEditor })),
+);
+
+function AdminSectionBody({ section }: { section: string }) {
   switch (section) {
     case "chat-settings":
       return <ChatSettings />;
@@ -81,7 +119,7 @@ function Roles() {
     ],
     [
       "Decide placements",
-      "Coordinator’s assigned programs; capacity, MOA and readiness checks apply.",
+      "Coordinator’s assigned programs; capacity, Memorandum of Agreement and readiness checks apply.",
       ["Coordinator"],
     ],
     ["Review requirements", "Coordinator’s assigned programs.", ["Coordinator"]],
@@ -282,8 +320,16 @@ function StudentImportPage() {
         <div hidden={tab !== "import"}>
           <ExcelImportWorkspace module="student" />
         </div>
-        {tab === "history" && <ImportHistory />}
+        {tab === "history" && <ImportHistory module="student" />}
       </Card>
     </>
+  );
+}
+
+export function AdminSection(props: { section: string }) {
+  return (
+    <Suspense fallback={<LoadingBlock label="Loading…" />}>
+      <AdminSectionBody {...props} />
+    </Suspense>
   );
 }

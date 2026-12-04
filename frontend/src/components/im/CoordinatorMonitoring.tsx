@@ -1,6 +1,21 @@
+import { TermSlot, TermTabs } from "./TermBar";
 import { useEffect, useState } from "react";
+import { ClipboardList } from "lucide-react";
 import { api } from "@/lib/api";
-import { Button, Card, PageHeader, Pill, Row, Table, studentName } from "./ui";
+import {
+  Button,
+  Card,
+  FilterTabs,
+  ListToolbar,
+  PageHeader,
+  Pill,
+  Row,
+  Table,
+  studentName,
+  ListPager,
+  ViewModal,
+} from "./ui";
+import { inputClass } from "./formUtils";
 import { PlacementMonitoring, type Placement, type Monitoring } from "./MonitoringWorkspace";
 
 type Assessment = {
@@ -18,24 +33,48 @@ type RecordRow = {
 };
 export function CoordinatorMonitoring({ mode }: { mode: "progress" | "evaluations" }) {
   const [rows, setRows] = useState<RecordRow[] | null>(null);
+  const [period, setPeriod] = useState<"current" | "history">("current");
+  const [historyTerm, setHistoryTerm] = useState("");
   const [page, setPage] = useState(1),
     [last, setLast] = useState(1),
     [revision, setRevision] = useState(0);
   const [error, setError] = useState(""),
     [search, setSearch] = useState(""),
     [filter, setFilter] = useState("all");
+  const [counts, setCounts] = useState<{
+    all: number;
+    attention: number;
+    no_evaluation: number;
+  } | null>(null);
+  // Typing waits a moment before searching, so each key press does not start a request.
+  const [term, setTerm] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setTerm(search.trim());
+      setPage(1);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [search]);
   const [selected, setSelected] = useState<Placement | null>(null);
+  const [detail, setDetail] = useState("Time logs");
   useEffect(() => {
     let active = true;
-    setRows(null);
+    // Keep what is on screen until the new results arrive, so nothing jumps.
     setError("");
     setSelected(null);
     async function load() {
       // One request per page: the server includes progress or submitted evaluations for each row.
+      const params = new URLSearchParams({ page: String(page), include: mode });
+      if (term) params.set("search", term);
+      if (filter !== "all") params.set("show", filter);
+      if (period === "history") params.set("period", "history");
+      if (period === "history" && historyTerm) params.set("history_term_id", historyTerm);
       const result = await api<{
         data: (Placement & { progress?: Monitoring["progress"]; evaluations?: Assessment[] })[];
         last_page: number;
-      }>(`/placements?page=${page}&include=${mode}`);
+        total?: number;
+        counts?: { all: number; attention: number; no_evaluation: number };
+      }>(`/placements?${params}`);
       const records: RecordRow[] = result.data.map((placement) =>
         mode === "progress"
           ? { placement, ...(placement.progress ? { progress: placement.progress } : {}) }
@@ -44,6 +83,7 @@ export function CoordinatorMonitoring({ mode }: { mode: "progress" | "evaluation
       if (active) {
         setRows(records);
         setLast(result.last_page);
+        setCounts(result.counts ?? null);
       }
     }
     void load().catch((cause: Error) => {
@@ -52,19 +92,9 @@ export function CoordinatorMonitoring({ mode }: { mode: "progress" | "evaluation
     return () => {
       active = false;
     };
-  }, [page, revision, mode]);
-  const visible = (rows ?? []).filter(
-    (row) =>
-      `${studentName(row.placement.student_enrollment.student.user)} ${row.placement.student_enrollment.program_term.program.code} ${row.placement.host_establishment.name}`
-        .toLowerCase()
-        .includes(search.trim().toLowerCase()) &&
-      (filter === "all" ||
-        (filter === "attention"
-          ? !!row.progress?.flags.length
-          : filter === "missing"
-            ? !row.error && row.evaluations?.length === 0
-            : !!row.error)),
-  );
+  }, [page, revision, mode, term, filter, period, historyTerm]);
+  // The server searched and filtered every placement; this page shows its part of the result.
+  const visible = rows ?? [];
   return (
     <>
       <PageHeader
@@ -74,10 +104,26 @@ export function CoordinatorMonitoring({ mode }: { mode: "progress" | "evaluation
             ? "Certified hours and recorded monitoring flags for your assigned programs."
             : "Submitted supervisor assessments, using each program’s configured rubric."
         }
+        aside={
+          <TermSlot
+            value={period}
+            historyTerm={historyTerm}
+            onHistoryTerm={(value) => {
+              setHistoryTerm(value);
+              setPage(1);
+            }}
+          />
+        }
         action={
-          <Button variant="outline" onClick={() => setRevision((v) => v + 1)}>
-            Refresh records
-          </Button>
+          <>
+            <TermTabs
+              value={period}
+              onChange={(value) => {
+                setPeriod(value);
+                setPage(1);
+              }}
+            />
+          </>
         }
       />
       {error && (
@@ -85,53 +131,42 @@ export function CoordinatorMonitoring({ mode }: { mode: "progress" | "evaluation
           {error} <Button onClick={() => setRevision((v) => v + 1)}>Try again</Button>
         </p>
       )}
-      {!rows && !error && <p role="status">Loading placement details…</p>}
-      {rows && (
+      {/* The toolbar is drawn straight away; the list fills in below it, so nothing shifts. */}
+      {
         <>
-          <div className="mb-5 flex flex-wrap gap-3">
-            <label className="text-sm">
-              Search this page
-              <input
-                className="ml-2 rounded border p-2"
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </label>
-            <label className="text-sm">
-              Show
-              <select
-                aria-label="Show records"
-                className="ml-2 rounded border p-2"
+          <ListToolbar
+            tabs={
+              <FilterTabs
+                label="Show records"
                 value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-              >
-                <option value="all">All records</option>
-                {mode === "progress" ? (
-                  <option value="attention">Attention flags</option>
-                ) : (
-                  <option value="missing">No submitted evaluation</option>
-                )}
-                <option value="error">Could not load</option>
-              </select>
-            </label>
-            <Button
-              variant="outline"
-              onClick={() => {
-                setSearch("");
-                setFilter("all");
-              }}
-            >
-              Clear filters
-            </Button>
-          </div>
+                onChange={(value) => {
+                  setFilter(value);
+                  setPage(1);
+                }}
+                options={[
+                  ["all", "All", counts?.all],
+                  mode === "progress"
+                    ? ["attention", "Needs attention", counts?.attention]
+                    : ["no_evaluation", "No submitted evaluation", counts?.no_evaluation],
+                ]}
+              />
+            }
+            search={{
+              value: search,
+              onChange: (value) => setSearch(value),
+              placeholder: "Find a student, program or company",
+            }}
+          />
           <p className="mb-3 text-xs text-muted-foreground">
-            {visible.length} of {rows.length} placement records on this page. Hours include prior
-            placements in the same enrollment.
+            Hours include prior placements in the same enrollment.
           </p>
           <Card>
-            {!visible.length ? (
-              <p>No records match these filters.</p>
+            {!rows ? (
+              <p role="status" className="py-6 text-center text-sm text-muted-foreground">
+                Loading placements…
+              </p>
+            ) : !visible.length ? (
+              <p className="text-sm text-muted-foreground">No placements match.</p>
             ) : (
               <Table
                 head={
@@ -142,7 +177,7 @@ export function CoordinatorMonitoring({ mode }: { mode: "progress" | "evaluation
                         "Certified hours",
                         "Completion",
                         "Monitoring",
-                        "Action",
+                        "Records",
                       ]
                     : ["Intern / program", "Host", "Period / submitted score", "Action"]
                 }
@@ -162,6 +197,12 @@ export function CoordinatorMonitoring({ mode }: { mode: "progress" | "evaluation
                           {row.placement.student_enrollment.program_term.program.code} ·{" "}
                           {row.placement.status}
                         </p>
+                        {row.placement.status === "approved" &&
+                          row.placement.ends_on &&
+                          row.placement.ends_on.slice(0, 10) <
+                            new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Manila" }) && (
+                            <Pill tone="danger">Period ended, never started</Pill>
+                          )}
                       </td>
                       <td>{row.placement.host_establishment.name}</td>
                       {mode === "progress" ? (
@@ -227,8 +268,20 @@ export function CoordinatorMonitoring({ mode }: { mode: "progress" | "evaluation
                         </td>
                       )}
                       <td>
-                        <Button variant="outline" onClick={() => setSelected(row.placement)}>
-                          {mode === "progress" ? "View logs and journals" : "View rubric details"}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setDetail(mode === "progress" ? "Time logs" : "Evaluations");
+                            setSelected(row.placement);
+                          }}
+                        >
+                          <ClipboardList size={15} aria-hidden="true" />
+                          {mode === "progress" ? "Open records" : "View rubric"}
+                          <span className="sr-only">
+                            {" "}
+                            of {studentName(row.placement.student_enrollment.student.user)}
+                          </span>
                         </Button>
                       </td>
                     </Row>
@@ -238,32 +291,52 @@ export function CoordinatorMonitoring({ mode }: { mode: "progress" | "evaluation
             )}
           </Card>
           {selected && (
-            <div className="mt-5">
-              <Button variant="outline" onClick={() => setSelected(null)}>
-                Close details
-              </Button>
+            <ViewModal
+              open
+              size="xl"
+              onClose={() => setSelected(null)}
+              title={studentName(selected.student_enrollment.student.user)}
+              description={`${selected.host_establishment.name} · ${selected.student_enrollment.program_term.program.code}`}
+            >
+              {mode === "progress" && (
+                <div className="mb-4">
+                  <FilterTabs
+                    label="What to show"
+                    value={detail}
+                    onChange={setDetail}
+                    options={[
+                      ["Time logs", "Daily time logs", undefined],
+                      ["Weekly journals", "Weekly journals", undefined],
+                      ["Evaluations", "Evaluations", undefined],
+                    ]}
+                  />
+                </div>
+              )}
               <PlacementMonitoring
-                key={`${selected.id}-${mode}`}
+                key={`${selected.id}-${detail}`}
                 placement={selected}
-                section={mode === "evaluations" ? "Evaluations" : "all"}
+                section={detail}
               />
-            </div>
+            </ViewModal>
           )}
-          {last > 1 && (
-            <div className="mt-4 flex items-center gap-3">
-              <Button disabled={page === 1} onClick={() => setPage((p) => p - 1)}>
-                Previous
-              </Button>
-              <span>
-                Page {page} of {last}
-              </span>
-              <Button disabled={page === last} onClick={() => setPage((p) => p + 1)}>
-                Next
-              </Button>
-            </div>
-          )}
+          <ListPager
+            page={page}
+            lastPage={last}
+            total={
+              counts
+                ? filter === "all"
+                  ? counts.all
+                  : filter === "attention"
+                    ? counts.attention
+                    : counts.no_evaluation
+                : undefined
+            }
+            perPage={30}
+            noun="placements"
+            onPage={setPage}
+          />
         </>
-      )}
+      }
     </>
   );
 }

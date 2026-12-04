@@ -1,0 +1,35 @@
+# Fast local mode: the same address (http://localhost:8080), but the app is the built (production) version instead
+# of the development server, so a page loads a few bundled files instead of ~250 separate ones.
+#
+#   Start (fast):   docker compose -f docker-compose.yml -f docker-compose.fast.yml up -d
+#   Back to dev:    docker compose up -d
+#
+# After changing frontend code in fast mode, rebuild with:
+#   docker compose -f docker-compose.yml -f docker-compose.fast.yml up -d --force-recreate frontend
+# Data, accounts and the backend are exactly the same in both modes.
+services:
+  frontend:
+    command: ["sh", "-c", "npm run build && node .output/server/index.mjs"]
+    ports: !reset []
+    environment:
+      PORT: "8080"
+      HOST: 0.0.0.0
+      # Same banner as the development server shows locally.
+      VITE_PREVIEW_NOTICE: "1"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+  nginx:
+    image: nginx:1.28-alpine
+    ports:
+      - "8080:80"
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      backend:
+        condition: service_started
+      frontend:
+        condition: service_healthy

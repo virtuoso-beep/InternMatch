@@ -46,7 +46,18 @@ class GenerateRecommendations
             ? [[], [], 'cosine_then_distance', null]
             : $this->rank(json_decode($studentVector->vector, true, flags: JSON_THROW_ON_ERROR), $vectors, $sources, $enrollment->programTerm->program->code);
 
-        return DB::transaction(function () use ($actor, $enrollment, $studentVector, $scores, $sources, $mlScores, $method, $ranker) {
+        // Past internship results at each company (the coordinator's first factor) are blended into the order.
+        $hostOf = $candidates->pluck('host_establishment_id', 'id')->all();
+        $past = PastResults::forHosts(array_values(array_unique(array_intersect_key($hostOf, $scores))),
+            (bool) ($enrollment->is_synthetic || $enrollment->student->user?->is_synthetic), $enrollment->id);
+        $pastByOpportunity = [];
+        foreach (array_keys($scores) as $id) {
+            $pastByOpportunity[$id] = $past[$hostOf[$id] ?? 0]['ratio'] ?? null;
+        }
+        $rankScores = PastResults::blend($method === 'logistic_regression' ? $mlScores : $scores, $pastByOpportunity);
+        $usesPast = array_filter($pastByOpportunity, fn ($v) => $v !== null) !== [];
+
+        return DB::transaction(function () use ($actor, $enrollment, $studentVector, $scores, $sources, $mlScores, $method, $ranker, $past, $rankScores, $usesPast) {
             $enrollment = StudentEnrollment::whereKey($enrollment->id)->lockForUpdate()->firstOrFail();
             abort_unless($this->embeddings->key($enrollment->student)['source_text_hash'] === $studentVector->source_text_hash, 409, 'Competencies changed during matching. Retry after processing.');
             $profile = $enrollment->student->user?->profile;
@@ -69,17 +80,18 @@ class GenerateRecommendations
                 $rows[] = ['opportunity_id' => $id, 'similarity_score' => $score, 'distance_km' => $distance,
                     'capacity_at_time' => $facts['capacity_remaining'], 'moa_status_at_time' => $facts['moa_status'],
                     'snapshot' => $facts + ['opportunity_title' => $opportunity->title, 'host_name' => $host->name,
-                        'host_id' => $host->id, 'city' => $host->city, 'description' => $opportunity->description, 'tasks' => $opportunity->tasks,
+                        'host_id' => $host->id, 'city' => $host->city, 'description' => $opportunity->description, 'tasks' => $opportunity->tasks, 'qualifications' => $opportunity->qualifications,
                         'competencies' => $skills,
                         'model_name' => config('matching.model'), 'model_version' => config('matching.revision'),
                         'student_source_hash' => $studentVector->source_text_hash, 'opportunity_source_hash' => $sources[$id]->source_text_hash,
                         'distance_kind' => 'straight_line', 'ranking_method' => $method,
-                        'criteria' => self::criteria($method, (bool) ($ranker['synthetic'] ?? false))]
+                        'criteria' => self::criteria($method, (bool) ($ranker['synthetic'] ?? false), $usesPast),
+                        'past_results' => isset($past[$host->id]) ? ['rating' => $past[$host->id]['rating'], 'count' => $past[$host->id]['count']] : null,
+                        'rank_score' => $rankScores[$id] ?? null]
                         + ($method === 'logistic_regression' ? ['suitability_probability' => round($mlScores[$id], 4), 'ranker' => $ranker] : [])];
             }
-            usort($rows, fn ($a, $b) => $method === 'logistic_regression'
-                ? (($mlScores[$b['opportunity_id']] <=> $mlScores[$a['opportunity_id']]) ?: ($b['similarity_score'] <=> $a['similarity_score']) ?: ($a['opportunity_id'] <=> $b['opportunity_id']))
-                : (($b['similarity_score'] <=> $a['similarity_score']) ?: (($a['distance_km'] ?? INF) <=> ($b['distance_km'] ?? INF)) ?: ($a['opportunity_id'] <=> $b['opportunity_id'])));
+            usort($rows, fn ($a, $b) => ($rankScores[$b['opportunity_id']] <=> $rankScores[$a['opportunity_id']])
+                ?: ($b['similarity_score'] <=> $a['similarity_score']) ?: (($a['distance_km'] ?? INF) <=> ($b['distance_km'] ?? INF)) ?: ($a['opportunity_id'] <=> $b['opportunity_id']));
             $generation = (string) Str::uuid();
             DB::table('recommendation_generations')->insert(['generation_id' => $generation, 'student_enrollment_id' => $enrollment->id, 'created_by' => $actor->id, 'generated_at' => now()]);
             $saved = [];
@@ -155,13 +167,14 @@ class GenerateRecommendations
     }
 
     /** Plain-language ranking basis stored with each recommendation and shown to coordinators. */
-    public static function criteria(string $method, bool $testModel = false): string
+    public static function criteria(string $method, bool $testModel = false, bool $pastResults = false): string
     {
+        $past = $pastResults ? ' Past internship results at each company count for half of the order.' : '';
         if ($method !== 'logistic_regression') {
-            return 'Ordered by skills match, then distance.';
+            return 'Ordered by skills match, then distance.'.$past;
         }
 
-        return 'Ordered by skills match, distance, and past coordinator judgments.'
+        return 'Ordered by skills match, distance, and past coordinator judgments.'.$past
             .($testModel ? ' Test mode: rankings use practice data, not real coordinator judgments.' : '');
     }
 }

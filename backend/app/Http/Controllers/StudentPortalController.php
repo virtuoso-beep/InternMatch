@@ -4,15 +4,24 @@ namespace App\Http\Controllers;
 
 use App\Enums\EnrollmentStatus;
 use App\Enums\Role;
+use App\Models\EvaluationRubric;
 use App\Models\Opportunity;
+use App\Models\Placement;
 use App\Models\Recommendation;
+use App\Models\StudentEnrollment;
 use App\Services\AccountActivation;
+use App\Services\Endorsements;
 use App\Services\GenerateRecommendations;
 use App\Services\Haversine;
 use App\Services\OpportunityEligibility;
+use App\Services\RecommendationFreshness;
 use App\Services\StudentAccess;
+use App\Support\AcademicCalendar;
+use App\Support\SyntheticData;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class StudentPortalController extends Controller
 {
@@ -24,7 +33,40 @@ class StudentPortalController extends Controller
             ->with(['programTerm.program', 'programTerm.academicTerm', 'placements.hostEstablishment', 'placements.opportunity'])
             ->orderByDesc('enrolled_on')->get();
 
-        return response()->json(['student' => $record->student, 'enrollments' => $history], headers: ['Cache-Control' => 'no-store']);
+        // Everything a coordinator asks about a student, per semester: the requirements and where each stands,
+        // the endorsement letter, each placement's supervisor, hours, evaluations and why it ended early, and
+        // whether the student was moved to another term or is not continuing.
+        $labels = fn ($id) => ($e = StudentEnrollment::with('programTerm.academicTerm')->find($id)) && $e->programTerm?->academicTerm ? AcademicCalendar::label($e->programTerm->academicTerm) : null;
+        foreach ($history as $enrollment) {
+            $term = $enrollment->programTerm->academicTerm;
+            $enrollment->setAttribute('term_label', $term ? AcademicCalendar::label($term, true) : null);
+            $latest = DB::table('requirement_submissions')->where('student_enrollment_id', $enrollment->id)->orderBy('revision')->get(['program_term_requirement_id', 'status'])
+                ->keyBy('program_term_requirement_id');
+            $letter = Endorsements::covering($enrollment->id);
+            $enrollment->setAttribute('requirements', DB::table('program_term_requirements as r')->join('requirement_types as t', 't.id', '=', 'r.requirement_type_id')
+                ->where('r.program_term_id', $enrollment->program_term_id)->orderBy('t.name')->get(['r.id', 't.name', 't.coordinator_provided', 'r.is_required'])
+                ->map(fn ($r) => ['name' => $r->name, 'required' => (bool) $r->is_required, 'status' => $r->coordinator_provided
+                    ? ($letter ? 'approved' : 'missing')
+                    : match ($latest->get($r->id)?->status) {
+                        'approved' => 'approved', 'rejected' => 'returned', null => 'missing', default => 'review'
+                    }])->values());
+            $enrollment->setAttribute('endorsement', $letter ? ['received_on' => $letter->received_on?->toDateString(), 'company' => $letter->hostEstablishment?->name] : null);
+            $enrollment->setAttribute('moved_to_term', $enrollment->moved_to_enrollment_id ? $labels($enrollment->moved_to_enrollment_id) : null);
+            $enrollment->setAttribute('moved_from_term', $enrollment->moved_from_enrollment_id ? $labels($enrollment->moved_from_enrollment_id) : null);
+            foreach ($enrollment->placements as $placement) {
+                $minutes = $placement->certified_minutes ?? (int) DB::table('time_logs')->where('placement_id', $placement->id)->where('status', 'verified')->sum('credited_minutes');
+                $evaluations = DB::table('evaluations')->where('placement_id', $placement->id)->where('status', 'submitted')->pluck('period');
+                $placement->setAttribute('hours_done', round($minutes / 60, 2));
+                $placement->setAttribute('supervisor_name', DB::table('users')->where('id', $placement->supervisor_id)->value('name'));
+                $placement->setAttribute('supervisor_evaluated', $evaluations->contains(fn ($p) => ! EvaluationRubric::isHtePeriod($p)));
+                $placement->setAttribute('intern_evaluated', $evaluations->contains(EvaluationRubric::HTE_PERIOD));
+            }
+        }
+        $student = $record->student;
+        $student->setAttribute('skills', DB::table('student_competencies as sc')->join('competencies as c', 'c.id', '=', 'sc.competency_id')
+            ->where('sc.student_id', $student->id)->orderBy('c.name')->pluck('c.name'));
+
+        return response()->json(['student' => $student, 'enrollments' => $history], headers: ['Cache-Control' => 'no-store']);
     }
 
     public function generate(Request $request, int $enrollment, GenerateRecommendations $matching)
@@ -36,6 +78,51 @@ class StudentPortalController extends Controller
         return response()->json(['data' => $matching->generate($request->user(), $student)]);
     }
 
+    /**
+     * Coordinator: generate recommendations for up to 25 students in one request (the batch runs a few requests
+     * instead of one throttled request per student). Each student is checked and generated exactly as with
+     * "Generate"; one failure never stops the others. Returns the top match before and after, per student.
+     */
+    public function generateMany(Request $request, GenerateRecommendations $matching)
+    {
+        abort_unless($request->user()->role === Role::Coordinator, 403);
+        $ids = $request->validate(['enrollment_ids' => ['required', 'array', 'min:1', 'max:25'], 'enrollment_ids.*' => ['integer', 'distinct']])['enrollment_ids'];
+        $students = StudentAccess::enrollments($request->user())->with(['student.user' => fn ($q) => $q->withTrashed(), 'currentPlacement'])->whereIn('student_enrollments.id', $ids)->get()->keyBy('id');
+        $top = function (int $id): ?array {
+            $generation = DB::table('recommendation_generations')->where('student_enrollment_id', $id)->orderByDesc('id')->value('generation_id');
+            $best = $generation ? Recommendation::where('student_enrollment_id', $id)->where('generation_id', $generation)->orderBy('rank')->first() : null;
+
+            return $best ? ['host' => $best->snapshot['host_name'] ?? null, 'similarity' => (float) $best->similarity_score, 'distance' => $best->distance_km === null ? null : (float) $best->distance_km] : null;
+        };
+        $results = [];
+        foreach ($ids as $id) {
+            $student = $students->get($id);
+            if (! $student) {
+                $results[] = ['enrollment_id' => $id, 'student' => 'Unknown student', 'status' => 'Failed', 'reason' => 'This student is not in your programs.'];
+
+                continue;
+            }
+            $row = ['enrollment_id' => $id, 'student' => $student->student->user?->name ?? 'Archived student account', 'synthetic' => (bool) $student->is_synthetic];
+            if ($student->status !== EnrollmentStatus::Enrolled || $student->currentPlacement) {
+                $results[] = $row + ['status' => 'Skipped', 'reason' => 'Existing placement or closed enrollment protected.'];
+
+                continue;
+            }
+            $before = $top($id);
+            try {
+                $matching->generate($request->user(), $student);
+                $after = $top($id);
+                $results[] = $row + ['previous' => $before, 'current' => $after,
+                    'status' => $before == $after ? 'Unchanged' : 'Updated',
+                    'reason' => $after ? 'Compared the top match with the previous generation.' : 'No eligible matches returned.'];
+            } catch (HttpExceptionInterface $e) {
+                $results[] = $row + ['previous' => $before, 'status' => 'Failed', 'reason' => $e->getMessage() ?: 'Generation failed.'];
+            }
+        }
+
+        return response()->json(['data' => $results]);
+    }
+
     public function recommendations(Request $request, int $enrollment)
     {
         abort_unless(in_array($request->user()->role, [Role::Student, Role::Coordinator, Role::Admin], true), 403);
@@ -45,16 +132,29 @@ class StudentPortalController extends Controller
             ?? (clone $query)->orderByDesc('generated_at')->orderByDesc('id')->value('generation_id');
 
         // Read only stored generation facts, never join today's capacity/MOA into an old explanation.
-        return response()->json(['data' => $generation ? $query->where('generation_id', $generation)->orderBy('rank')->get() : []], headers: ['Cache-Control' => 'no-store']);
+        $rows = $generation ? $query->where('generation_id', $generation)->orderBy('rank')->get() : collect();
+        $student->loadMissing('programTerm.academicTerm', 'programTerm.program');
+
+        return response()->json(['data' => $rows,
+            // Whether to generate again (skills or internships changed), and why an empty list is empty.
+            'freshness' => RecommendationFreshness::forEnrollments(new EloquentCollection([$student]))[$student->id],
+            'why_empty' => $rows->isEmpty() ? RecommendationFreshness::whyEmpty($student, app(OpportunityEligibility::class)) : [],
+        ], headers: ['Cache-Control' => 'no-store']);
     }
 
     public function enrollments(Request $request)
     {
         abort_if($request->user()->role === Role::Dean, 403, 'Program chairs and deans access approved reports.');
 
-        $rows = StudentAccess::enrollments($request->user())
+        $rows = AcademicCalendar::scope($request, SyntheticData::hide($request, StudentAccess::enrollments($request->user()), 'student_enrollments.is_synthetic'))
             ->with(['student.user' => fn ($q) => $q->withTrashed()->select('id', 'name', 'email', 'status'), 'programTerm.program', 'programTerm.academicTerm', 'currentPlacement.hostEstablishment', 'currentPlacement.opportunity'])
             ->orderByDesc('enrolled_on')->get();
+        // A completed or unfinished placement is not "current", but the student is not "not placed" either.
+        $finished = Placement::query()->whereIn('student_enrollment_id', $rows->modelKeys())->whereIn('status', ['completed', 'incomplete'])
+            ->with('hostEstablishment:id,name')->orderBy('id')->get(['id', 'student_enrollment_id', 'status', 'host_establishment_id'])->keyBy('student_enrollment_id');
+        $rows->each(fn ($row) => $row->setAttribute('finished_placement', ($p = $finished->get($row->id))
+            ? ['status' => $p->status->value, 'host_establishment' => ['name' => $p->hostEstablishment?->name]] : null));
+        $this->explainStatus($rows, $finished);
         if (in_array($request->user()->role, [Role::Coordinator, Role::Admin], true)) {
             // Spec §17A-B: coordinators see each account's activation state and can (re-)send the link.
             $states = AccountActivation::statusFor($rows->pluck('student.user.id')->filter()->unique()->values()->all());
@@ -62,6 +162,96 @@ class StudentPortalController extends Controller
         }
 
         return response()->json(['data' => $rows], headers: ['Cache-Control' => 'no-store']);
+    }
+
+    /**
+     * A short reason under the status in Student profiles: for a student never placed, where their documents stand
+     * (the usual reason); for an unfinished internship, the hours reached. Three queries for the whole list.
+     */
+    private function explainStatus(EloquentCollection $rows, $finished): void
+    {
+        $unplaced = $rows->filter(fn ($row) => ! $row->currentPlacement && ! $finished->has($row->id));
+        $documents = DB::table('program_term_requirements as r')->join('requirement_types as t', 't.id', '=', 'r.requirement_type_id')
+            ->whereIn('r.program_term_id', $unplaced->pluck('program_term_id')->unique()->values())
+            ->where('r.is_required', true)->where('t.coordinator_provided', false)
+            ->get(['r.id', 'r.program_term_id'])->groupBy('program_term_id');
+        $latest = [];
+        DB::table('requirement_submissions')->whereIn('student_enrollment_id', $unplaced->modelKeys())->orderBy('revision')
+            ->get(['student_enrollment_id', 'program_term_requirement_id', 'status'])
+            ->each(function ($s) use (&$latest) {
+                $latest[$s->student_enrollment_id][$s->program_term_requirement_id] = $s->status;
+            });
+        // Students whose internship ended before the required hours: all their certified hours so far.
+        $owing = DB::table('placements')->whereIn('student_enrollment_id', $finished->filter(fn ($p) => $p->status->value === 'incomplete')->pluck('student_enrollment_id'))
+            ->whereIn('status', ['completed', 'incomplete'])->groupBy('student_enrollment_id')
+            ->selectRaw('student_enrollment_id, SUM(certified_minutes) as minutes, MAX(CASE WHEN status = "completed" THEN 1 ELSE 0 END) as done, MAX(id) as last_id')
+            ->get()->keyBy('student_enrollment_id');
+        $hoursText = fn (int $minutes) => rtrim(rtrim(number_format($minutes / 60, 2, '.', ''), '0'), '.');
+        foreach ($rows as $row) {
+            $required = (int) ($row->programTerm->program->required_ojt_hours ?? 0);
+            if (($o = $owing->get($row->id)) && ! $o->done) {
+                $left = max(0, $required * 60 - (int) $o->minutes);
+                if ($row->currentPlacement) {
+                    $row->setAttribute('status_note', 'Extension: finishing the remaining '.$hoursText($left).' hours ('.$hoursText((int) $o->minutes)." of {$required} done).");
+                } elseif ($row->term_outcome === null && $left > 0) {
+                    // Advice: extend the internship so the student can finish; they stay in the current lists meanwhile.
+                    $row->setAttribute('status_note', 'Needs extension: '.$hoursText((int) $o->minutes)." of {$required} hours done, ".$hoursText($left).' hours left.');
+                    $row->setAttribute('needs_extension', true);
+                    $row->setAttribute('extend_placement_id', (int) DB::table('placements')->where('student_enrollment_id', $row->id)->where('status', 'incomplete')->max('id'));
+                    $row->setAttribute('hours_left', round($left / 60, 2));
+                } else {
+                    $row->setAttribute('status_note', 'Stopped at '.$hoursText((int) $o->minutes)." of {$required} hours");
+                }
+
+                continue;
+            }
+            if (! $unplaced->contains('id', $row->id) || ($row->status->value ?? $row->status) === 'withdrawn') {
+                continue;
+            }
+            $needed = $documents->get($row->program_term_id, collect());
+            $state = ['approved' => 0, 'review' => 0, 'returned' => 0, 'missing' => 0];
+            foreach ($needed as $requirement) {
+                $state[match ($latest[$row->id][$requirement->id] ?? null) {
+                    'approved' => 'approved', 'rejected' => 'returned', null => 'missing', default => 'review',
+                }]++;
+            }
+            $total = $needed->count();
+            $parts = array_filter([
+                $state['review'] ? $state['review'].' waiting for review' : null,
+                $state['returned'] ? $state['returned'].' returned to the student' : null,
+                $state['missing'] ? $state['missing'].' not submitted' : null,
+            ]);
+            $complete = $total === 0 || $state['approved'] === $total;
+            $row->setAttribute('requirements_incomplete', ! $complete);
+            $row->setAttribute('status_note', $complete
+                ? 'Documents complete, no company assigned'
+                : "Documents not complete: {$state['approved']} of {$total} approved".($parts ? ', '.implode(', ', $parts) : ''));
+        }
+        $this->explainTermMoves($rows);
+    }
+
+    /**
+     * Student profiles → History: "Moved to <term>" on the old record, "Moved from <term>" (waiting for endorsement)
+     * on the new one, the coordinator's reason for "Not continuing", and whether the record can still be moved.
+     */
+    private function explainTermMoves(EloquentCollection $rows): void
+    {
+        $linked = StudentEnrollment::query()->with('programTerm.academicTerm')
+            ->whereKey($rows->pluck('moved_to_enrollment_id')->merge($rows->pluck('moved_from_enrollment_id'))->filter()->unique()->values())->get()->keyBy('id');
+        $termOf = fn ($id) => ($e = $linked->get($id)) && $e->programTerm?->academicTerm ? AcademicCalendar::label($e->programTerm->academicTerm) : null;
+        foreach ($rows as $row) {
+            $term = $row->programTerm?->academicTerm;
+            $row->setAttribute('term_label', $term ? AcademicCalendar::label($term) : null);
+            $row->setAttribute('term_ended', $term ? ! $term->is_active : false);
+            $row->setAttribute('moved_to_term', $row->moved_to_enrollment_id ? $termOf($row->moved_to_enrollment_id) : null);
+            $row->setAttribute('moved_from_term', $row->moved_from_enrollment_id ? $termOf($row->moved_from_enrollment_id) : null);
+            if ($row->moved_from_enrollment_id && ! $row->currentPlacement && ! $row->getAttribute('finished_placement') && $row->term_outcome === null) {
+                $row->setAttribute('status_note', 'Waiting for endorsement (moved from '.$row->getAttribute('moved_from_term').'). '.($row->getAttribute('status_note') ?? ''));
+            }
+            // The History buttons show only where the server would accept them.
+            $row->setAttribute('can_move', $term && ! $term->is_active && $row->term_outcome === null && ($row->status->value ?? $row->status) === 'enrolled'
+                && ! $row->currentPlacement && ! $row->getAttribute('finished_placement'));
+        }
     }
 
     public function opportunities(Request $request, int $enrollment, OpportunityEligibility $eligibility)

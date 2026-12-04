@@ -1,10 +1,12 @@
+import { Paged } from "./Paged";
+import { useIncludeSynthetic } from "./useIncludeSynthetic";
+import { Select } from "./Select";
 import { useEffect, useMemo, useState } from "react";
 import { Building2, FileCheck2, MapPinOff, Route, Ruler, TriangleAlert } from "lucide-react";
 import { api } from "@/lib/api";
 import { withSynthetic } from "@/lib/synthetic";
 import { SERIES_COLORS, TONE_COLOR } from "@/lib/status";
 import { AccessibilityMap } from "./AccessibilityMap";
-import { SyntheticToggle } from "./SyntheticToggle";
 import { Button, Card, PageHeader, Pill, Row, Table } from "./ui";
 import { inputClass } from "./formUtils";
 import { EmptyState, ErrorState, KpiCard, SectionHeading } from "./ds";
@@ -73,7 +75,7 @@ export function ProgramAnalytics({
     [error, setError] = useState("");
   const [revision, setRevision] = useState(0),
     [program, setProgram] = useState(""),
-    [includeSynthetic, setIncludeSynthetic] = useState(false);
+    [includeSynthetic] = useIncludeSynthetic();
   useEffect(() => {
     let active = true;
     setData(null);
@@ -122,7 +124,7 @@ export function ProgramAnalytics({
         value: hosts.length - none - expiring,
         color: TONE_COLOR.success,
       },
-      { label: "Expiring within 90 days", value: expiring, color: TONE_COLOR.warn },
+      { label: "Expiring within 60 days", value: expiring, color: TONE_COLOR.warn },
       { label: "No current agreement", value: none, color: TONE_COLOR.brand },
     ];
   }, [data]);
@@ -134,11 +136,6 @@ export function ProgramAnalytics({
         subtitle={SUBTITLES[section]}
         action={
           <>
-            <SyntheticToggle
-              checked={includeSynthetic}
-              onChange={setIncludeSynthetic}
-              disabled={loading}
-            />
             <Button variant="outline" size="sm" onClick={retry} disabled={loading}>
               Refresh
             </Button>
@@ -154,7 +151,7 @@ export function ProgramAnalytics({
           <div className="flex flex-wrap items-center gap-3">
             <label className="flex items-center gap-2 text-sm font-medium">
               Program
-              <select
+              <Select
                 aria-label="Program"
                 className={`${inputClass} w-auto`}
                 value={program}
@@ -167,7 +164,7 @@ export function ProgramAnalytics({
                     {p.code}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             {program && (
               <Button variant="ghost" size="sm" onClick={() => setProgram("")}>
@@ -294,7 +291,7 @@ export function ProgramAnalytics({
               hint="Scoped to your programs"
             />
             <KpiCard
-              label="Agreements expiring within 90 days"
+              label="Agreements expiring within 60 days"
               value={
                 data ? data.hosts.reduce((n, h) => n + h.agreements_expiring_90_days, 0) : null
               }
@@ -338,7 +335,7 @@ export function ProgramAnalytics({
                   value={hostSearch}
                   onChange={(e) => setHostSearch(e.target.value)}
                 />
-                <select
+                <Select
                   aria-label="Host coverage"
                   className={`${inputClass} w-auto`}
                   value={hostFilter}
@@ -346,9 +343,9 @@ export function ProgramAnalytics({
                 >
                   <option value="all">All hosts</option>
                   <option value="active">Active hosts</option>
-                  <option value="expiring">Agreements expiring within 90 days</option>
+                  <option value="expiring">Agreements expiring within 60 days</option>
                   <option value="uncovered">No current agreement</option>
-                </select>
+                </Select>
                 {(hostSearch || hostFilter !== "all") && (
                   <Button
                     variant="ghost"
@@ -365,36 +362,47 @@ export function ProgramAnalytics({
               {loading ? null : visibleHosts.length === 0 ? (
                 <EmptyState compact title="No hosts match these filters" />
               ) : (
-                <Table
-                  head={["Establishment", "Industry", "City", "Status", "Agreements", "Expiring"]}
-                >
-                  {visibleHosts.map((h) => (
-                    <Row key={h.id}>
-                      <td className="font-medium">{h.name}</td>
-                      <td className="text-muted-foreground">{h.industry}</td>
-                      <td className="text-muted-foreground">{h.city}</td>
-                      <td>
-                        <Pill tone={h.is_active ? "success" : "muted"}>
-                          {h.is_active ? "Active" : "Inactive"}
-                        </Pill>
-                      </td>
-                      <td className="tabular-nums">
-                        {h.current_agreements === 0 ? (
-                          <Pill tone="brand">None current</Pill>
-                        ) : (
-                          h.current_agreements
-                        )}
-                      </td>
-                      <td className="tabular-nums">
-                        {h.agreements_expiring_90_days > 0 ? (
-                          <Pill tone="warn">{String(h.agreements_expiring_90_days)}</Pill>
-                        ) : (
-                          0
-                        )}
-                      </td>
-                    </Row>
-                  ))}
-                </Table>
+                <Paged items={visibleHosts} noun="hosts">
+                  {(shown) => (
+                    <Table
+                      head={[
+                        "Establishment",
+                        "Industry",
+                        "City",
+                        "Status",
+                        "Agreements",
+                        "Expiring",
+                      ]}
+                    >
+                      {shown.map((h) => (
+                        <Row key={h.id}>
+                          <td className="font-medium">{h.name}</td>
+                          <td className="text-muted-foreground">{h.industry}</td>
+                          <td className="text-muted-foreground">{h.city}</td>
+                          <td>
+                            <Pill tone={h.is_active ? "success" : "muted"}>
+                              {h.is_active ? "Active" : "Inactive"}
+                            </Pill>
+                          </td>
+                          <td className="tabular-nums">
+                            {h.current_agreements === 0 ? (
+                              <Pill tone="brand">None current</Pill>
+                            ) : (
+                              h.current_agreements
+                            )}
+                          </td>
+                          <td className="tabular-nums">
+                            {h.agreements_expiring_90_days > 0 ? (
+                              <Pill tone="warn">{String(h.agreements_expiring_90_days)}</Pill>
+                            ) : (
+                              0
+                            )}
+                          </td>
+                        </Row>
+                      ))}
+                    </Table>
+                  )}
+                </Paged>
               )}
             </Card>
           </div>

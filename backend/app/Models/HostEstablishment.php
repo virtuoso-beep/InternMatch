@@ -2,8 +2,10 @@
 
 namespace App\Models;
 
+use App\Support\PersonName;
 use Database\Factories\HostEstablishmentFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -14,6 +16,12 @@ class HostEstablishment extends Model
 {
     /** @use HasFactory<HostEstablishmentFactory> */
     use HasFactory;
+
+    /** People's names in title case, when saved and when shown ("rhea palomo omega" -> "Rhea Palomo Omega"). */
+    protected function contactName(): Attribute
+    {
+        return Attribute::make(get: fn (?string $value) => PersonName::format($value), set: fn (?string $value) => PersonName::format($value));
+    }
 
     protected function casts(): array
     {

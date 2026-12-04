@@ -1,3 +1,7 @@
+import { Paged } from "./Paged";
+import { termName, termWithDates } from "@/lib/term";
+import { Select } from "./Select";
+import { inputClass, selectClass } from "./formUtils";
 import { useEffect, useState } from "react";
 import { api, mutate, upload } from "@/lib/api";
 import { Button, Card, formatStatus } from "./ui";
@@ -312,8 +316,8 @@ export function ExcelImportWorkspace({ module }: { module: ImportModule }) {
               </p>
               <label>
                 Worksheet
-                <select
-                  className="ml-3 rounded border p-2"
+                <Select
+                  className={`ml-3 ${selectClass}`}
                   value={sheet}
                   onChange={(e) => {
                     const next = Number(e.target.value);
@@ -328,7 +332,7 @@ export function ExcelImportWorkspace({ module }: { module: ImportModule }) {
                       {s.name} ({s.rows.length} rows)
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
               <div className="my-4 grid gap-3 md:grid-cols-3">
                 {reference.fields
@@ -336,8 +340,8 @@ export function ExcelImportWorkspace({ module }: { module: ImportModule }) {
                   .map((field) => (
                     <label key={field} className="text-sm">
                       {labels[field] ?? field}
-                      <select
-                        className="mt-1 block w-full rounded border p-2"
+                      <Select
+                        className={`mt-1 ${selectClass} block`}
                         value={mapping[field] ?? ""}
                         onChange={(e) => {
                           setMapping((old) => ({
@@ -354,7 +358,7 @@ export function ExcelImportWorkspace({ module }: { module: ImportModule }) {
                             {index + 1}: {header || "Unnamed column"}
                           </option>
                         ))}
-                      </select>
+                      </Select>
                     </label>
                   ))}
               </div>
@@ -396,29 +400,39 @@ export function ExcelImportWorkspace({ module }: { module: ImportModule }) {
               <Card>
                 <h2 className="font-semibold">3. Resolve and validate records</h2>
                 <div className="my-4 grid gap-3 md:grid-cols-2">
-                  <label>
-                    Assigned program
-                    <select
-                      className="mt-1 block w-full rounded border p-2"
-                      value={program}
-                      onChange={(e) => {
-                        setProgram(e.target.value);
-                        invalidate();
-                      }}
-                    >
-                      <option value="">Select program</option>
-                      {reference.programs.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.code} — {p.required_ojt_hours ?? "Unconfirmed"} hours
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  {reference.programs.length === 1 ? (
+                    <p className="text-sm">
+                      Program
+                      <span className="mt-1 block rounded-lg border border-border bg-muted/40 px-3 py-2 font-medium">
+                        {reference.programs[0]!.code} —{" "}
+                        {reference.programs[0]!.required_ojt_hours ?? "Unconfirmed"} hours
+                      </span>
+                    </p>
+                  ) : (
+                    <label>
+                      Assigned program
+                      <Select
+                        className={`mt-1 ${selectClass} block`}
+                        value={program}
+                        onChange={(e) => {
+                          setProgram(e.target.value);
+                          invalidate();
+                        }}
+                      >
+                        <option value="">Select program</option>
+                        {reference.programs.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.code} — {p.required_ojt_hours ?? "Unconfirmed"} hours
+                          </option>
+                        ))}
+                      </Select>
+                    </label>
+                  )}
                   {module !== "agreement" && (
                     <label>
                       Academic term
-                      <select
-                        className="mt-1 block w-full rounded border p-2"
+                      <Select
+                        className={`mt-1 ${selectClass} block`}
                         aria-label="Import academic term"
                         value={term}
                         onChange={(e) => {
@@ -429,10 +443,10 @@ export function ExcelImportWorkspace({ module }: { module: ImportModule }) {
                         <option value="">Select term</option>
                         {reference.terms.map((t) => (
                           <option key={t.id} value={t.id}>
-                            {t.code} — {t.name}
+                            {termWithDates(t)}
                           </option>
                         ))}
-                      </select>
+                      </Select>
                     </label>
                   )}
                 </div>
@@ -456,7 +470,7 @@ export function ExcelImportWorkspace({ module }: { module: ImportModule }) {
                           type="date"
                           value={defaultDate}
                           onChange={(e) => setDefaultDate(e.target.value)}
-                          className="block rounded border p-2"
+                          className={`${inputClass} block max-w-48`}
                         />
                       </label>
                       <label>
@@ -468,7 +482,7 @@ export function ExcelImportWorkspace({ module }: { module: ImportModule }) {
                           max="10"
                           value={defaultYear}
                           onChange={(e) => setDefaultYear(e.target.value)}
-                          className="block rounded border p-2"
+                          className={`${inputClass} block max-w-48`}
                         />
                       </label>
                       <Button
@@ -569,7 +583,7 @@ export function ExcelImportWorkspace({ module }: { module: ImportModule }) {
                             <label key={field} className="text-sm">
                               {labels[field]}
                               <input
-                                className="mt-1 block w-full rounded border p-2"
+                                className={`mt-1 w-full ${inputClass} block`}
                                 aria-label={`${labels[field]} row ${index + 1}`}
                                 type={field.endsWith("_on") ? "date" : "text"}
                                 value={String(row[field] ?? "")}
@@ -580,8 +594,8 @@ export function ExcelImportWorkspace({ module }: { module: ImportModule }) {
                           {module !== "student" && (
                             <label className="text-sm">
                               Match existing HTE
-                              <select
-                                className="mt-1 block w-full rounded border p-2"
+                              <Select
+                                className={`mt-1 ${selectClass} block`}
                                 value={String(row.host_id ?? "")}
                                 onChange={(e) => change(index, "host_id", e.target.value)}
                               >
@@ -591,7 +605,7 @@ export function ExcelImportWorkspace({ module }: { module: ImportModule }) {
                                     {h.name} — {h.city}
                                   </option>
                                 ))}
-                              </select>
+                              </Select>
                             </label>
                           )}
                         </div>
@@ -752,30 +766,34 @@ export function ExcelImportWorkspace({ module }: { module: ImportModule }) {
                   </a>
                 ))}
             </div>
-            <div className="overflow-auto">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr>
-                    <th>Source</th>
-                    <th>Student ID</th>
-                    <th>Result</th>
-                    <th>Activation</th>
-                    <th>Details</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {result.rows.map((r, i) => (
-                    <tr key={i} className="border-t">
-                      <td className="p-2">{r.source}</td>
-                      <td>{r.student_id || "—"}</td>
-                      <td>{formatStatus(r.status)}</td>
-                      <td>{r.activation ? activationLabel(r.activation) : "—"}</td>
-                      <td>{r.message}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <Paged items={result.rows} noun="rows">
+              {(shown) => (
+                <div className="overflow-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead>
+                      <tr>
+                        <th>Source</th>
+                        <th>Student ID</th>
+                        <th>Result</th>
+                        <th>Activation</th>
+                        <th>Details</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {shown.map((r, i) => (
+                        <tr key={i} className="border-t">
+                          <td className="p-2">{r.source}</td>
+                          <td>{r.student_id || "—"}</td>
+                          <td>{formatStatus(r.status)}</td>
+                          <td>{r.activation ? activationLabel(r.activation) : "—"}</td>
+                          <td>{r.message}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Paged>
           </Card>
         )}
       </fieldset>

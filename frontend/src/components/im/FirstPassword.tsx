@@ -1,3 +1,4 @@
+import { inputClass } from "./formUtils";
 import { useState } from "react";
 import { logout, mutate, type SessionUser } from "@/lib/api";
 import { Button } from "./ui";
@@ -41,7 +42,7 @@ export function FirstPassword({ onChanged }: { onChanged: (user: SessionUser) =>
         <label className="block">
           Temporary password
           <input
-            className="mt-1 block w-full rounded border p-2"
+            className={`mt-1 w-full ${inputClass} block`}
             type="password"
             autoComplete="current-password"
             required
@@ -52,7 +53,7 @@ export function FirstPassword({ onChanged }: { onChanged: (user: SessionUser) =>
         <label className="block">
           New password
           <input
-            className="mt-1 block w-full rounded border p-2"
+            className={`mt-1 w-full ${inputClass} block`}
             type="password"
             autoComplete="new-password"
             minLength={12}
@@ -64,7 +65,7 @@ export function FirstPassword({ onChanged }: { onChanged: (user: SessionUser) =>
         <label className="block">
           Confirm new password
           <input
-            className="mt-1 block w-full rounded border p-2"
+            className={`mt-1 w-full ${inputClass} block`}
             type="password"
             autoComplete="new-password"
             minLength={12}

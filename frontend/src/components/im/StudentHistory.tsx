@@ -1,14 +1,31 @@
-import { useEffect, useState } from "react";
+import { displayPhone } from "@/lib/phone";
+import { useEffect, useState, type ReactNode } from "react";
+import { Building2, CalendarDays, FileCheck2, Mail, MapPin, Phone, UserRound } from "lucide-react";
 import { api } from "@/lib/api";
-import { ViewModal, studentName } from "./ui";
+import { termName } from "@/lib/term";
+import { Pill, ViewModal, studentName, type Tone } from "./ui";
 
+type Requirement = {
+  name: string;
+  required: boolean;
+  status: "approved" | "review" | "returned" | "missing";
+};
 type History = {
   student: {
     student_number: string;
+    skills?: string[];
     user: {
       name: string;
       email: string | null;
-      profile: null | { address: string | null; contact_number: string | null; bio: string | null };
+      status?: string;
+      profile: null | {
+        address: string | null;
+        contact_number: string | null;
+        bio: string | null;
+        preferred_internship_location: string | null;
+        preferred_distance_km: number | null;
+        preferred_cities: string[] | null;
+      };
     };
   };
   enrollments: {
@@ -17,17 +34,78 @@ type History = {
     status: string;
     required_minutes: number;
     enrolled_on: string | null;
-    program_term: { program: { code: string }; academic_term: { name: string } };
+    term_label?: string | null;
+    term_outcome?: "moved" | "not_continuing" | null;
+    term_outcome_reason?: string | null;
+    moved_to_term?: string | null;
+    moved_from_term?: string | null;
+    requirements?: Requirement[];
+    endorsement?: { received_on: string | null; company: string | null } | null;
+    program_term: {
+      program: { code: string };
+      academic_term: { name: string; academic_year?: string };
+    };
     placements: {
       id: number;
       status: string;
       starts_on: string;
       ends_on: string | null;
+      closure_reason?: string | null;
+      hours_done?: number;
+      supervisor_name?: string | null;
+      supervisor_evaluated?: boolean;
+      intern_evaluated?: boolean;
       host_establishment: { name: string };
       opportunity: { title: string } | null;
     }[];
   }[];
 };
+
+const REQ: Record<Requirement["status"], { label: string; tone: Tone }> = {
+  approved: { label: "Approved", tone: "success" },
+  review: { label: "Waiting for review", tone: "info" },
+  returned: { label: "Returned to student", tone: "warn" },
+  missing: { label: "Not submitted", tone: "muted" },
+};
+const PLACEMENT: Record<string, { label: string; tone: Tone }> = {
+  completed: { label: "Completed", tone: "success" },
+  incomplete: { label: "Incomplete (hours not finished)", tone: "warn" },
+  active: { label: "Interning now", tone: "info" },
+  approved: { label: "Approved, not started", tone: "info" },
+  pending: { label: "Waiting for approval", tone: "muted" },
+  cancelled: { label: "Cancelled", tone: "muted" },
+  rejected: { label: "Not approved", tone: "muted" },
+};
+const day = (value: string | null | undefined) =>
+  value
+    ? new Date(`${value.slice(0, 10)}T00:00:00`).toLocaleDateString("en-PH", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      })
+    : "—";
+
+function Line({
+  icon: Icon,
+  label,
+  children,
+}: {
+  icon: typeof Mail;
+  label: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex items-start gap-2">
+      <Icon size={15} aria-hidden="true" className="mt-0.5 shrink-0 text-muted-foreground" />
+      <div className="min-w-0">
+        <span className="text-xs text-muted-foreground">{label}</span>
+        <p className="break-words">{children}</p>
+      </div>
+    </div>
+  );
+}
+
+/** Student profiles → a student: contact details, then each semester with its requirements and internship. */
 export function StudentHistory({
   enrollment,
   onClose,
@@ -35,71 +113,189 @@ export function StudentHistory({
   enrollment: number;
   onClose: () => void;
 }) {
-  const [data, setData] = useState<History | null>(null),
-    [error, setError] = useState("");
+  const [data, setData] = useState<History | null>(null);
+  const [error, setError] = useState("");
   useEffect(() => {
     let active = true;
     api<History>(`/coordinator-students/${enrollment}/history`)
-      .then((value) => {
-        if (active) setData(value);
-      })
-      .catch((e) => {
-        if (active) setError(e.message);
-      });
+      .then((value) => active && setData(value))
+      .catch((cause: Error) => active && setError(cause.message));
     return () => {
       active = false;
     };
   }, [enrollment]);
+  const profile = data?.student.user.profile;
   return (
     <ViewModal
       open
       onClose={onClose}
       size="lg"
-      title={
-        data
-          ? `Profile and history: ${studentName(data.student.user)}`
-          : "Student profile and history"
-      }
+      title={data ? studentName(data.student.user) : "Student profile"}
       description={data ? `Student ID ${data.student.student_number}` : undefined}
     >
       {error && <p role="alert">{error}</p>}
-      {!data && !error && <p>Loading profile…</p>}
+      {!data && !error && <p role="status">Loading profile…</p>}
       {data && (
-        <>
-          <p>Email: {data.student.user?.email || "Not provided"}</p>
-          <p>Contact: {data.student.user.profile?.contact_number || "Not provided"}</p>
-          <p>Address: {data.student.user.profile?.address || "Not provided"}</p>
-          {data.student.user.profile?.bio && <p>{data.student.user.profile.bio}</p>}
-          <h3 className="mt-6 font-semibold">Enrollment and placement history</h3>
-          {data.enrollments.map((record) => (
-            <section key={record.id} className="my-3 rounded-lg border p-4">
-              <h4 className="font-semibold">
-                {record.program_term.program.code} · {record.program_term.academic_term.name}
-              </h4>
-              <p>
-                Year {record.year_level} · {record.status} · {record.required_minutes / 60} required
-                OJT hours
-              </p>
-              <p>Enrolled: {record.enrolled_on?.slice(0, 10) || "Not recorded"}</p>
-              {record.placements.length === 0 ? (
-                <p className="mt-2">Not Placed · Not assigned</p>
-              ) : (
-                record.placements.map((placement) => (
-                  <div key={placement.id} className="mt-3 border-t pt-2">
-                    <p>
-                      {placement.host_establishment.name} · {placement.status}
-                    </p>
-                    <p>{placement.opportunity?.title || "No opportunity recorded"}</p>
-                    <p>
-                      {placement.starts_on?.slice(0, 10)} —{" "}
-                      {placement.ends_on?.slice(0, 10) || "No end date"}
-                    </p>
+        <div className="space-y-4">
+          <section className="grid gap-3 rounded-lg border border-border p-3 sm:grid-cols-2">
+            <Line icon={Mail} label="E-mail">
+              {data.student.user.email || "Not provided"}
+            </Line>
+            <Line icon={Phone} label="Contact number">
+              {displayPhone(profile?.contact_number) || "Not provided"}
+            </Line>
+            <Line icon={MapPin} label="Address">
+              {profile?.address || "Not provided"}
+            </Line>
+            <Line icon={UserRound} label="Account">
+              {data.student.user.status === "pending"
+                ? "Not activated yet (has not set a password)"
+                : data.student.user.status === "disabled"
+                  ? "Disabled"
+                  : "Active"}
+            </Line>
+            <Line icon={Building2} label="Preferred places">
+              {profile?.preferred_cities?.length
+                ? profile.preferred_cities.join(", ")
+                : profile?.preferred_internship_location || "No preference"}
+              {" · "}
+              {profile?.preferred_distance_km
+                ? `within ${profile.preferred_distance_km} km`
+                : "any distance"}
+            </Line>
+            <Line icon={FileCheck2} label="Skills">
+              {data.student.skills?.length ? data.student.skills.join(", ") : "None recorded yet"}
+            </Line>
+          </section>
+
+          <h3 className="text-sm font-semibold">Semesters</h3>
+          {data.enrollments.map((record) => {
+            const required = record.required_minutes / 60;
+            const reqs = record.requirements ?? [];
+            const approved = reqs.filter((r) => r.status === "approved").length;
+            return (
+              <section key={record.id} className="rounded-lg border border-border">
+                <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-3 py-2">
+                  <p className="font-semibold">
+                    {record.program_term.program.code} ·{" "}
+                    {record.term_label ?? termName(record.program_term.academic_term)}
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {record.term_outcome === "moved" && <Pill tone="muted">Moved</Pill>}
+                    {record.term_outcome === "not_continuing" && (
+                      <Pill tone="muted">Not continuing</Pill>
+                    )}
+                    {record.status === "withdrawn" && <Pill tone="muted">Withdrawn</Pill>}
+                    <span className="text-xs text-muted-foreground">
+                      Year {record.year_level} · {required} hours required · enrolled{" "}
+                      {day(record.enrolled_on)}
+                    </span>
                   </div>
-                ))
-              )}
-            </section>
-          ))}
-        </>
+                </header>
+                <div className="space-y-3 px-3 py-3">
+                  {record.term_outcome === "moved" && record.moved_to_term && (
+                    <p className="text-xs text-muted-foreground">
+                      Moved to {record.moved_to_term}.
+                    </p>
+                  )}
+                  {record.moved_from_term && (
+                    <p className="text-xs text-muted-foreground">
+                      Moved here from {record.moved_from_term}.
+                    </p>
+                  )}
+                  {record.term_outcome === "not_continuing" && (
+                    <p className="text-xs text-muted-foreground">
+                      Reason: {record.term_outcome_reason}
+                    </p>
+                  )}
+
+                  <div>
+                    <p className="mb-1 text-xs font-semibold text-muted-foreground">
+                      Requirements: {approved} of {reqs.length} done
+                    </p>
+                    <ul className="grid gap-1 sm:grid-cols-2">
+                      {reqs.map((r) => (
+                        <li
+                          key={r.name}
+                          className="flex items-center justify-between gap-2 rounded-md bg-muted/30 px-2 py-1 text-xs"
+                        >
+                          <span className="truncate">{r.name}</span>
+                          <Pill tone={REQ[r.status].tone}>{REQ[r.status].label}</Pill>
+                        </li>
+                      ))}
+                    </ul>
+                    {record.endorsement && (
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Endorsement letter received {day(record.endorsement.received_on)}
+                        {record.endorsement.company ? ` (${record.endorsement.company})` : ""}.
+                      </p>
+                    )}
+                  </div>
+
+                  {record.placements.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                      No internship in this semester (not placed).
+                    </p>
+                  ) : (
+                    record.placements.map((placement) => {
+                      const state = PLACEMENT[placement.status] ?? {
+                        label: placement.status,
+                        tone: "muted" as Tone,
+                      };
+                      const done = placement.hours_done ?? 0;
+                      const percent = required
+                        ? Math.min(100, Math.round((done / required) * 100))
+                        : 0;
+                      return (
+                        <div key={placement.id} className="rounded-md border border-border p-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="font-medium">{placement.host_establishment.name}</p>
+                            <Pill tone={state.tone}>{state.label}</Pill>
+                          </div>
+                          <p className="text-xs text-muted-foreground">
+                            {placement.opportunity?.title || "No opportunity recorded"}
+                            {placement.supervisor_name
+                              ? ` · Supervisor: ${placement.supervisor_name}`
+                              : ""}
+                          </p>
+                          <p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+                            <CalendarDays size={13} aria-hidden="true" />
+                            {day(placement.starts_on)} – {day(placement.ends_on)}
+                          </p>
+                          <div className="mt-2">
+                            <div className="flex justify-between text-xs">
+                              <span>Hours</span>
+                              <span className="tabular-nums">
+                                {done} of {required}
+                              </span>
+                            </div>
+                            <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
+                              <div
+                                className="h-full rounded-full bg-brand"
+                                style={{ width: `${percent}%` }}
+                              />
+                            </div>
+                          </div>
+                          <p className="mt-2 text-xs text-muted-foreground">
+                            Supervisor's evaluation:{" "}
+                            {placement.supervisor_evaluated ? "submitted" : "not yet"} · Intern's
+                            evaluation of the company:{" "}
+                            {placement.intern_evaluated ? "submitted" : "not yet"}
+                          </p>
+                          {placement.closure_reason && (
+                            <p className="mt-1 text-xs text-muted-foreground">
+                              Why it ended: {placement.closure_reason}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </section>
+            );
+          })}
+        </div>
       )}
     </ViewModal>
   );

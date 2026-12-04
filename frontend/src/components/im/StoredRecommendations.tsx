@@ -1,3 +1,4 @@
+import { Paged } from "./Paged";
 import { useEffect, useState } from "react";
 import { api, mutate } from "@/lib/api";
 import { Button, Card, Field, Pill, ViewModal, formatSimilarity } from "./ui";
@@ -23,6 +24,8 @@ type Recommendation = {
     model_name?: string;
     model_version?: string;
     competencies?: Skill[];
+    past_results?: { rating: number; count: number } | null;
+    qualifications?: string | null;
   };
 };
 type Available = {
@@ -30,6 +33,8 @@ type Available = {
   eligibility: { capacity_remaining: number; moa_expires_on: string };
 };
 type Sort = "Highest similarity" | "Nearest" | "Most slots";
+type Freshness = { state: "current" | "outdated" | "missing" | "no_skills"; reasons: string[] };
+type RecommendationList = { data: Recommendation[]; freshness?: Freshness; why_empty?: string[] };
 
 export function StoredRecommendations({ enrollmentId }: { enrollmentId: number }) {
   const [items, setItems] = useState<Recommendation[] | null>(null);
@@ -40,19 +45,23 @@ export function StoredRecommendations({ enrollmentId }: { enrollmentId: number }
   const [revision, setRevision] = useState(0);
   const [filter, setFilter] = useState<Sort>("Highest similarity");
   const [details, setDetails] = useState<Recommendation | null>(null);
+  const [freshness, setFreshness] = useState<Freshness | null>(null);
+  const [whyEmpty, setWhyEmpty] = useState<string[]>([]);
   useEffect(() => {
     let active = true;
     setLoading(true);
     setError("");
     setDetails(null);
     Promise.all([
-      api<{ data: Recommendation[] }>("/enrollments/" + enrollmentId + "/recommendations"),
+      api<RecommendationList>("/enrollments/" + enrollmentId + "/recommendations"),
       api<{ data: number[] }>("/enrollments/" + enrollmentId + "/interests"),
       api<{ data: Available[] }>("/enrollments/" + enrollmentId + "/opportunities"),
     ])
       .then(([recommendations, interests, opportunities]) => {
         if (active) {
           setItems(recommendations.data);
+          setFreshness(recommendations.freshness ?? null);
+          setWhyEmpty(recommendations.why_empty ?? []);
           setInterested(interests.data);
           setAvailable(opportunities.data);
         }
@@ -105,6 +114,8 @@ export function StoredRecommendations({ enrollmentId }: { enrollmentId: number }
     setItems(recommendations.data);
     setAvailable(opportunities.data);
     setDetails(null);
+    // Read the list again for its freshness and any "why is it empty" note.
+    setRevision((value) => value + 1);
   }
   return (
     <div className="space-y-5">
@@ -164,14 +175,47 @@ export function StoredRecommendations({ enrollmentId }: { enrollmentId: number }
                 : "Showing the nearest recorded locations first. Matches without coordinates appear last."}
         </p>
       )}
+      {!loading && freshness?.state === "outdated" && (
+        <div className="rounded-xl border border-warn/40 bg-warn-soft px-4 py-3 text-sm text-warn">
+          <p className="font-semibold">
+            Your list is out of date. Refresh recommendations to update it.
+          </p>
+          <ul className="mt-1 list-disc pl-5">
+            {freshness.reasons.map((reason) => (
+              <li key={reason}>{reason}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {!loading && freshness?.state === "no_skills" && (
+        <div className="rounded-xl border border-info/40 bg-info-soft px-4 py-3 text-sm text-info">
+          <p className="font-semibold">Add your skills first.</p>
+          <p className="mt-1">
+            Recommendations compare your skills with each internship, so they cannot be made without
+            them.{" "}
+            <a className="font-semibold underline" href="/student/competencies">
+              Go to Competencies
+            </a>
+          </p>
+        </div>
+      )}
       {!loading && items && sorted.length === 0 && (
         <Card>
           <h2 className="font-semibold">No available recommendations yet</h2>
           <p className="mt-2 text-sm text-muted-foreground">
             {items.length
               ? "Previously recommended opportunities no longer meet current eligibility. Refresh recommendations to check again."
-              : "Complete your competencies, then generate recommendations. Only opportunities with a valid agreement and available program capacity qualify."}
+              : freshness?.state === "missing"
+                ? "You have not generated recommendations yet. Click Generate recommendations."
+                : "Complete your competencies, then generate recommendations. Only opportunities with a valid agreement and available program capacity qualify."}
           </p>
+          {whyEmpty.length > 0 && (
+            <ul className="mt-2 list-disc pl-5 text-sm">
+              {whyEmpty.map((reason) => (
+                <li key={reason}>{reason}</li>
+              ))}
+            </ul>
+          )}
           <div className="mt-4 flex flex-wrap gap-4 text-sm font-semibold text-brand">
             <a className="underline" href="/student/competencies">
               Review competencies
@@ -183,109 +227,144 @@ export function StoredRecommendations({ enrollmentId }: { enrollmentId: number }
         </Card>
       )}
       {!loading && (
-        <div className="grid gap-5 xl:grid-cols-2">
-          {sorted.map((item) => {
-            const skills = item.snapshot.competencies;
-            const recorded = skills?.filter((skill) => skill.level !== null) ?? [];
-            const average = recorded.length
-              ? recorded.reduce((sum, skill) => sum + (skill.level ?? 0), 0) / recorded.length
-              : null;
-            const eligible = availability.get(item.opportunity_id)!;
-            const sent = interested.includes(item.opportunity_id);
-            return (
-              <Card key={item.id} className="flex flex-col p-6">
-                <div className="flex items-start justify-between gap-4">
-                  <div className="min-w-0">
-                    <h3 className="text-xl font-semibold">
-                      {item.snapshot.host_name ?? "Opportunity " + item.opportunity_id}
-                    </h3>
-                    <p className="mt-1 text-sm text-muted-foreground">
-                      {item.snapshot.opportunity_title}
-                      {item.snapshot.city ? " · " + item.snapshot.city : ""}
-                    </p>
-                  </div>
-                  <span className="shrink-0">
-                    <Pill tone="muted">
-                      Rank {item.rank} · <SimilarityScoreLabel />{" "}
-                      {formatSimilarity(item.similarity_score)}
-                    </Pill>
-                  </span>
-                </div>
-                <div className="mt-5 flex flex-wrap gap-2">
-                  {skills?.map((skill) => (
-                    <Pill key={skill.name} tone={skill.level === null ? "muted" : "success"}>
-                      {skill.name} · {skill.level === null ? "Not assessed" : skill.level + "%"}
-                    </Pill>
-                  ))}
-                </div>
-                <p className="mt-3 text-xs text-muted-foreground">
-                  {skills?.length
-                    ? recorded.length +
-                      " of " +
-                      skills.length +
-                      " listed skills assessed" +
-                      (average === null ? "" : " · " + average.toFixed(0) + "% average proficiency")
-                    : skills
-                      ? "No structured competency requirements listed."
-                      : "Skill breakdown was not retained in this older recommendation. Refresh to include it."}
-                </p>
-                <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-3">
-                  <Field
-                    label="Straight-line distance"
-                    value={
-                      item.distance_km === null
-                        ? "Not recorded"
-                        : item.distance_km.toFixed(2) + " km"
-                    }
-                  />
-                  <Field label="MOA valid through" value={eligible.moa_expires_on} />
-                  <Field
-                    label="Available program slots"
-                    value={String(eligible.capacity_remaining)}
-                  />
-                </div>
-                <div className="mt-auto pt-6">
-                  <div className="flex flex-wrap items-center gap-3">
-                    {sent ? (
+        <Paged items={sorted} noun="recommendations" perPage={6}>
+          {(shown) => (
+            <div className="grid gap-5 xl:grid-cols-2">
+              {shown.map((item) => {
+                const skills = item.snapshot.competencies;
+                const recorded = skills?.filter((skill) => skill.level !== null) ?? [];
+                const average = recorded.length
+                  ? recorded.reduce((sum, skill) => sum + (skill.level ?? 0), 0) / recorded.length
+                  : null;
+                const eligible = availability.get(item.opportunity_id)!;
+                const sent = interested.includes(item.opportunity_id);
+                return (
+                  <Card key={item.id} className="flex flex-col p-6">
+                    <div className="flex items-start justify-between gap-4">
+                      <div className="min-w-0">
+                        <h3 className="text-xl font-semibold">
+                          {item.snapshot.host_name ?? "Opportunity " + item.opportunity_id}
+                        </h3>
+                        <p className="mt-1 text-sm text-muted-foreground">
+                          {item.snapshot.opportunity_title}
+                          {item.snapshot.city ? " · " + item.snapshot.city : ""}
+                        </p>
+                        {item.snapshot.past_results ? (
+                          <p className="mt-1 text-sm">
+                            Past internship results here:{" "}
+                            <span className="font-semibold">
+                              {item.snapshot.past_results.rating.toFixed(2)} of 5
+                            </span>{" "}
+                            <span className="text-muted-foreground">
+                              ({item.snapshot.past_results.count}{" "}
+                              {item.snapshot.past_results.count === 1
+                                ? "evaluation"
+                                : "evaluations"}
+                              )
+                            </span>
+                          </p>
+                        ) : null}
+                      </div>
+                      <span className="shrink-0">
+                        <Pill tone="muted">
+                          Rank {item.rank} · <SimilarityScoreLabel />{" "}
+                          {formatSimilarity(item.similarity_score)}
+                        </Pill>
+                      </span>
+                    </div>
+                    {/* Why this match: which listed skills you have and which you do not (the ranking is unchanged). */}
+                    {skills?.length ? (
                       <>
-                        <Pill tone="success">Interest sent</Pill>
-                        <ConfirmButton
-                          variant="ghost"
-                          title={`Withdraw interest in ${item.snapshot.opportunity_title ?? "this opportunity"}?`}
-                          description="Your coordinator will no longer see your interest in this opportunity. You can express interest again while it is available."
-                          confirmLabel="Withdraw interest"
-                          tone="danger"
-                          success="Interest withdrawn"
-                          onConfirm={() => interest(item, false)}
-                        >
-                          Withdraw interest
-                        </ConfirmButton>
+                        <p className="mt-5 text-sm font-semibold">
+                          Matches {recorded.length} of {skills.length} skills
+                        </p>
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          {skills.map((skill) => (
+                            <Pill
+                              key={skill.name}
+                              tone={skill.level === null ? "muted" : "success"}
+                            >
+                              {skill.level === null
+                                ? `${skill.name} · you do not have it yet`
+                                : skill.name}
+                            </Pill>
+                          ))}
+                        </div>
+                        {average !== null && (
+                          <p className="mt-2 text-xs text-muted-foreground">
+                            Your average level on the matching skills: {average.toFixed(0)}%
+                          </p>
+                        )}
                       </>
                     ) : (
-                      <ConfirmButton
-                        variant="primary"
-                        title={`Express interest in ${item.snapshot.opportunity_title ?? "this opportunity"}?`}
-                        description="Your coordinator sees your interest when reviewing placements. It does not reserve a slot or approve a placement."
-                        confirmLabel="Express interest"
-                        success="Interest saved"
-                        onConfirm={() => interest(item, true)}
-                      >
-                        Express interest
-                      </ConfirmButton>
+                      <p className="mt-5 text-xs text-muted-foreground">
+                        {skills
+                          ? "This company listed no required skills, so the match uses the internship's title, description and tasks."
+                          : "The skill breakdown was not kept in this older list. Refresh recommendations to include it."}
+                      </p>
                     )}
-                    <Button variant="outline" onClick={() => setDetails(item)}>
-                      View details
-                    </Button>
-                  </div>
-                  <p className="mt-4 text-xs text-muted-foreground">
-                    Match generated {new Date(item.generated_at).toLocaleString()}. Availability
-                    checked on page load; approval rechecks eligibility.
-                  </p>
-                </div>
-              </Card>
-            );
-          })}
-        </div>
+                    <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-3">
+                      <Field
+                        label="Straight-line distance"
+                        value={
+                          item.distance_km === null
+                            ? "Not recorded"
+                            : item.distance_km.toFixed(2) + " km"
+                        }
+                      />
+                      <Field
+                        label="Memorandum of Agreement valid through"
+                        value={eligible.moa_expires_on}
+                      />
+                      <Field
+                        label="Available program slots"
+                        value={String(eligible.capacity_remaining)}
+                      />
+                    </div>
+                    <div className="mt-auto pt-6">
+                      <div className="flex flex-wrap items-center gap-3">
+                        {sent ? (
+                          <>
+                            <Pill tone="success">Interest sent</Pill>
+                            <ConfirmButton
+                              variant="ghost"
+                              title={`Withdraw interest in ${item.snapshot.opportunity_title ?? "this opportunity"}?`}
+                              description="Your coordinator will no longer see your interest in this opportunity. You can express interest again while it is available."
+                              confirmLabel="Withdraw interest"
+                              tone="danger"
+                              success="Interest withdrawn"
+                              onConfirm={() => interest(item, false)}
+                            >
+                              Withdraw interest
+                            </ConfirmButton>
+                          </>
+                        ) : (
+                          <ConfirmButton
+                            variant="primary"
+                            title={`Express interest in ${item.snapshot.opportunity_title ?? "this opportunity"}?`}
+                            description="Your coordinator sees your interest when reviewing placements. It does not reserve a slot or approve a placement."
+                            confirmLabel="Express interest"
+                            success="Interest saved"
+                            onConfirm={() => interest(item, true)}
+                          >
+                            Express interest
+                          </ConfirmButton>
+                        )}
+                        <Button variant="outline" onClick={() => setDetails(item)}>
+                          View details
+                        </Button>
+                      </div>
+                      <p className="mt-4 text-xs text-muted-foreground">
+                        Match generated {new Date(item.generated_at).toLocaleString()}. Availability
+                        checked on page load; approval rechecks eligibility.
+                      </p>
+                    </div>
+                  </Card>
+                );
+              })}
+            </div>
+          )}
+        </Paged>
       )}
       {details && <RecommendationDetails item={details} onClose={() => setDetails(null)} />}
     </div>
@@ -309,16 +388,25 @@ function RecommendationDetails({ item, onClose }: { item: Recommendation; onClos
       <p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">
         {item.snapshot.tasks || "No tasks recorded."}
       </p>
+      {item.snapshot.qualifications ? (
+        <>
+          <h3 className="mt-5 font-semibold">Company qualifications</h3>
+          <p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">
+            {item.snapshot.qualifications}
+          </p>
+        </>
+      ) : null}
       <div className="mt-5 rounded-lg bg-muted p-4 text-sm">
         <h3 className="font-semibold">How this recommendation was ranked</h3>
         <p className="mt-2 text-muted-foreground">
           Competency similarity determines rank; ties use straight-line distance. Program
-          eligibility, valid MOA and capacity are checked before generation. Expressing interest
-          does not reserve a slot or approve placement.
+          eligibility, valid Memorandum of Agreement and capacity are checked before generation.
+          Expressing interest does not reserve a slot or approve placement.
         </p>
         <p className="mt-2 text-muted-foreground">
-          At generation: rank {item.rank}, {item.capacity_at_time} available program slots, MOA{" "}
-          {item.moa_status_at_time}. These saved facts may differ from current availability.
+          At generation: rank {item.rank}, {item.capacity_at_time} available program slots,
+          Memorandum of Agreement {item.moa_status_at_time}. These saved facts may differ from
+          current availability.
         </p>
       </div>
     </ViewModal>

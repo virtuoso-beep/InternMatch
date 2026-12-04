@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Enums\Role;
+use App\Models\EvaluationRubric;
 use App\Models\Program;
 use App\Models\User;
 use App\Services\EvaluationRubricConfiguration;
@@ -63,6 +64,12 @@ class ConfigureSpecRubrics extends Command
             $program = Program::where('code', $code)->first();
             if (! $program) {
                 $this->warn("$code: program not found, skipped.");
+
+                continue;
+            }
+            if ($program->evaluationRubric?->code === EvaluationRubric::STUDENT_FORM) {
+                // The official UM form (F-13050-010) is never replaced by the spec rubric.
+                $this->line("$code: uses the official UM form, skipped.");
 
                 continue;
             }

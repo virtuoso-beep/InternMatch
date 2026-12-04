@@ -9,6 +9,8 @@ export const getRouter = () => {
     routeTree,
     context: { queryClient },
     scrollRestoration: true,
+    // Hovering a link loads that page's code first, so clicking it opens at once.
+    defaultPreload: "intent",
     defaultPreloadStaleTime: 0,
   });
 

@@ -52,6 +52,7 @@ class ProfileController extends Controller
         $data = $request->validated();
         $user = DB::transaction(function () use ($request, $data): User {
             $user = User::query()->lockForUpdate()->findOrFail($request->user()->id);
+            $previousNumber = $user->profile?->contact_number;
             if (array_key_exists('name', $data)) {
                 $user->update(['name' => $data['name']]);
             }
@@ -60,6 +61,10 @@ class ProfileController extends Controller
                 $user->profile()->updateOrCreate([], $profile);
             }
             Audit::record($user, 'profile.updated', $user, ['fields' => array_keys($data)]);
+            if (array_key_exists('contact_number', $data) && $data['contact_number'] !== $previousNumber) {
+                // The numbers themselves are personal data, so only the fact of the change is logged.
+                Audit::record($user, 'profile.contact_number_changed', $user, ['had_number' => $previousNumber !== null, 'has_number' => $data['contact_number'] !== null]);
+            }
 
             return $user;
         });

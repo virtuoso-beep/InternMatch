@@ -6,7 +6,7 @@ FROM php:8.4-cli AS development
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 
 RUN apt-get update \
-	&& apt-get install -y --no-install-recommends libzip-dev libicu-dev libpng-dev unzip \
+	&& apt-get install -y --no-install-recommends libzip-dev libicu-dev libpng-dev unzip tesseract-ocr tesseract-ocr-eng poppler-utils \
 	&& docker-php-ext-install pdo_mysql zip intl gd \
 	&& rm -rf /var/lib/apt/lists/*
 
@@ -27,7 +27,7 @@ FROM php:8.4-apache AS production
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 
 RUN apt-get update \
-	&& apt-get install -y --no-install-recommends libzip-dev libicu-dev libpng-dev unzip \
+	&& apt-get install -y --no-install-recommends libzip-dev libicu-dev libpng-dev unzip tesseract-ocr tesseract-ocr-eng poppler-utils \
 	&& docker-php-ext-install pdo_mysql zip intl gd opcache \
 	&& rm -rf /var/lib/apt/lists/* \
 	&& a2enmod rewrite headers \

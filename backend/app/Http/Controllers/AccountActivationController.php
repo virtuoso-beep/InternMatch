@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Enums\Role;
 use App\Models\User;
 use App\Services\AccountActivation;
+use App\Services\HostAccess;
 use App\Services\StudentAccess;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rules\Password;
@@ -18,7 +19,10 @@ class AccountActivationController extends Controller
         $actor = $request->user();
         $allowed = $actor->role === Role::Admin
             || ($actor->role === Role::Coordinator && $user->role === Role::Student
-                && StudentAccess::enrollments($actor)->whereHas('student', fn ($query) => $query->where('user_id', $user->id))->exists());
+                && StudentAccess::enrollments($actor)->whereHas('student', fn ($query) => $query->where('user_id', $user->id))->exists())
+            // A supervisor of one of the coordinator's companies (added from the company page).
+            || ($actor->role === Role::Coordinator && $user->role === Role::Supervisor
+                && HostAccess::query($actor)->whereHas('supervisors', fn ($query) => $query->whereKey($user->id))->exists());
         abort_unless($allowed, 403);
         AccountActivation::issue($actor, $user);
 

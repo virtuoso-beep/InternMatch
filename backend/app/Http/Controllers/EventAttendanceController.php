@@ -21,7 +21,7 @@ class EventAttendanceController extends Controller
         Gate::authorize('submitRequirements', $student);
         $data = $request->validate([
             'requirement_id' => ['required', 'integer'],
-            'attended_on' => ['required', 'date_format:Y-m-d', 'before_or_equal:today'],
+            'attended_on' => ['required', 'date_format:Y-m-d', 'before_or_equal:'.now(config('internmatch.timezone', 'Asia/Manila'))->toDateString()],
         ]);
         $attendance = DB::transaction(function () use ($request, $student, $data) {
             $student = StudentEnrollment::whereKey($student->id)->lockForUpdate()->firstOrFail();

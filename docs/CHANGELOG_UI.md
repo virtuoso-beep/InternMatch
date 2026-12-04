@@ -261,6 +261,174 @@ Follows spec §9 and Development Guide Phase 9; replaces the earlier F1 0.70 ran
 - **Wording:** no technical terms on normal screens. Admin card "Recommendation learning"; ranking line "Ranked by skills match and distance" (or "... and past coordinator judgments"); similarity score with a plain help tip; student page intro; landing page matching section in plain words. "Synthetic" reads "test data" on all screens and exports (reports saved earlier are relabelled when shown or exported; stored content is unchanged). Monitoring "thresholds" read "alert levels".
 - **Live check (local):** real judgments 1 suitable, 0 not suitable, so "not enough judgments". A practice run on 30/30 test labels was evaluated (17 students) and not installed: model F1 0.765 was not better than similarity alone (0.787).
 
+## Reviewing requirements with a preview (2026-11-25)
+
+- **Review dialog** (click a document status on Requirements tracking): extra-large dialog with the file **previewed on the left** and status, revisions and actions on the right, so coordinators no longer download files to check them. PDF and images show as they are (`?inline=1` on the existing document link, PDF/PNG/JPEG only, same access check). Word (.docx) files show **as they look** (pages, fonts, tables, pictures) with the `docx-preview` library (0.4.1, pinned, loaded only when a Word file is opened; approved 2026-11-25). If a file cannot be drawn, its text is shown instead (`?preview=text`, read from the file's XML on the server). Download stays available. Other types: Download only.
+- **Actions in one place:** Approve in one click; Return for correction with the reason typed in the dialog (required); "Mark as under review" for a long check. After a decision the dialog **stays on the document** and shows the new status and a confirmation; it moves on only when the coordinator clicks "Next to review (N waiting)" (highlighted after a decision). Earlier revisions can be previewed from the list.
+- **Endorsement letter from the Requirements page:** the student's "Endorsement Letter" cell now offers "Upload endorsement letter for <company>" (the same form as on the host's page, everyone placed there pre-checked). Students without an approved placement are told to wait for it.
+- Tests: inline PDF, Word text preview and access checks in `RequirementWorkflowTest`.
+
+## Coordinator Requirements page: one row per student (2026-11-25)
+
+The page stacked one large card per student with every document and its buttons (about 700 px per student, two screens for a single student). Now:
+
+- **One table, one row per student:** a column per requirement, each cell a plain status (Approved, To review, Missing, Returned, Completed, Not yet submitted), plus "Done: 3 of 6". Clicking a status opens a dialog with the revisions, the file, and Start review, Approve or Return for correction (event attendance is confirmed there too; the endorsement letter cell explains it is uploaded on the host's page). The table updates after each action.
+- **Filters:** All, Needs review, Missing, Complete, with counts for the page; the student search and test-data switch stay.
+- **Summary:** the four totals in one strip; the per-document breakdown folds away in two columns.
+- **Requirement list** ("Manage requirement list", top right; also the admin's Academic Setup card): opens on the list itself for the current program and term (shown by name, not code). One row per requirement with what it is (document the student uploads, document the coordinator uploads for the group, or event), **When** (Before deployment, Before completion, Optional) and its due or event date, with Edit and Remove. **Add requirement** offers only requirements not on the list yet, with one "When is it needed?" choice instead of two checkboxes and an optional due date (event date for events). Remove is refused once any student has submitted or attended it ("Make it optional instead"), so no file is lost (new `DELETE program-terms/{id}/requirements/{id}`, audited, tested). The tracking table reloads after a change.
+- One student fits on one screen (900 px instead of 1,821 px); 20 students take about 2,100 px instead of about 14,000 px.
+
+## Endorsement letters uploaded once per group (2026-11-25)
+
+One endorsement letter covers every student placed at a company, so students no longer upload it.
+
+- **Coordinator** (Host Establishments, each host): an "Endorsements" section. "Upload endorsement letter" opens a form with the term (current term first), the received letter (PDF, JPG or PNG), received by, received date and the students with approved or active placements there for that term, all checked; any can be unchecked. Each letter is listed with term, number of students and received date, with View, Edit and Delete (each in a dialog). Coordinators only see their own programs' letters (coordinator_program rows of coordinator accounts; a dean is never treated as a coordinator).
+- **Student** (Requirements): "Endorsement Letter" has no Upload button. "Not yet submitted" until a letter covers the student; then "Completed" with the received date and "View" to open the letter. A file a student uploaded earlier is kept but no longer decides the status; new uploads for it are refused.
+- **Coordinator requirement tracking:** the same rule in each student's list and in the compliance totals.
+- **Dean** (Host Establishments): her programs' letters, read-only, with the file.
+- **Host supervisor** (Company Profile): which students were endorsed to their hosts; no file.
+- **Requirements split:** the imported BSA row "Resume; Application Letter; Institutional Requirmeents" is now three requirements ("Resume", "Application Letter", "Institutional Requirements"), each with its own status and upload, in the program template and the term list (same settings). The combined type is kept inactive; nobody had submitted against it. The accountancy importer now splits such rows too.
+- Schema (additive): `requirement_types.coordinator_provided`, `endorsements`, `endorsement_student`. Test data is never listed. Tests: `EndorsementTest` (6).
+
+## Location preferences, proposed places and interests (2026-11-24)
+
+- **Location preferences** (student profile): "How far can you travel from home?" (anywhere, 5, 10 or 20 km) and up to three preferred places, chosen from the cities where the student's program has active host establishments. Stored in two additive columns (`user_profiles.preferred_distance_km`, `preferred_cities`); an earlier free-text answer is kept and shown until places are chosen. Coordinators see both in the student's profile and history.
+- **Opportunities filters** (student): Distance and Place, preset from the profile and changeable on the page. Internships whose distance is unknown are counted and explained when a distance limit is on. Recommendations are unchanged.
+- **Propose a place** (student, My Internship): a company not yet in InternMatch, with address, contact, the work, how it was found and an optional document (PDF/JPG/PNG, private). Up to 3 waiting at a time; not once the student already has a placement. New table `internship_place_proposals` (additive).
+- **Review** (coordinator, top of Pending Approvals): approve, ask for more information or decline with a reason; the student is notified and can add information and send it again, or withdraw. Approval does not place the student: progress is read from the real records (host establishment added, valid agreement covering the program, an eligible slot, then the placement), and the screen says the next step. "Add host establishment" creates the host from the proposal with the coordinator-confirmed number of interns (an existing host with the same name must be linked instead).
+- **Students' interest** (coordinator, same page): which students marked interest in which eligible opportunities; previously stored but not shown anywhere.
+- Tests: `PlaceProposalTest` (5) and `ProfileTest` additions.
+
+## Windows close with the X only (2026-11-27)
+
+| File | Change |
+|---|---|
+| `ui.tsx` (`ViewModal`), `AccountRegistry.tsx`, `AllocationWorkspace.tsx`, `ExcelImportButton.tsx`, `ImportHistory.tsx`, `RecommendationBatch.tsx` | The footer "Close" button is removed from every window; windows close with the X at the top (view-only windows also with a click outside). A window shows a footer only for real actions (Approve, Export results, Save, Cancel on forms). |
+
+## Smooth sidebar, instant tabs (2026-11-27)
+
+| File | Change |
+|---|---|
+| `frontend/src/components/im/AppShell.tsx` | Sidebar collapse and expand are smooth: width, background colour and the page padding move together on one 0.3 s ease-in-out curve; labels, group headings and the logo name fade instead of disappearing; the icons never move (measured: first icon stays at the same x while the width goes 255 to 72 px); the collapse arrow turns instead of being swapped. Link highlights fade (0.2 s). |
+| `frontend/src/lib/listQuery.ts` (new), `RequirementWorkspace.tsx` | Requirements tabs: after the first answer the other tabs are loaded quietly in the background and every answer is remembered, so a tab you click shows its rows at once (about 0.15 s instead of 0.35 to 0.9 s) and then refreshes. While a new answer is on its way the table dims slightly instead of looking stuck; only the newest answer is ever shown, so fast clicking cannot mix tabs and rows. A review or upload clears the remembered answers. |
+
+## Nothing moves when you click (2026-11-27)
+
+| File | Change |
+|---|---|
+| List pages (`AccountRegistry`, `AuditLog`, `CoordinatorMonitoring`, `CoordinatorRecords`, `HostWorkspace`, `MoaWorkspace`, `MonitoringWorkspace`, `NotificationList`, `ReportWorkspace`) | Results are no longer cleared while new ones load: the current list stays on screen and is replaced in place, so changing a tab, a filter, the search or the page never makes the boxes and toolbars jump. |
+| `RequirementWorkspace.tsx`, `RequirementCompliance.tsx`, `CoordinatorRecords.tsx` (Student Profiles), `CoordinatorMonitoring.tsx` | The summary boxes and the toolbar are drawn immediately (boxes show "-" until the numbers arrive); only the list area fills in, so nothing is pushed down on first load. |
+| Toolbars | The "Clear" button is small, so it does not make the toolbar row taller when it appears. Measured on the real pages: clicking tabs on Requirements, Student Profiles and Agreements moves the header, boxes, toolbar and table by 0 pixels. |
+| `NotificationController.php`, `NotificationList.tsx` | Notifications uses the shared layout: All / Unread / Read with counts, search and type over the whole inbox, mark-all-read and refresh in the header. Test in `ListFiltersCoverAllRecordsTest`. |
+
+## One page layout for every list (2026-11-27)
+
+| File | Change |
+|---|---|
+| `ui.tsx` (`ListToolbar`, `ListPager`, smaller `FilterTabs`), `formUtils.ts` (`selectClass`) | One layout for every list page: action buttons top right in the header (refresh as an icon); a compact toolbar with the filter tabs and the search box on the first row and extra filters (dropdowns, "Include test data", "Show archived") on the second row; the list; then one pager ("Showing 1-20 of 101 students", Previous, Page 1 of 6, Next). Tabs with nothing in them cannot be chosen, and an empty result is one short line inside the list (never a large empty box, the filter bar always stays). |
+| Pages | Requirements, Recommendations, Pending Approvals, Student Profiles, Host Establishments, Agreements, Opportunities, Internship Progress, Evaluations, Accounts, Audit log, Reports, Notifications, student/supervisor monitoring lists and Import history all use it. |
+| `HostWorkspace.tsx`, `HostController.php` | Host Establishments is a list (page height about 2,250 px instead of 18,500); a company's details, program capacity and endorsement letters open in a window. Search and "Location recorded / missing" apply to every establishment, with counts. Supervisors keep their company profile page. |
+| `MoaWorkspace.tsx`, `MoaController.php` | Agreements is a list for every role with tabs Active / Expiring soon / Expired / Pending / No document (computed from the dates on the server, over every agreement), search and "Show archived"; details open in a window. |
+| `OpportunityWorkspace.tsx`, `OpportunityController.php` | Opportunities: tabs Published / Draft / Closed / Archived and search over every opportunity ("Search this page" and the archived checkbox removed). |
+| `ExcelImportButton.tsx`, `ImportHistory.tsx` | Import and Import history open in windows from the header instead of panels pushing the page down (the admin History tab still shows the list in place). |
+| Tests | `ListFiltersCoverAllRecordsTest` covers hosts, opportunities and agreements counts. |
+
+## "Missing" means the student's own documents; one filter bar everywhere (2026-11-27)
+
+| File | Change |
+|---|---|
+| `backend/app/Http/Controllers/RequirementTrackingController.php`, `RequirementWorkspace.tsx`, `RequirementCompliance.tsx` | **Fix:** "Missing" listed every student only because the endorsement letter (the coordinator's upload) was not there yet. Now "Missing" is the student's own documents missing or returned; a new "No endorsement letter" filter shows the letter on its own. The top boxes count the students' documents, with a separate "Endorsement letters x of y" box. Tests in `RequirementTrackingTest` and `EndorsementTest`. |
+| `frontend/src/components/im/ui.tsx` (`FilterTabs`) | One filter bar for every list: rounded tabs, each with the number of records across the whole list. Used on Requirements, Recommendations, Pending Approvals (placements and student readiness), the batch results window, Internship Progress, Evaluations and Accounts. |
+| `MonitoringController.php`, `CoordinatorMonitoring.tsx` | Internship Progress and Evaluations: search (student, program, company) and "Needs attention" / "No submitted evaluation" are applied on the server to every placement, with counts ("Search this page" removed). |
+| `AccountController.php`, `AccountRegistry.tsx` | Accounts: role and status tabs with counts over every account; "on this page" wording removed. |
+| `AuditController.php`, `AuditLog.tsx` | Audit log: search (person, action, record ID) and the action filter (with counts) apply to every record; "Export all matching" downloads every matching record (up to 5,000) instead of one page. |
+| Tests | `ListFiltersCoverAllRecordsTest` (Internship Progress, Accounts, Audit log). |
+
+## Counts and filters cover every record, not one page (2026-11-27)
+
+| File | Change |
+|---|---|
+| `backend/app/Http/Controllers/RequirementTrackingController.php`, `frontend/src/components/im/RequirementWorkspace.tsx` | Requirements "Show: All / Needs review / Missing / Complete": the counts are for every student in scope, and choosing one filters on the server and pages through all matching students ("Counts are for this page" removed). Same cell rules as the table. The data for the counts and the compliance summary is loaded once and shared, so the request stays within its query budget. Test in `RequirementTrackingTest`. |
+| `backend/app/Http/Controllers/RecommendationReviewController.php`, `frontend/src/components/im/CoordinatorRecords.tsx` | Recommendations: the All / Needs review / Reviewed counts, the tabs, the search (student, company, opportunity) and the program filter apply to every recommendation, not one page of 30. Test in `RecommendationReviewTest`. |
+
+## Delete batch runs, type a new requirement, sample documents (2026-11-27)
+
+| File | Change |
+|---|---|
+| `backend/app/Http/Controllers/RecommendationBatchReportController.php`, `routes/web.php`, `frontend/src/components/im/RecommendationBatch.tsx` | Batch history: "Delete" on each run, with a confirmation; the saved run report is removed for good (`DELETE /api/v1/recommendation-batch-reports/{id}`, own programs only, audited as `recommendation_batch.deleted`). The students' recommendations are not touched. Test in `RecommendationBatchReportTest`. |
+| `backend/app/Http/Controllers/RequirementController.php`, `frontend/src/components/im/RequirementWorkspace.tsx` | Add requirement: the list keeps every requirement and ends with "Other (type a new one)", which shows a name box and "A document students upload / An event students attend". The same name in other capitalisation or spacing reuses the existing requirement. Test in `RequirementWorkflowTest`. |
+| Data (2026-11-27, test data only) | After backup `20261126T221626Z-6aefdc7e`, 400 sample PDFs were added as **Submitted** for the 100 **test** BSA students of term 3 (Resume, Application Letter, Institutional Requirements = parent consent and waiver plus student pledge, Weekly Accomplishment Report), each with the student's own name, address, number and skills, drawn signatures, `example.com` e-mail addresses and a small "Sample document for InternMatch testing" footer. Submission notes say "Sample document for testing (test student)." Real students (for example Anne Dela Cruz) were not changed; the endorsement letter was not created. |
+
+## Faster "Regenerate batch" (2026-11-27)
+
+| File | Change |
+|---|---|
+| `backend/app/Http/Controllers/StudentPortalController.php`, `routes/web.php` | New `POST /api/v1/recommendations/batch` (coordinator, up to 25 students, throttle 30 a minute): generates for each student exactly as "Generate" does, one failure never stops the others, and returns the top match before and after. Test in `SemanticMatchingTest`. |
+| `frontend/src/components/im/RecommendationBatch.tsx` | The batch sends 10 students per request instead of one request per student with a 6.5-second wait between them (the old per-student limit of 10 a minute). About 101 students: from roughly 11 minutes of waiting to a few requests. Results and history are unchanged. |
+
+## Endorsement letter before placement, for many students; no scrollbars (2026-11-27)
+
+| File | Change |
+|---|---|
+| `backend/app/Services/Endorsements.php`, `EndorsementController.php` | **Order corrected: the endorsement letter comes before placement.** A letter can cover any enrolled student of the program and term who is not placed at another company (not only placed students), several at once. Options return the company name and, per student, "placed here" and "already has a letter here". Test data is still never offered. |
+| `backend/app/Services/PlacementReadiness.php` | The endorsement letter counts again before placement (the earlier exclusion is undone), and it is complete when an uploaded letter covers the student (it is not a student submission). The lookup only runs when the requirement exists, so the list's query budget is unchanged. Tests: `EndorsementTest` (unplaced students, several in one letter, students placed elsewhere refused), `CohortAllocationTest` (not ready without the letter, ready and placeable after it). |
+| `frontend/src/components/im/EndorsementWorkspace.tsx` | Letter window: choose the company first when opened without one; then term, file, received by and date; students with search, "Select all", and "Placed here" / "Has a letter here" tags; the button says how many students the letter covers. |
+| `frontend/src/components/im/RequirementWorkspace.tsx` | "Upload endorsement letter" button in the Requirements header (one letter, many students). The student's Endorsement Letter cell can upload before placement, with that student ticked. |
+| `frontend/src/components/im/AllocationWorkspace.tsx` | Texts follow the new order (the letter is part of "ready"); the after-approval endorsement prompts were removed. |
+| `frontend/src/styles.css` | Scrollbars hidden everywhere (requested); wheel, touch, keyboard and dragging still scroll. |
+| Fixes (2026-11-27) | Choosing a test company in the letter window showed "No query results for model [HostEstablishment] 22": the company list now offers only real, active companies, and the server answers a test company with a plain message. Every "not found" API answer now reads "This record was not found. It may have been removed, or it is not available to you." (`bootstrap/app.php`). A failed student load in the letter window shows the reason and "Choose another company" instead of "Loading students..." forever. Pre-ticked students who are not in the list are no longer counted or sent. With "Include test data" on, a test student's Endorsement Letter cell says letters are only for real students instead of offering an upload that cannot work. Test in `EndorsementTest`. |
+| Letter window follow-up | An empty student list now says why (test students in this term, students placed at another company, students only in a test term), from `not_listed` in the options. "Received by" offers one-click names: the company contact (filled in by default), the company's active supervisors and names on earlier letters; any name can still be typed. Tests in `EndorsementTest`. |
+
+## Placement window, automatic end date, academic check, proposals explained (2026-11-27)
+
+| File | Change |
+|---|---|
+| `frontend/src/components/im/AllocationWorkspace.tsx` | Placement window ("Place <student>"): the company is one card with Change (the long list only opens when changing); a company with one supervisor gets that supervisor picked automatically; picking the start date fills in the end date from the program's required hours (BSA 400, BSIT 486) at the daily limit (8, or the term's `max_daily_hours`), Monday to Friday, skipping `INTERNSHIP_HOLIDAYS`, and says how it was worked out; the reason became an optional note; rejecting is its own step with its own reason. After approval a message points to the endorsement letter, and approved rows have "Upload endorsement letter". "Academic review" renamed "Academic check" and spelled out (enrolled in the practicum course, passed the required subjects, right year level; "4th year student" only for BSIT); approving needs the three ticks, "Not allowed" needs a reason. "Waiting: Resume, ..." opens that student's documents. |
+| `frontend/src/components/im/RequirementWorkspace.tsx` | Opens with `?student=<name>` already searched; `&test=1` turns on Include test data for test students. |
+| `backend/app/Http/Controllers/AllocationController.php` | The list also returns the holiday list and whether each student is test data. |
+| `frontend/src/components/im/PlaceProposals.tsx`, `frontend/src/pages/student.tsx` | "Places proposed by students" and the student's "Your proposed internship places" explain where it is done (My Internship, Propose a place) and the three steps. The student Opportunities page points to Propose a place when a company is not listed. |
+
+## Pending Approvals in plain steps, group actions, undo approval (2026-11-27)
+
+| File | Change |
+|---|---|
+| `backend/app/Services/PlacementReadiness.php` | **Fix.** The endorsement letter (coordinator-provided requirement) no longer blocks placement. It can only be uploaded after a placement is approved, so it made every student "not ready". Test added in `CohortAllocationTest`. |
+| `frontend/src/components/im/AllocationWorkspace.tsx` | Three numbered steps at the top (Get students ready, Choose a company, Approve) with live counts. Create proposal batch now explains itself first (ready / not ready counts; disabled with an explanation when nobody is ready) and then shows what happened: how many got a company and why the others did not. Placements: tick several (or "Select all with a suggested company") and "Approve selected": one supervisor per company (picked automatically when the company has only one), one set of dates and reason; each student is checked as usual and failures are listed by name. Rows without a company show what the student still needs today, and students placed some other way are marked "Already placed" instead of "Needs decision". Step 1 card: what "ready" means in plain words, filters (Not ready, Needs academic review, Waiting for documents, Ready, Already placed), each student's checklist (academic review done/to do, documents approved/waiting with names), and "Confirm academic review" for several students at once. Academic review for one student uses Allowed / Not allowed choices. Place student manually lists only ready students; "Why are N students not listed?" shows what the others need. |
+| `backend/app/Policies/RequirementSubmissionPolicy.php`, `backend/app/Services/RequirementReviewService.php` | Approved by mistake: a coordinator may move an approved document back to "under review" (nothing else), recorded as `requirement.approval_undone`. Test extended in `RequirementWorkflowTest`. |
+| `frontend/src/components/im/RequirementWorkspace.tsx` | Review window: "Approved by mistake? Undo approval" on an approved document, with a confirmation; afterwards Approve and Return for correction are available again. |
+
+## Pending Approvals redesigned, and manual placement (2026-11-27)
+
+| File | Change |
+|---|---|
+| `frontend/src/components/im/AllocationWorkspace.tsx` | Header holds "Create proposal batch" and "Place student manually". Program and term shown as text (one) or buttons (several), no drop-down. Four count tiles (Needs decision, Approved, Rejected, Students ready). One list with tabs and search; students with a suggested company first, students the system could not place marked "Not ready yet". When nothing is listed, two cards explain the two ways to place students. Review window: company is a searchable pick-list (only this term's opportunities), supervisor is buttons, dates and reason below; the system's suggestion is shown on top. New "Place student manually" window: pick a ready student (not-ready students shown greyed with the reason, placed students hidden), company, supervisor, dates and reason. Student readiness stays in a collapsible section at the bottom. |
+| `frontend/src/pages/coordinator.tsx` | "Places proposed by students" moved below the placement list. |
+| `backend/app/Services/CohortAllocation.php` | New `placeManually()`: records a one-student proposal marked `manual` and approves it through the same `decide()` checks (readiness, program, term, slots, MOA dates, supervisor at the host). Nothing is saved if a check fails. |
+| `backend/app/Http/Controllers/AllocationController.php`, `routes/web.php` | New `POST /api/v1/enrollments/{enrollment}/manual-placement` (coordinator, own programs only). The list returns manual placements apart from batches (a manual placement never hides the batch), loads all items in one query, and adds the company name and term to each opportunity. |
+| `backend/tests/Feature/CohortAllocationTest.php` | Two tests: manual placement works without recommendations, is limited to the program's coordinator, is listed apart from the batch and cannot place a student twice; and the usual checks (supervisor, MOA dates, requirements, reason) still refuse it. |
+
+## Coordinator Recommendations page, shorter and easier to read (2026-11-25)
+
+| File | Change |
+|---|---|
+| `frontend/src/components/im/CoordinatorRecords.tsx` | Page renamed "Recommendations". Header holds Batch history and Regenerate batch. One info strip (ranking line, judgment counts, link to Pending approvals) replaces three boxes. One toolbar: All / Needs review / Reviewed tabs with counts, search, program filter only when there are several programs, refresh icon. Matches are grouped by student, best score first, top three shown with "Show more"; status shows the last judgment (Suitable, Unsuitable, Uncertain) or Needs review. Phones get one card per student instead of a wide table. Review window: the judgment is three choices instead of a drop-down. |
+| `frontend/src/components/im/RecommendationBatch.tsx` | Batch history and batch results open in windows instead of filling the page. The run window shows the program as text (one program) or as buttons (several), no drop-down; "Include test data" lives in the run and history windows; a progress bar shows while it runs. Results have count filters (Updated, Unchanged, Skipped, Failed) and a search. |
+| `frontend/src/components/im/RankingSummary.tsx` | One line instead of a card; test mode is a badge. |
+
+No backend change. Button names used by earlier checks (Regenerate batch, Regenerate recommendations, View results, Export results, Review recommendation #id) are kept.
+
+## Backup retention limited to production (2026-11-24)
+
+The retention added on 2026-11-23 (keep the newest 14 backups) also ran for local backups and, on 2026-11-24, removed 21 local backups dated 2026-10-26 to 2026-11-18 from `backend/storage/app/backups` (no other copy existed). Retention now runs only on the production server (`INTERNMATCH_PRODUCTION=1`) or when `INTERNMATCH_BACKUP_KEEP` is set; the local Windows task never deletes a backup (`deploy/test_recovery.py`). The 18 newest local backups (2026-11-18 onward) remain.
+
+## Simpler student import and skills page (2026-11-24)
+
+- **Student import in one step** (`StudentImport.tsx`): choose the term (preselected) and the file; uploading, column matching and checking run automatically. The screen says how many students are ready and lists the rows that need fixing in plain words; **Import N students** saves the ready ones (rows that need fixing are left out). Host, opportunity and agreement imports keep the detailed screen.
+- **Why imports failed:** the file's Academic Term had to match the stored name exactly, and the BSA term is stored with an en dash ("AY 2025–2026 First Semester") while Excel users type a hyphen. Program and term are now compared ignoring case, spacing and dash style, and the message names the expected term. Clearer row messages for a missing e-mail, a Student ID that is not 6 digits and a missing year level.
+- **Contact number** (every role's profile): 11 digits starting with 09. The field accepts digits only (up to 11) and counts them; the server rejects anything else and stores common forms (`0917 123 4567`, `+63 917-123-4567`, `917-123-4567`) as `09171234567`. Host establishment contact numbers are unchanged (they may be landlines).
+- **Preferred internship location** (students): chosen from the cities of the host establishments linked to the student's program, plus "Anywhere" (`PreferredLocations`), instead of free text; an earlier free-text answer stays selectable. Coordinators now see it in the student's profile and history. Recommendations do not use it.
+- **Competencies page** (`StudentCompetencies.tsx`): one "Your skills" list with four plain levels (Beginner, Developing, Proficient, Advanced) instead of a 0-100 percentage; clicking a level saves it. "Add skills" shows searchable chips of the program's skills not yet added: click a skill, then a level. Skills without a level are flagged. Levels are stored as 25/50/75/100; earlier ratings show as the nearest level and change only when the student picks another.
+
 ## FR-16 dashboards and analytics finished (2026-11-24)
 
 Coordinator and dean dashboards and analytics checked in a browser at 1440 px and 390 px with no console or API errors.
@@ -294,3 +462,231 @@ Rehearsal result: all services healthy; HTTP redirects to HTTPS; landing, portal
 - `LiveDashboard.tsx` was no longer used by any role and was deleted after confirming nothing imports it.
 - Tables on phones scroll sideways inside their card rather than switching to a card layout.
 - 12 existing lint warnings (`react-refresh/only-export-components`) remain; `npm audit` reports 9 existing vulnerabilities in TanStack Start, vite, zod and two smaller packages.
+
+## Top bar and Requirements page (2026-11-27)
+
+- The logo area at the top of the sidebar now sits on the same maroon bar as the page header, so the top of every portal is one band with no white block or seam. The seal has a light ring so it stays clear on maroon.
+- Requirements tracking: the totals box (Approved, To review, Missing or returned, Compliance, Endorsement letters, Compliance by document) is removed. The student tabs below already give the counts that matter, so the list now starts right under the page title.
+- One refresh icon for every list page: the same round-arrow button now sits at the right of the page header on Requirements tracking, Pending Approvals, Internship opportunities, Reports, Internship monitoring and the Audit trail (which had a text button), matching Student profiles, Recommendations, Host establishments, Agreements, Accounts and Notifications. Pages that are forms or settings have no refresh.
+
+## Memorandum of Agreement wording, Monitoring settings, standard controls (2026-11-27)
+
+- "Memoranda of agreement" and the short form "MOA" now read "Memorandum of Agreement" in page titles, buttons, messages, the admin sidebar ("MOA Records"), placement errors and expiry notifications. Reference codes such as MOA-12 are unchanged.
+- Monitoring settings: the program opens straight away (no "Select program" dropdown; programs show as tabs only when there are several). Alert rules are shown as a readable grid for the selected term with a "Standard settings" or "Department settings" label and an Edit button; the evaluation rubric is a table with a "New rubric version" button. The edit windows lost the term dropdown and the technical wording.
+- The last old-style dropdowns and inputs (Accounts, Administration, Excel import, first password, Programs, Supervisor monitoring) now use the same field style as every other page.
+
+## Smooth everywhere, and an app-styled dropdown (2026-11-27)
+
+- Every page: data you just saw is remembered for 30 seconds, so going back to a page or tab shows it at once. Saving anything, or pressing the refresh icon, always loads fresh data. Chat, the notification bell, sign-in and exports are never remembered.
+- Sidebar: resting the pointer on a link loads that page (its code and its first data) in the background, so it usually opens already filled. A new page fades in softly instead of popping; nothing slides or moves.
+- A thin gold bar runs across the very top of the window while the system waits more than a moment for the server, on every page.
+- Dropdowns: the browser's grey list is replaced on every page by the app's own list (rounded, a check on the chosen item, highlighted on hover, typing a letter jumps to it, arrow keys and Enter work). The box keeps the same width whatever is chosen. Forms and test scripts still work because a hidden standard dropdown stays underneath.
+- Audit trail and the coordinator sidebar now say "Memorandum of Agreement" instead of "Moa" or "Agreements".
+
+## List fade on every page, and a new coordinator dashboard (2026-11-27)
+
+- Every list page now does what the Requirements page did: when a tab, search, checkbox, dropdown or page change has to wait for the server, the list under the toolbar fades a little and comes back when the new results arrive. Quick answers show no fade. Loading ahead of time (tabs, sidebar hover) never fades anything.
+- Tab counts keep a fixed width, so the search box beside them no longer shifts when a count goes from 1 to 101.
+- Coordinator dashboard redesigned and about half as long: a greeting with today's date; one strip of five key numbers (each opens its list); "Needs your attention" as a work queue with a count, explanation and action button per item (or an "all caught up" message); a placement progress bar (awaiting, pending, active, completed) with placement rate and evaluation average; compact panels for skills companies ask for, distance to the company, and company agreements with plain status labels. The refresh button is the standard icon.
+
+## Dashboards with charts, same design for every role (2026-11-27)
+
+- One set of dashboard parts (DashboardKit) used by all five dashboards: greeting header, a strip of key numbers that open their lists, a work queue with counts and action buttons, donut charts with the total in the middle, an area chart for weekly certified hours, rounded bar charts, simple bar lists, a progress ring, and white panels with small "open" links. Light and dark mode both checked.
+- Coordinator: placement status donut, certified hours per week (16 weeks), saved recommendations by similarity score, skills companies ask for, distance to the company, company agreements.
+- Dean: placement and completion by program, placement status donut, distance, certified hours per week, approved reports; programs switch with tabs instead of a dropdown.
+- Supervisor: interns by status donut, certified versus required hours per intern, assigned interns with initials.
+- Administrator: accounts by role donut, placement status donut, programs with coordinator status, recent activity as a timeline.
+- Student: internship hours progress ring, requirements donut, placement card, checklist, top three recommendations.
+- The "Similarity score" help tip on the right-most card opens to the left, so the page no longer gets wider than the window.
+
+## "Include test data" remembers your choice (2026-11-27)
+
+- The switch is now one setting for the whole app: turn it on once and every page that has it (dashboard, Requirements, Recommendations batch, Analytics, Reports, Dean and Admin dashboards) shows test data, also after reloading or signing in again, until you turn it off. Turning it off anywhere turns it off everywhere, including other open tabs.
+- It is remembered per account in this browser only; it is a viewing preference and is not saved on the server.
+
+## Philippine phone number rules (2026-11-27)
+
+- One rule for the whole system, on the server (app/Support/PhoneNumber.php, app/Rules/PhilippinePhone.php) and in the browser (lib/phone.ts):
+  - Personal numbers (every account's profile): Philippine mobile only, 09 + 9 digits.
+  - Company numbers (host establishments, the company number on a student's place proposal, the admin company form): mobile or landline with its area code (02 8123 4567, 084 655 1234).
+  - +63 / 63 is accepted and saved as 0; spaces, dashes, dots and brackets are ignored. Digits are never added, removed or changed: a number typed without its first 0 (917..., or 9171234567 from Excel) is rejected with a message, not fixed silently. Numbers are stored as text, so the leading 0 is kept.
+- Duplicates: a personal number already used by another account cannot be saved (the message never says whose it is). A company number used by another company only shows a warning, because offices share lines.
+- The number box (PhoneInput) checks while typing and on paste, and never alters what was typed: wrong characters, a wrong start or too many digits show at once; "too short" shows when leaving the box; a valid number shows "Saved as 0917 123 4567". It also asks GET /phone-numbers/check for duplicates.
+- Replacing a saved number (profile or company) asks first, showing the old and the new number. The change is recorded in the audit trail without the numbers themselves.
+- An untouched old number is not re-checked, so an old invalid number never blocks saving other fields; it must be fixed when edited.
+- Numbers are shown grouped (0917 123 4567) in company details, place proposals and student history.
+- `php artisan internmatch:phone-numbers` lists saved numbers that break the rules or are shared by several accounts. Read-only, numbers masked to the last 4 digits.
+- Excel imports do not read contact numbers today, so there is nothing to validate there yet. If a contact column is added, it must use the same rule and report bad rows by row number.
+
+## One "Test data" switch for every page, Getting started, test guide (2026-11-27)
+
+- A "Test data" switch sits in the top bar for coordinators, deans and admins, on every page. On: every page shows test records. Off: no page shows them. The switches already on some pages follow it.
+- The server now leaves test records out of every list unless asked (SyntheticData::hide): student profiles, recommendations, Pending Approvals (students, proposals, opportunities, supervisors), internship progress and evaluations, host establishments, Memorandum of Agreement, opportunities, accounts, audit trail, reports, proposed places and the accessibility map. Students and supervisors only see their own records and are never filtered.
+- Student dashboard: a "Getting started" box with the 5 steps before placement (phone and home, skills, documents, recommendations, placement), ticked from the student's own data, with "Do this now" on the next step. It disappears when all are done.
+- docs/TEST_GUIDE.md: a short, simple guide to test the whole journey and then every page, role by role, with tick boxes.
+
+## Test data: only the top-bar switch (2026-11-27)
+
+- The "Include test data" checkboxes on the dashboards, Requirements, Recommendations batch, Analytics and Reports are removed. The small switch in the top bar is the only control; it is quiet (same muted look on or off, only the knob moves).
+- Lists go back to the first page when the switch changes.
+
+## Supervisors: their companies, and a clearer Assigned interns page (2026-11-27)
+
+- A supervisor's sign-in now carries the companies they are linked to (one supervisor can have several). The account menu, the dashboard greeting and the Assigned interns page name them; with more than one, the interns list can show one company at a time (counts per company come from the server).
+- Assigned interns: one card per intern with initials, program and position, company, dates, certified hours against the requirement, "On track" or what needs attention, and whether the final evaluation is done. Hours, Journals and Evaluate open the intern in a window, where you can switch between the three; the list stays where it was. Tabs: All, Needs attention, Not yet evaluated; search by intern or company.
+- When a window opens on top of another, Escape closes only the top one.
+
+## Current semester and History, deployment checks, real dates (2026-11-27)
+
+- Current term vs History: a term is current while it is open. `internmatch:close-ended-terms` runs daily at 00:10 (Manila) and closes every term whose end date has passed. Nothing is deleted or moved: Student Profiles, Recommendations, Requirements, Internship Progress, Pending Approvals and the dashboard show the current term by default, and earlier terms under a "History" switch (Current term | History).
+- Imports: students and the coordinator workbook can only be imported into an open term; the import window lists open terms only.
+- Deployment: Start deployment now re-checks, at that moment, that the student is still enrolled, that every requirement needed before deployment is approved (lists the missing ones), and that the student has not already completed the program's required hours. Placement approval also refuses a student whose hours are already complete.
+- Status: Student Profiles shows Completed and Incomplete for finished placements (before, they showed "Not Placed"), and Not placed / Not assigned only when there is no placement.
+- Dates: every date check uses today's date in Asia/Manila. Approved placements whose end date passed without starting are flagged "Period ended, never started" in Internship Progress and listed in the coordinator's work queue.
+- Weekly Accomplishment Report is written during the internship, so it is no longer a condition for starting it (fixed on the BSA test term, and in the Accountancy source importer).
+
+## Students who do not finish their hours (2026-11-27)
+
+- Each program keeps its own required hours (BSA 400, BSIT 486, BSCS 350; others are not set yet, and their students cannot be placed until they are).
+- "End as incomplete" (coordinator, Internship Progress): ends an active deployment before the required hours with a reason (stopped attending, company closed, term ended). Supervisor-certified hours are kept; uncertified logs are left out. Student and supervisor are notified; the reason is in the audit trail and on the record. Stored in the new placements.closure_reason column (additive migration).
+- The student can be placed again: Pending Approvals shows "Needs X more hours (Y of Z done)".
+- Finishing counts every placement of the enrollment: End deployment accepts the hours certified here plus earlier placements (for example 6 + 4 of 10). Below the total it now suggests ending as incomplete.
+- Coordinator work queue: "Students who still owe internship hours" and "Deployments still open after the term closed".
+
+## BSA test semester, test imports and practice endorsements (2026-11-27)
+
+- New command `internmatch:make-test-term {program}`: opens a test semester for a program (term, program term with its requirement list, slots and one published opportunity at each test company whose Memorandum of Agreement covers the program today). Everything is test data; running it again adds nothing. Run for BSA: SYN-BSA-2026-T, 27 Nov 2026 to 27 Mar 2027, 9 companies (backup taken first).
+- Students imported into a test term are marked as test data automatically (only the records that import creates).
+- Endorsement letters: with the Test data switch on, a test company can be used to practise. Its letter offers test terms and test students only; real companies offer real students only, so test and real records never mix.
+
+## Recommendations: freshness, explanations, quick review; Pending Approvals batches (2026-11-27)
+
+Recommendation ranking is unchanged (similarity score, then distance; raw score shown, no labels).
+- Out of date: the student's list says when it is out of date (their skills changed, or internships for their program and term were added or changed) or missing; the coordinator's recommendation batch can generate only for those students.
+- Why this match: each card shows "Matches X of Y skills" with the skills the student has and does not have. An internship with no listed skills says it was matched on its title, description and tasks; such internships are never excluded.
+- Empty list: says why (semester closed, nothing published for the program, or no slots / no valid Memorandum of Agreement), or asks the student to add skills.
+- Quick review: Suitable / Not suitable / Unsure on each unreviewed recommendation opens the review with that choice and an editable reason; a meter shows real reviews toward the 30 + 30 needed for learning.
+- Pending Approvals: batches are per program, semester and academic year, for open semesters only. A batch includes only students who still need placement (placed, completed or done with their hours are left out; incomplete students are included). Each student's newest entry is the one to decide; older entries are History and can no longer be decided. Tabs: Needs decision, No company yet (goes into the next batch), History. Sorted by year level (highest first), then name. Before a batch, missing or outdated recommendations are updated first (10 students at a time); students without skills are listed so they can add skills or be placed manually.
+- `internmatch:make-test-term` now queues the matching data for the internships it creates; the 9 BSA test internships had none and were updated.
+
+## Pending Approvals and Recommendations made simpler (2026-11-27)
+
+- Pending Approvals: one-line subtitle; the three step boxes (which repeated the header buttons) are replaced by one strip of four numbers (Not ready yet, No company yet, Needs your decision, Approved) that open their list; long explanations fold under "How does this work?" (Places proposed by students, Students not ready yet).
+- Recommendations: the subtitle says the three steps in one line; the page opens on "Needs review"; "Regenerate batch" is now "Update recommendations" and "Batch history" is "Past updates"; slots read "2 slots · valid agreement".
+
+## Target completion fills itself (2026-11-28)
+
+- Edit enrollment: Target completion is calculated from the enrollment date: the program's required hours at the daily limit (8 by default), Monday to Friday. It follows the enrollment date; a date typed by the coordinator is kept, with "Use the calculated date" to go back. The same rule (lib/schedule.ts) sets placement end dates in Pending Approvals.
+
+## Official UM evaluation forms, batches and the BSA 2025 update (2026-11-28)
+
+- Evaluations use the two official UM forms, worded as printed: F-13050-010 Individual Practicum Evaluation (supervisor rates the intern; Section I is one rating plus the company's tasks and hours) and F-13050-026 HTE Evaluation (the intern rates the company, under the Evaluations tab). Ratings are 5 to 1 buttons with the form's scale. The supervisor never sees the intern's HTE evaluation, and it is left out of intern ratings. BS Accountancy now uses F-13050-010.
+- Completed: an internship can only be marked Completed when every required document is approved, the required hours are certified, and both evaluations are submitted. The message names what is missing.
+- Dashboards (coordinator, dean, admin, supervisor): Batch selector and Include test data switch side by side in the header; they filter every figure together. The batch opens on the current term (real terms first). On dashboards the top-bar switch is hidden.
+- Current term: the semester is shown beside the Current term / History tabs and on Pending Approvals, e.g. "AY 2026–2027 · 1st Semester · Aug 10 – Dec 19, 2026".
+- History: one tab per past term, labelled like "AY 2025–2026 · 1st Semester (Aug 19 – Dec 18, 2025)" (Student profiles, Recommendations, Internship Progress, Requirements).
+- Memorandum of Agreement: Expiring soon now means 60 days or fewer; the Expired tab is "History (expired)"; a stored PDF shows inline in the agreement window.
+- Holidays (Aug 21, Aug 25 and Dec 8, 2025, plus INTERNSHIP_HOLIDAYS): no time can be logged on them.
+- `internmatch:update-bsa-batch` (dry run unless `--apply`, safe to run again) updated the synthetic BSA batch AY 2025–2026 1st Semester from the Excel: term dates Aug 19 – Dec 18, 2025; 61 Completed and 5 Incomplete with certified hours; holiday attendance moved as make-up time to the same week (max 8 hours a day); 6 holiday absences removed; requirement files replaced by synthetic placeholder PDFs and approved by jm.flores (marked synthetic); company endorsement letters attached unchanged.
+- Endorsement letter: previewed like the other requirements (PDF shown in the window, Word files drawn as pages or shown as text, with Download), for the student (Requirements, View), the coordinator (Requirements review) and on the company's letter window. Shared component: FilePreview.
+- Student profiles: one Status per student (Deployed, Pending approval, Approved, Completed, Incomplete, Not placed, Withdrawn) as tabs with counts; the separate "enrollment status" filter (whose "Completed" was never set and showed 0) and the Enrollment column are removed. Sort: Name, Status (in progress, finished, not placed, withdrawn), Program. In History the past-term tabs replace the term filter. A short legend explains each status.
+- Import history: opens on the Student profiles page (no window), with a close button; the admin History tab shows the same panel. Each import has Delete: after a confirmation it permanently removes the import record, its uploaded file and any login details not downloaded yet. Imported students stay. Only the person who made the import can delete it; the deletion is in the audit trail.
+- Import history is its own page (Student profiles → Import history, with Back to Student profiles).
+- Holidays: the official Philippine holidays for SY 2026–2027 (Proclamations No. 1006 and No. 1427; NCR-only days left out; Eid'l Fitr and Eid'l Adha 2027 to be added when declared) and Oct 31, 2025. No time can be logged on them, and Target completion skips them.
+- 2025 BSA batch: the 66 supervisor evaluations are in the official form F-13050-010 (each item carries its section's rating from the test data); attendance on Oct 31, 2025 moved as make-up time to the same week; no deployment reaches into the next batch (latest end Dec 19, 2025). `internmatch:update-bsa-batch --only=` runs chosen steps only, so changes made in the app are kept.
+- Removed the "Synthetic testing cohort 2026" term and all its records (the 9 demo login accounts are kept). AY 2026–2027 · 2nd Semester is archived (hidden) until needed; an admin can restore it.
+- Memorandum of Agreement: the 10 synthetic BSA agreements (UMTC-BSA-MOA-2024-001 to -010) are attached with their PDFs to HTE-001 to HTE-010, marked as test data; the companies' own details are unchanged.
+- Dashboard: turning Include test data on moves the Batch to the newest batch with test students when the one on screen has none, and back to the current batch when turned off; each batch in the list shows its number of students (or "no students yet").
+- Evaluations as the printed UM forms: "HTE to Intern" (F-13050-010, the supervisor rates the intern) and "Intern to HTE" (F-13050-026, the intern rates the company) are drawn as the paper sheet in the app (View form) and filled in on the sheet itself (blanks typed in, boxes ticked, Section I task lines with hours and rating; Section I's rating is the average of its lines). Export PDF downloads the same sheet on long bond paper. New: `OfficialEvaluationForm.tsx`, `officialForms.ts`, `resources/views/evaluations/form.blade.php`, `GET placements/{id}/evaluations/{evaluation}/pdf`; additive column `evaluations.form_details`.
+- 2025 BSA batch: each of the 66 interns has a submitted F-13050-026 (varied ratings per company and intern, written comments; test data); the F-13050-010 Section I lines list each intern's own journal tasks with hours adding up to the certified hours; time logs add up exactly to the certified hours; every weekly journal is approved with a submission date.
+- Document previews fit the window: Word files (endorsement letters) are scaled to the window width, PDFs open at page width; agreements and a student's own requirement revisions use the same preview (Preview / Download per revision). Shared: `FitToWidth`, `useFitWidth`.
+- Company page: "Interns at this company", grouped by semester, with each intern's result (Completed, Incomplete...), hours (e.g. 400 of 400), dates and supervisor (`GET hosts/{id}/interns`).
+- Requirements: each student is counted in one group only, the step they are waiting on (Student still has to submit, Waiting for your review, Needs endorsement letter, Complete), so the groups add up to All.
+- Student profiles: a line under the status says why a student is not placed (e.g. "Documents not complete: 3 of 4 approved, 1 waiting for review") and how far an Incomplete internship got ("Stopped at 240 of 400 hours").
+- Companies: only the 10 BSA companies (DAE-HTE-001 to -010) are shown. The 66 interns of the 2025 batch moved from HTE-101..120 to them, each old company's group together (HTE-111+120, HTE-114+117 and HTE-101+113 share one company), with a copied opportunity, the company's own agreement (UMTC-BSA-MOA-...), its supervisor account linked, and the endorsement letters re-addressed to the new company (layout kept; new files marked as test data; HTE-102 from its Word copy). Hours, logs, journals and evaluations are unchanged. The 26 other companies, with their 24 opportunities and 25 agreements, are archived (restorable); the one QA test placement at "Synthetic QA Software Host" was cancelled first. `update-bsa-batch` counts every letter of a company, so running it again changes nothing.
+- Student profiles → History is view-only: Edit enrollment and Withdraw are gone for past terms (the server refuses them too); each student has View. A student who was never placed has **Move to next term** and **Not continuing** (graduated, dropped or stopped; a reason is required). On the Not placed tab, tick students (or Select all) and move them together. The coordinator picks the term (current or upcoming); the student is added there as Not placed, "Waiting for endorsement (moved from …)", and the old record shows "Moved to …". Nothing of the old term is copied (no attendance, logs, evaluations or documents). A student already in that term is skipped with "<Name> is already in this term."; the others move. Students with Completed or Incomplete placements stay in History without the button. "Requirements incomplete" is shown next to the name. Only coordinators and admins can do this, and only when they click. New tabs: Moved, Not continuing. Moving into an ended term is allowed only for AY 2025–2026 1st Semester → 2nd Semester (`internmatch.move_into_ended_terms`). New: `TermTransfer`, `EnrollmentTermController`, `MoveToTerm.tsx`; additive columns on `student_enrollments`.
+- AY 2025–2026 · 2nd Semester (Jan 12 – May 15, 2026) created as an ended term (in History) with batch 2 from the coordinator's folder: 27 BS Accountancy interns, all Completed with 400 hours at the 10 companies; daily time records and 314 weekly accomplishment reports (with their PDFs) from the reports; Resume, Application Letter, Institutional Requirements approved with their PDFs; one endorsement letter per company (PDF); F-13050-010 with the 7 task lines and ratings as on each PDF; each intern's F-13050-026 with the exact ticks; and the coordinator's F-13050-026 for each company (shown on the company's page with View form / Export PDF, never on an intern's record or to supervisors). All marked as test data.
+- The 10 companies: full addresses from their agreements, and approximate map points from the batch-2 workbook (replace with exact pins when known).
+- Holidays: Jan 1, Feb 17, Mar 20 (Eid'l Fitr), Apr 2–4, Apr 9 and May 1, 2026 added; Eid'l Adha is not listed.
+- Filter tabs wrap onto more lines on narrow screens instead of sliding under the search box.
+- Current term vs History everywhere: a page's Current term view shows only the current semester's records; earlier ones only under History (now also for supervisors' pages, Opportunities, and a company's interns). The semester (or, in History, a small dropdown of past terms) is on the LEFT under the page title; Current term / History and the other buttons are on the RIGHT, on the same line. Nothing moves when you switch (checked in a browser at desktop and phone width). Dashboards: the Batch dropdown in the same place and style.
+- Companies and agreements: Current / Archive (like Current term / History); the archive opens on the same page.
+- Opportunities: "Copy from a past term" copies that term's opportunities into the current term as drafts (title, tasks, slots, programs, skills).
+- Incomplete internships: the student stays in the current term's lists even after their own term ended, with "Needs extension: X of 400 hours done, Y hours left" (own status tab and sort). **Extend internship** continues the internship at the same company and supervisor until the chosen date (end date suggested from the hours left, weekdays, holidays skipped); hours already certified still count.
+- Windows (modals) are more compact; the company window shows one part at a time (Details, Interns, Endorsements, Program capacity); document previews are 60% of the screen tall.
+- Pickers made of buttons are dropdowns (Pending Approvals: Program and term; Update recommendations: Program).
+- One font (Public Sans) everywhere, also the landing page (the printed UM form keeps the paper's fonts). The browser-tab icon is the UM seal (the old Lovable icon is gone).
+- AY 2025–2026 · 2nd Semester shows as "Jan – May 2026" (months and year only). Company map points are street-level from OpenStreetMap for 8 companies (First Avenue and DECA Homes are not on the map; those 2 keep the area point). Eid'l Fitr 2027 and Eid'l Adha are not holidays.
+- Opportunities → Copy from a past term: fixed. Write requests did not carry "Include test data", so test opportunities were never found and nothing was copied; the request now sends it, and the message says what happened (copied, already there, or nothing to copy and why).
+- Term labels everywhere (dropdowns, current semester): the start month, then the full end date, e.g. "AY 2026–2027 · 1st Semester (Aug – Dec 19, 2026)"; a term without exact days stays "(Jan – May 2026)". The dashboard Batch dropdown shows the dates too.
+- Aurelio-Yap and Solas Law and Accounting pinned on 1st Avenue (OpenStreetMap). EA Bookkeepers R Us (DECA Homes Tagum) keeps its area point: no DECA Homes in Tagum is on the map or online.
+- AY 2026–2027 · 1st Semester now ends Dec 18, 2026. Its 10 opportunities copied from the 2nd Semester are published (test data copies). EA Bookkeepers R Us keeps the map point from its data.
+- Every semester dropdown and term column shows the full name, e.g. "AY 2026–2027 · 1st Semester", never "First Semester" or "BSA · First Semester" (shared `lib/term.ts`).
+- Imports: every Import Excel button (students, host establishments, agreements, opportunities) has **Fill in the Excel template** (each template has a "How to fill" sheet) and an **Import history** link. Host, agreement and opportunity imports are one step: choose the program and term, upload, and clean files are saved straight away; otherwise the rows that need fixing are shown and the good rows can be imported. Student imports accept "BSA", "BS Accountancy" or the full program name, and the term written any usual way; the error messages say exactly what is wrong (e.g. "Last Name is missing.").
+- Import history page: tabs per import type, 10 imports per page, each row with file name, date, row counts and result, Details (paged), Download login details and **Delete** (permanent, after confirming).
+- "Rows that need fixing": a short summary of the most common problems first, then the rows 8 per page with each problem listed.
+- Notifications are clickable (bell menu and Notifications page): they open the page they are about and are marked read.
+- Every long list has page buttons (Previous / Page n of m / Next): also academic terms, backup history, import results, a company's interns, students' interest, the host table in analytics and the student's recommendations.
+- Endorsements: with Include test data on, a letter can be uploaded for test students too.
+- Student profiles → **Add student**: one student typed in (program, term, 6-digit Student ID, names, year level, e-mail, address), checked like an imported row; a new student gets the e-mail to set their password. `POST students/manual`.
+- Student profile window redone: contact details, account state, preferred places and skills on top; then each semester with its full name, every requirement and its state (Approved, Waiting for review, Returned, Not submitted), the endorsement letter, moves between terms, and the internship (company, supervisor, dates, hours bar such as 152 of 400, both evaluations, why it ended).
+- Program capacity on a company: a table of Program · Semester (full name, "Current" marked) · Slots · Taken · Left (Full when none), with Edit per row and Add program capacity. The capacity list now also returns the program code, term name and slots taken.
+- Add student: the real current semester is chosen first (test terms only with Include test data on, marked "test data"); the term uses the full width; Student ID takes digits only (letters are dropped as typed, "4 of 6 typed"); names take letters only; Year level is a dropdown (1st to 5th year); a short list says what is still missing and the button works only when everything is right; X, Esc and Cancel close the window at once (new `FormModal` option `confirmDiscard`).
+- Student import: a row with only part of the name (e.g. no Last Name) is always stopped; before, the name built at the check could let it through at Confirm.
+- Internship progress → **Open records**: opens a window (instead of below the list) with tabs Daily time logs / Weekly journals / Evaluations. The top shows "152 of 400 hours done" with a bar, hours and days left, the status in words and dates like Aug 10, 2026. Time logs: totals (days recorded, hours certified, waiting, returned), filter tabs, a table (date, time in – out, break, hours counted, state such as Certified / Waiting for supervisor / Returned for correction with the reason), 10 days per page. Journals: "Week of Nov 12 – 18, 2026", a coloured state ("Waiting for your review", Approved, Returned, Draft), newest first, 5 per page. New: `TimeLogTable.tsx`, `Paged.tsx`.
+- Agreements → **Edit agreement** (was "Edit agreement record") changes the actual file too: the window shows the current file, has "Replace with a corrected file" (PDF, Word, JPG or PNG, up to 10 MB; also for Active agreements and ones used by placements), and lists **Earlier versions** with who replaced each file and when (Download). Nothing is deleted. New: `POST moas/{id}/replace-document`, `GET moas/{id}/versions`, `GET moas/{id}/versions/{document}`; additive table `moa_document_versions`; audit `moa.document_replaced`. The first upload of a draft agreement works as before.
+- Page headers: the semester and the buttons (Current term / History, Import history, Import Excel, Add ...) are on one line; when the buttons need two rows, the semester lines up with the first row. On phones they stack.
+- Student import: a "Student Name" column next to separate Middle Name and Last Name columns (and no First Name column) is read as the first name, so files laid out Student ID | Student Name | Middle Name | Last Name import without "First Name is missing." Rows already read the old way are understood too (also a full name in that column: the middle and last name are taken out).
+- All refresh buttons are removed (the round arrow icon on every page, and "Refresh backup history"). Pages update after each action as before; to see changes made by someone else, reload the page. The shared `RefreshButton` is gone. "Update recommendations" keeps its icon (it is an action, not a refresh).
+- Student import: nothing is saved straight away any more. "Review and import N students" opens **"Are you sure you want to import this list of N students?"** with a table (Student ID, name, year, e-mail, what happens: new student gets an e-mail / has an account), 8 per page; **Yes, import** saves, **No, go back** keeps everything.
+- Agreements: Import history and Import Excel are removed from the page. Agreement files are PDF only (also on the server). **Add Memorandum of Agreement**: upload the signed PDF; the reference (MOA No.), company, programs covered, effective and expiry dates are read from it and filled in (checked on all 10 BSA agreements: all correct). Then **"This is the agreement info. Are you sure you want to add it?"** shows Reference · Company · Effective / expiry · Status · Document; Yes adds the agreement and its PDF together in one step. A PDF without text (a scan) leaves the fields for typing. New: `POST moas/scan` (reads only, saves nothing), `AgreementPdfScan`, PDF accepted by `POST moas`; package `smalot/pdfparser` (approved).
+- Endorsement letters: choosing the PDF reads it and ticks the students it names (by Student ID, or first and last name close together, e.g. "ABRENICA, Patricia Mae L."), only from the students that can be endorsed there; then **"Are you sure you want to endorse these N students?"** lists them before saving. Pictures (JPG/PNG) cannot be read; tick by hand. New: `POST hosts/{id}/endorsements/scan` (saves nothing).
+- Requirements tracking: the semester, Current term / History and the two buttons are on one line in the page header.
+- Host establishments: Add host fills in the next reference code (HTE-121 after HTE-120; it can be changed); a host created by the Excel import gets its file's HTE ID when free, otherwise the next code (before: a long IMP-... code). Latitude and longitude stay optional. New: `GET hosts/next-code`.
+- Opportunities: the copy box reads "Reuse the opportunities of an earlier semester", with 1. Copy from (Choose a semester) → 2. Into this semester, and a **Copy opportunities** button; copies are drafts until published.
+- Student profiles: new **Sort: Not activated first** (links expired, e-mail failed or never sent first; then links still waiting; activated accounts last).
+- Contact number boxes (profile, company details, placement proposals, and the company form in /manage): numbers only, at most 11 digits. Letters, spaces and symbols cannot be typed; a pasted "+63 917 123 4567" becomes 09171234567. The note under the box still shows how it will be saved ("Saved as 0917 123 4567").
+- Endorsement letters: the letter is matched against all the coordinator's students of the program (not only the chosen term). Numbers stuck to names ("1Kenneth R. Bual") are read. When the named students are in another term, the window switches to it and ticks them; when the letter is addressed to another company, it says so with "Switch to <company>". Student IDs in the letter that match nobody are listed.
+- Semester dropdowns everywhere show "AY 2026–2027 · 1st Semester · Aug – Dec 18, 2026" (dates after a "·", no brackets). Every term the server sends carries `label_with_dates`.
+- Import history: **Undo import** removes what a mistaken import added (enrollments, student records, accounts archived, companies, agreements, opportunities), newest first, only if nothing uses it yet; records in use are kept and listed with the reason. The import shows "Undone" and what was removed. Works for imports saved from now on. New: table `excel_import_records`, columns `excel_imports.undone_at/undo_result`, `POST coordinator-imports/{id}/undo`.
+- Opportunities without required skills show "No required skills listed: matching uses only the title and tasks".
+- Company page → **Supervisors** tab (coordinator, admin): list, **Add supervisor** (name and e-mail; the account is created, linked, and gets the e-mail to set the password), Re-send link, Remove from company (account kept; not while supervising interns there). New: `GET/POST hosts/{id}/supervisors`, `DELETE hosts/{id}/supervisors/{user}`.
+- Semesters: Summer 2027 and "BSA test semester 2026" are archived (not part of the internship schedule; no students). The schedule shown is AY 2026–2027 · 1st Semester · Aug – Dec 18, 2026 (current), AY 2025–2026 · 2nd Semester · Jan – May 2026, AY 2025–2026 · 1st Semester · Aug – Dec 18, 2025. A company's capacity list leaves out archived semesters.
+- The 10 students of the coordinator's list (Noel Andrew Sui Zafra ... Tristan Paul Gutierez Espinosa) are marked as test data (accounts, student records, enrollments, chats).
+- "Test data" switch: every request now carries it. While it is on, what the coordinator adds (students and their accounts and enrollments, supervisors, companies, agreements, opportunities; by hand or by import) is saved as test data; with it off it is real. Actions on existing records are unchanged.
+- Scanned PDFs and photos (JPG/PNG) of endorsement letters and scanned agreements are read with OCR (tesseract and poppler added to the backend image; the backend container was rebuilt).
+- Supervisors tab: **Edit** (name, e-mail; a new e-mail on a not-yet-activated account gets a new link). `PATCH hosts/{id}/supervisors/{user}`.
+- Add / Edit / Delete / Remove / View buttons all use the same outlined style.
+- EA Bookkeepers R Us: address Khingchey Building, Rizal St., Tagum City; map pin on Rizal Street (OpenStreetMap).
+- Endorsement letters: ticked students are listed first. Blurry scans and photos are read twice (as is, and enlarged, sharpened, higher contrast); names tolerate small reading mistakes and Student IDs common digit mix-ups (O/0, l/1, S/5, B/8). When the letter has a Student ID column, a student found only by name must have every part of the name in the letter, so no wrong student is ticked.
+- Chat (InternMatch chat flow): besides the internship chats, **New message** (one-on-one) and **New group** (name, members; the creator is admin). Group settings: rename, add or remove members, make or remove admins, leave (a group always keeps an admin). Text, pictures and PDFs (up to 10 MB), reply to a message, times and day separators, "Sent / Seen / Seen by …" receipts, unread counts and notifications, search by person, group or message, filters All / Unread / Direct / Groups / Interns, "Show earlier messages" (50 at a time). Who may chat with whom follows the roles (student: coordinators and assigned supervisor; coordinator: students, supervisors, dean; supervisor: assigned interns and their coordinators; dean: coordinators); a supervisor is never in a chat with a student who is not their intern. Only members can read a chat; membership changes are written in the chat and in the audit log. Deans now have chat. The chat popup can be enlarged (list and chat side by side). New: table `conversation_members`; columns `conversations.type/name/created_by`, `chat_messages.kind/reply_to_id/document_id`; routes under `chat/`.
+- Pending approvals → Places proposed by students: tabs New / In progress / Finished / Interest with counts, one short row per proposal (company, student, 6-step progress bar, status, Review), 6 per page; Review opens a window with details, steps and the actions.
+- Notifications: one panel grouped Today / Yesterday / Earlier, an icon and label per kind (message, requirements, placement, evaluation, recommendations, account), unread dot, click the row to open, check button to mark as read.
+- Test / real separation: checked every list (39) as coordinator, dean and admin with the switch off. Fixed: company and opportunity lists in import and placement settings, chat conversations and chat people, notifications, endorsement letters (test companies and test students hidden), recommendation batch reports (students marked test later are left out). From now on audit entries and notifications are test data when made by a test account, about a test record, or with the switch on; chats started with test people or with the switch on are test chats.
+- Names of people (accounts, company contact person, "received by") are in title case: saved that way and shown that way ("rhea palomo omega" shows as "Rhea Palomo Omega"), and capitalized while typing. E-mail addresses, usernames and passwords are not changed. Stored names were not rewritten.
+- Chat filter "Internship" is called "Interns".
+- Marked as test data (approved by the coordinator): Rhea Palomo Omega (account, student record, enrollment, chat), 494 earlier audit entries about test records or by test accounts, and 2 notifications naming test students. Only the test-data mark changed. Rechecked all 39 lists as coordinator and admin with the switch off: no test record shows.
+- **Dean approvals**: the coordinator's new page "Dean Approvals" (button **Ask the Dean**: internship extension, move a student to another term, student not continuing, placement list, Memorandum of Agreement, endorsement letter, or any other request; title, details, optional student and PDF). The dean's new page "Approvals": **Approve** or **Return with a note**; tabs Needs my approval / Approved / Returned / All, 10 per page. Both sides get a notification; every step is in the audit trail; a pending request can be withdrawn; test data stays apart. New: table `dean_approvals`, `DeanApprovalController`, routes `dean-approvals`.
+- Test / real separation for every role: students and supervisors now have the Test data switch too (off = real data only). Test accounts always work inside the test data. Rechecked all lists as a real student and a real supervisor: no test record shows.
+- Programs are listed BSA, BSCRIM, BSIT (then any other program), never alphabetically: dashboards, analytics, reports, dropdowns, filters, the admin and /manage lists, and the program label in the top bar.
+- Speed: the development server prepares the app's code when it starts (Vite warmup), so the first page after a restart is not slower than a reload. Measured: a reload shows the page in 1.5–2.1 s; server answers for the pages take 12–250 ms.
+- Charts on every dashboard: gradient bars with smooth growth, smoother lines with highlighted points, doughnuts that highlight the slice or legend row you point at with a share bar per item, animated ranked bars, number cards with a coloured icon badge, an accent line and a soft lift on hover. Same data and calculations.
+- Speed: each role's screens are loaded only when opened (React.lazy per page section), so a page no longer downloads the code of every other screen. New local **fast mode** (`docker-compose.fast.yml`): the same address http://localhost:8080 serves the built app through Nginx (like production) instead of the development server. Measured reload: page title in 0.9 s, everything loaded in 1.5 s (development server: 1.6 s / 2.1 s, 249 files). Start: `docker compose -f docker-compose.yml -f docker-compose.fast.yml up -d`; back to the development server: `docker compose up -d`.
+- New: `docs/UAT_TEST_GUIDE.md`, the step-by-step testing guide revised for the current system (current semester, active companies, new features, test/real separation for every role).
+- Forms know your program: when you have only one program (and only one open semester), Program and Semester are filled in and shown as text instead of a dropdown (program capacity, advanced Excel import; a new agreement PDF that names no program gets yours).
+- Test data switch decides for every account (test accounts too): off shows only real records everywhere; what a test account saves is still test data. Switching it on or off reloads the page's records at once (no browser refresh).
+- Dean approvals are linked to the real record: a Memorandum of Agreement recorded as active waits for the Dean (saved as pending signature, sent with its PDF) and becomes Active when approved; an endorsement letter is sent on upload and counts for its students only after approval (corrected letters go back to the Dean); a semester's placement list is sent from Dean Approvals and Start deployment works only for placements in an approved list. Programs without a Dean wait for nobody; earlier agreements, letters and internships are unchanged. Extension / move / not continuing / other were removed (old requests stay visible). Starting a deployment without a supervisor now says so instead of failing.
+- QA fixes: dates checked against Manila time (endorsement received date, weekly journal week, event attendance); students' pages no longer request coordinator-only data (no 403s); Monitoring Settings hides archived semesters; chat list clears when switching filters; agreement PDF reading treats tabs and wide gaps as cell breaks and reads codes such as UMTC-BSA-MOA-2026-999 even when glued to other words. BSCRIM required hours set to 540 (confirmed). The 9 copied test opportunities of the current semester got the 7 skills their descriptions name and slots equal to their company's capacity.
+
+## 2026-12-04 - Import and Dean follow-up
+- Student import: the header "Emails" (plural, and "E-mail") is now read as the e-mail column.
+- Student import: a student already in the system whose name is written with a middle initial ("Noel Andrew S. Zafra" vs "Noel Andrew Sui Zafra") is treated as the same person and skipped, not blocked. Batch 3 preview: 19 new, 10 already imported, 0 errors.
+- Dean Gina Fe G. Israel now covers BSCRIM as well as BSA and BSIT (audited; link table backed up first).
+
+## 2026-12-04 - BSA coordinator questionnaire follow-up
+- Recommendations: past internship results at each company (submitted evaluations of earlier interns there and of the company) count for half of the order; the skills match is the other half. Companies with no history get the average. Real students use real evaluations only. Cards and the coordinator review list show "Past results x.xx of 5".
+- Company requirements on an opportunity: lowest year level accepted, "all pre-deployment requirements must be approved first", and qualifications shown to students. Students who do not meet them are not recommended or placed there.
+- Meetings and company visits: coordinators record weekly meetings and visits (date, in person or online, notes) on each intern's monitoring page.
+- Batch 3 BSA students imported as coordinator: 19 new (activation pending), 10 already in the system skipped.
+- Coordinator recommendation review: each row shows required versus available skills ("Has 4 of 6 skills · missing: ...").
+- The 10 current BSA opportunities (test records) carry the company qualifications from the Batch 3 workbook.

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import {
   Bar,
   BarChart,
@@ -238,6 +238,7 @@ export function BarChartView({
   colorFor?: (row: Datum) => string;
 }) {
   const reduced = usePrefersReducedMotion();
+  const gid = useId().replace(/:/g, "");
   const longest = Math.max(...data.map((d) => String(d[categoryKey]).length), 4);
   const horizontal =
     layout === "horizontal" || (layout === "auto" && !stacked && data.length >= 4 && longest >= 9);
@@ -251,7 +252,27 @@ export function BarChartView({
             margin={{ top: 4, right: 12, bottom: horizontal ? 18 : 22, left: 4 }}
             barCategoryGap="28%"
           >
-            <CartesianGrid stroke="var(--border)" vertical={horizontal} horizontal={!horizontal} />
+            <defs>
+              {series.map((s) => (
+                <linearGradient
+                  key={s.key}
+                  id={`${gid}-${s.key}`}
+                  x1="0"
+                  y1={horizontal ? "0" : "1"}
+                  x2={horizontal ? "1" : "0"}
+                  y2="0"
+                >
+                  <stop offset="0%" stopColor={s.color} stopOpacity={0.55} />
+                  <stop offset="100%" stopColor={s.color} stopOpacity={1} />
+                </linearGradient>
+              ))}
+            </defs>
+            <CartesianGrid
+              stroke="var(--border)"
+              strokeDasharray="3 3"
+              vertical={horizontal}
+              horizontal={!horizontal}
+            />
             {horizontal ? (
               <>
                 <XAxis type="number" allowDecimals={false} tick={axisTick} stroke="var(--border)">
@@ -306,18 +327,19 @@ export function BarChartView({
                 key={s.key}
                 dataKey={s.key}
                 name={s.label}
-                fill={s.color}
+                fill={`url(#${gid}-${s.key})`}
                 {...(stacked ? { stackId: "stack" } : {})}
                 radius={
                   stacked && index < series.length - 1
                     ? 0
                     : horizontal
                       ? [0, 4, 4, 0]
-                      : [4, 4, 0, 0]
+                      : [6, 6, 0, 0]
                 }
                 maxBarSize={44}
                 isAnimationActive={!reduced}
-                animationDuration={400}
+                animationDuration={700}
+                animationEasing="ease-out"
                 {...(onSelect
                   ? {
                       cursor: "pointer",
@@ -403,9 +425,12 @@ export function LineChartView({
                 dataKey={s.key}
                 name={s.label}
                 stroke={s.color}
-                strokeWidth={2}
-                dot={{ r: 3 }}
+                strokeWidth={2.5}
+                dot={{ r: 3, strokeWidth: 0, fill: s.color }}
+                activeDot={{ r: 6, strokeWidth: 3, stroke: "var(--card)" }}
                 isAnimationActive={!reduced}
+                animationDuration={800}
+                animationEasing="ease-out"
               />
             ))}
           </LineChart>

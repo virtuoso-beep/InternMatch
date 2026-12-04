@@ -1,21 +1,56 @@
-import { NotificationList } from "@/components/im/NotificationList";
-import { DeanDashboard } from "@/components/im/DeanDashboard";
-import { ProfileEditor } from "@/components/im/ProfileEditor";
-import { ReportWorkspace } from "@/components/im/ReportWorkspace";
-import { ProgramAnalytics } from "@/components/im/ProgramAnalytics";
-import { AuditLog } from "@/components/im/AuditLog";
+import { LoadingBlock } from "@/components/im/ds";
+import { lazy, Suspense } from "react";
 import { PageHeader } from "@/components/im/ui";
 
-export function DeanSection({ section }: { section: string }) {
+// Each screen's code is loaded only when that screen is opened (faster first load).
+const DeanApprovals = lazy(() =>
+  import("@/components/im/DeanApprovals").then((m) => ({ default: m.DeanApprovals })),
+);
+const DeanEndorsements = lazy(() =>
+  import("@/components/im/EndorsementWorkspace").then((m) => ({ default: m.DeanEndorsements })),
+);
+const NotificationList = lazy(() =>
+  import("@/components/im/NotificationList").then((m) => ({ default: m.NotificationList })),
+);
+const ChatWorkspace = lazy(() =>
+  import("@/components/im/ChatWorkspace").then((m) => ({ default: m.ChatWorkspace })),
+);
+const DeanDashboard = lazy(() =>
+  import("@/components/im/DeanDashboard").then((m) => ({ default: m.DeanDashboard })),
+);
+const ProfileEditor = lazy(() =>
+  import("@/components/im/ProfileEditor").then((m) => ({ default: m.ProfileEditor })),
+);
+const ReportWorkspace = lazy(() =>
+  import("@/components/im/ReportWorkspace").then((m) => ({ default: m.ReportWorkspace })),
+);
+const ProgramAnalytics = lazy(() =>
+  import("@/components/im/ProgramAnalytics").then((m) => ({ default: m.ProgramAnalytics })),
+);
+const AuditLog = lazy(() =>
+  import("@/components/im/AuditLog").then((m) => ({ default: m.AuditLog })),
+);
+
+function DeanSectionBody({ section }: { section: string }) {
   switch (section) {
+    case "approvals":
+      return <DeanApprovals />;
+    case "inbox":
+      return <ChatWorkspace />;
     case "notifications":
       return <NotificationList />;
     case "profile":
       return <ProfileEditor role="dean" />;
     case "":
       return <DeanDashboard />;
-    case "performance":
     case "hosts":
+      return (
+        <>
+          <ProgramAnalytics section={section} />
+          <DeanEndorsements />
+        </>
+      );
+    case "performance":
     case "equity":
     case "analytics":
       return <ProgramAnalytics section={section} />;
@@ -34,4 +69,12 @@ export function DeanSection({ section }: { section: string }) {
     default:
       return <PageHeader title="Not found" subtitle="This dean page does not exist." />;
   }
+}
+
+export function DeanSection(props: { section: string }) {
+  return (
+    <Suspense fallback={<LoadingBlock label="Loading…" />}>
+      <DeanSectionBody {...props} />
+    </Suspense>
+  );
 }

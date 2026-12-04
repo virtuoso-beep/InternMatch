@@ -23,4 +23,14 @@ class ChatMessage extends Model
     {
         return $this->belongsTo(User::class, 'sender_id')->withTrashed();
     }
+
+    public function replyTo()
+    {
+        return $this->belongsTo(self::class, 'reply_to_id');
+    }
+
+    public function document()
+    {
+        return $this->belongsTo(Document::class);
+    }
 }

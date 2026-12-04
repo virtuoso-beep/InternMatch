@@ -1,3 +1,4 @@
+import { Select } from "./Select";
 import { useEffect, useState } from "react";
 import { api, mutate } from "@/lib/api";
 import {
@@ -15,14 +16,20 @@ import {
   statusTone,
   studentName,
   formatRating,
+  ListPager,
+  type Tone,
 } from "./ui";
 import { Plus } from "lucide-react";
 import { toast } from "sonner";
 import { useSessionUser } from "./SessionGuard";
+import { TermSlot, TermTabs } from "./TermBar";
 import { ConfirmButton, ReasonButton } from "./actions";
 import { inputClass, toFormError, type FormError } from "./formUtils";
 import { EvaluationPanel } from "./EvaluationPanel";
+import { VisitLog } from "./VisitLog";
 import { AttendanceTable, InternProgress } from "./SupervisorMonitoring";
+import { TimeLogTable } from "./TimeLogTable";
+import { Paged } from "./Paged";
 
 export type Placement = {
   id: number;
@@ -65,6 +72,8 @@ type Journal = {
 export type Monitoring = {
   placement?: {
     status: string;
+    /** Why the deployment ended before the required hours (status incomplete). */
+    closure_reason?: string | null;
     hours_certified_at?: string | null;
     certified_minutes?: number | null;
   };
@@ -97,12 +106,19 @@ export function MonitoringWorkspace({
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   const [detail, setDetail] = useState("Weekly journals");
+  // Supervisors: the current term's interns, or earlier ones under History (students always see their own).
+  const [period, setPeriod] = useState<"current" | "history">("current");
+  const [historyTerm, setHistoryTerm] = useState("");
+  const termQuery =
+    user.role === "supervisor" && period === "history"
+      ? `&period=history${historyTerm ? `&history_term_id=${historyTerm}` : ""}`
+      : "";
   useEffect(() => {
     let active = true;
     setError("");
-    setResult(null);
+    // Keep what is on screen until the new results arrive, so nothing jumps.
     api<{ data: Placement[]; last_page: number }>(
-      `/placements?page=${page}${view === "interns" ? "&include=progress,evaluations" : ""}`,
+      `/placements?page=${page}${view === "interns" ? "&include=progress,evaluations" : ""}${termQuery}`,
     )
       .then((value) => {
         if (active) {
@@ -116,7 +132,7 @@ export function MonitoringWorkspace({
     return () => {
       active = false;
     };
-  }, [page, revision, view]);
+  }, [page, revision, view, termQuery]);
   const placement = result?.data.find((item) => item.id === selected);
   return (
     <>
@@ -136,6 +152,31 @@ export function MonitoringWorkspace({
           user.role === "student" && placement
             ? `${placement.host_establishment.name} · ${placement.opportunity.title}`
             : "Placement records, certified hours, and weekly journals."
+        }
+        aside={
+          user.role === "supervisor" ? (
+            <TermSlot
+              value={period}
+              historyTerm={historyTerm}
+              onHistoryTerm={(value) => {
+                setHistoryTerm(value);
+                setPage(1);
+              }}
+            />
+          ) : undefined
+        }
+        action={
+          <>
+            {user.role === "supervisor" && (
+              <TermTabs
+                value={period}
+                onChange={(value) => {
+                  setPeriod(value);
+                  setPage(1);
+                }}
+              />
+            )}
+          </>
         }
       />
       {error && (
@@ -205,7 +246,7 @@ export function MonitoringWorkspace({
         (user.role !== "student" || result.data.length > 1) && (
           <label className="mb-4 block text-sm">
             Placement
-            <select
+            <Select
               className="mt-1 block w-full rounded border bg-card p-2"
               value={selected ?? ""}
               onChange={(event) => setSelected(Number(event.target.value))}
@@ -216,7 +257,7 @@ export function MonitoringWorkspace({
                   {item.host_establishment.name} · {item.status}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
         )}
       {view === "interns" && placement && (
@@ -239,18 +280,8 @@ export function MonitoringWorkspace({
           }
         />
       )}
-      {result && result.last_page > 1 && (
-        <div className="mt-4 flex gap-3">
-          <Button disabled={page === 1} onClick={() => setPage(page - 1)}>
-            Previous
-          </Button>
-          <span>
-            {page} / {result.last_page}
-          </span>
-          <Button disabled={page === result.last_page} onClick={() => setPage(page + 1)}>
-            Next
-          </Button>
-        </div>
+      {result && (
+        <ListPager page={page} lastPage={result.last_page} noun="placements" onPage={setPage} />
       )}
     </>
   );
@@ -453,7 +484,7 @@ function StudentInternshipSummary({
             <Pill tone={statusTone(placement.status)}>{placement.status}</Pill>
           </div>
           <div>
-            <p className="mb-2 text-xs text-muted-foreground">MOA status</p>
+            <p className="mb-2 text-xs text-muted-foreground">Memorandum of Agreement status</p>
             <Pill tone={statusTone(moaStatus)}>{moaStatus}</Pill>
           </div>
         </Card>
@@ -588,34 +619,53 @@ export function PlacementMonitoring({
           <CardTitle>
             {placement.opportunity.title} · {placement.host_establishment.name}
           </CardTitle>
-          <p>
-            {placement.student_enrollment.program_term.program.code} · {placement.status} ·
-            Supervisor: {placement.supervisor?.name ?? "Unassigned"}
+          <p className="text-sm text-muted-foreground">
+            {placement.student_enrollment.program_term.program.code} ·{" "}
+            {PLACEMENT_STATE[current.status] ?? current.status} · Supervisor:{" "}
+            {placement.supervisor?.name ?? "not assigned yet"} · {niceDate(placement.starts_on)} to{" "}
+            {niceDate(placement.ends_on)}
           </p>
-          <p className="text-sm">
-            {placement.starts_on?.slice(0, 10) ?? "Start unset"} to{" "}
-            {placement.ends_on?.slice(0, 10) ?? "End unset"}
-          </p>
+          {data?.placement?.status === "incomplete" && (
+            <p className="mt-2 rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">
+              Ended before the required hours
+              {data.placement.closure_reason ? `: ${data.placement.closure_reason}` : "."} The
+              certified hours still count when the student finishes at another placement.
+            </p>
+          )}
           {progress && (
             <div className="mt-3 space-y-2">
-              <p>
-                Certified: {(progress.completed_minutes / 60).toFixed(2)} hours · Required:{" "}
-                {progress.required_hours ?? "Unconfirmed"} · Remaining:{" "}
-                {progress.remaining_minutes === null
-                  ? "Unconfirmed"
-                  : `${(progress.remaining_minutes / 60).toFixed(2)} hours`}
-              </p>
-              <p>
-                Remaining period:{" "}
-                {progress.remaining_days === null
-                  ? "End date not configured"
-                  : `${progress.remaining_days} days`}
-              </p>
-              <p className="text-sm text-muted-foreground">
-                {progress.method}{" "}
-                {!progress.hours_rule_configured &&
-                  "The program alert levels for hours have not been set."}
-              </p>
+              <div>
+                <div className="flex flex-wrap justify-between gap-2 text-sm">
+                  <span className="font-medium">
+                    {formatHours(progress.completed_minutes)} of {progress.required_hours ?? "?"}{" "}
+                    hours done
+                  </span>
+                  <span className="text-muted-foreground">
+                    {progress.remaining_minutes === null
+                      ? "Required hours not confirmed"
+                      : `${formatHours(progress.remaining_minutes)} hours left`}
+                    {" · "}
+                    {progress.remaining_days === null
+                      ? "no end date"
+                      : `${progress.remaining_days} days left in the period`}
+                  </span>
+                </div>
+                {progress.required_hours ? (
+                  <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-muted">
+                    <div
+                      className="h-full rounded-full bg-brand"
+                      style={{
+                        width: `${Math.min(100, (progress.completed_minutes / 60 / progress.required_hours) * 100)}%`,
+                      }}
+                    />
+                  </div>
+                ) : null}
+              </div>
+              {!progress.hours_rule_configured && (
+                <p className="text-sm text-muted-foreground">
+                  The program alert levels for hours have not been set.
+                </p>
+              )}
               {progress.flags.map((flag) => (
                 <p key={flag.code} className="rounded border border-warn/40 bg-warn/10 p-3">
                   Attention required: {flag.description}
@@ -659,6 +709,23 @@ export function PlacementMonitoring({
                   Certify hours
                 </ConfirmButton>
               )}
+              {current.status === "active" && (
+                <ReasonButton
+                  variant="outline"
+                  title={`End ${studentName(placement.student_enrollment.student.user)}'s deployment as incomplete?`}
+                  description={`Use this when the student stops before the required ${progress.required_hours ?? ""} hours (stopped attending, company closed, term ended). The ${(progress.completed_minutes / 60).toFixed(1)} certified hours are kept and still count. The student can be placed again to finish the remaining hours. Time logs not yet certified by the supervisor are left out.`}
+                  label="Why is it ending early?"
+                  minLength={5}
+                  submitLabel="End as incomplete"
+                  success="Deployment ended as incomplete"
+                  onSubmit={(reason) =>
+                    mutate(`/placements/${placement.id}/end-incomplete`, { reason })
+                  }
+                  onDone={refresh}
+                >
+                  End as incomplete
+                </ReasonButton>
+              )}
               {certified && (
                 <ConfirmButton
                   tone="danger"
@@ -684,7 +751,7 @@ export function PlacementMonitoring({
           <CardTitle>Time logs</CardTitle>
           {canSubmit && (
             <div className="mb-4">
-              <Button onClick={() => setTimeEditor(emptyTime)}>
+              <Button variant="outline" onClick={() => setTimeEditor(emptyTime)}>
                 <Plus size={16} aria-hidden="true" />
                 Add time log
               </Button>
@@ -699,6 +766,8 @@ export function PlacementMonitoring({
                 action(`/time-logs/${id}/verify`, { status, notes: notes || null })
               }
             />
+          ) : user.role !== "student" && data ? (
+            data.time_logs.length > 0 && <TimeLogTable logs={data.time_logs} />
           ) : (
             <div className="divide-y">
               {data?.time_logs.map((log) => (
@@ -752,6 +821,7 @@ export function PlacementMonitoring({
           {canSubmit && (
             <div className="mb-4">
               <Button
+                variant="outline"
                 onClick={() =>
                   setJournalEditor({ week_starts_on: "", content: "", status: "draft" })
                 }
@@ -762,96 +832,113 @@ export function PlacementMonitoring({
             </div>
           )}
           {data?.journals.length === 0 && <p>No journals recorded.</p>}
-          <div className="divide-y">
-            {data?.journals.map((entry) => (
-              <section key={entry.id} className="space-y-2 py-3 text-sm">
-                <p className="font-semibold">
-                  Week of {entry.week_starts_on.slice(0, 10)} · {entry.status}
-                </p>
-                <p className="whitespace-pre-wrap">{entry.content}</p>
-                {entry.status === "rejected" && entry.review_comments && (
-                  <p className="rounded-lg border border-warn/40 bg-warn-soft p-3">
-                    Returned for correction: {entry.review_comments}
-                  </p>
-                )}
-                {canSubmit && ["draft", "rejected"].includes(entry.status) && (
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() =>
-                        setJournalEditor({
-                          week_starts_on: entry.week_starts_on.slice(0, 10),
-                          content: entry.content,
-                          status: "draft",
-                          ...(entry.review_comments ? { reason: entry.review_comments } : {}),
-                        })
-                      }
-                    >
-                      {entry.status === "rejected" ? "Revise journal" : "Edit journal"}
-                    </Button>
-                    {entry.status === "draft" && (
-                      <ConfirmButton
-                        size="sm"
-                        variant="primary"
-                        title={`Submit the journal for the week of ${entry.week_starts_on.slice(0, 10)}?`}
-                        description="Your coordinator reviews it. A submitted journal cannot be edited unless it is returned."
-                        confirmLabel="Submit journal"
-                        success="Journal submitted"
-                        onConfirm={() =>
-                          mutate(`/placements/${placement.id}/journals`, {
-                            week_starts_on: entry.week_starts_on.slice(0, 10),
-                            content: entry.content,
-                            status: "submitted",
-                          })
-                        }
-                        onDone={refresh}
-                      >
-                        Submit journal
-                      </ConfirmButton>
+          <Paged
+            items={[...(data?.journals ?? [])].sort((a, b) =>
+              b.week_starts_on.localeCompare(a.week_starts_on),
+            )}
+            noun="journals"
+            perPage={5}
+          >
+            {(journals) => (
+              <div className="divide-y">
+                {journals.map((entry) => (
+                  <section key={entry.id} className="space-y-2 py-3 text-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-semibold">{weekLabel(entry.week_starts_on)}</p>
+                      <Pill tone={JOURNAL_STATE[entry.status]?.tone ?? "muted"}>
+                        {entry.status === "submitted" && user.role === "coordinator"
+                          ? "Waiting for your review"
+                          : (JOURNAL_STATE[entry.status]?.label ?? entry.status)}
+                      </Pill>
+                    </div>
+                    <p className="whitespace-pre-wrap rounded-lg bg-muted/30 p-3 leading-relaxed">
+                      {entry.content}
+                    </p>
+                    {entry.status === "rejected" && entry.review_comments && (
+                      <p className="rounded-lg border border-warn/40 bg-warn-soft p-3">
+                        Returned for correction: {entry.review_comments}
+                      </p>
                     )}
-                  </div>
-                )}
-                {user.role === "coordinator" && entry.status === "submitted" && (
-                  <div className="flex flex-wrap gap-2">
-                    <ConfirmButton
-                      size="sm"
-                      title={`Approve the journal for the week of ${entry.week_starts_on.slice(0, 10)}?`}
-                      description={`Approve the weekly journal from ${studentName(placement.student_enrollment.student.user)}. The intern is notified.`}
-                      confirmLabel="Approve"
-                      success="Journal approved"
-                      onConfirm={() =>
-                        mutate(`/journals/${entry.id}/review`, {
-                          status: "approved",
-                          comments: null,
-                        })
-                      }
-                      onDone={refresh}
-                    >
-                      Approve journal
-                    </ConfirmButton>
-                    <ReasonButton
-                      size="sm"
-                      title={`Return the journal for the week of ${entry.week_starts_on.slice(0, 10)}`}
-                      description="The intern sees this reason and can revise and resubmit the journal."
-                      submitLabel="Return journal"
-                      field="comments"
-                      success="Journal returned for correction"
-                      onSubmit={(reason) =>
-                        mutate(`/journals/${entry.id}/review`, {
-                          status: "rejected",
-                          comments: reason,
-                        })
-                      }
-                      onDone={refresh}
-                    >
-                      Return for correction
-                    </ReasonButton>
-                  </div>
-                )}
-              </section>
-            ))}
-          </div>
+                    {canSubmit && ["draft", "rejected"].includes(entry.status) && (
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            setJournalEditor({
+                              week_starts_on: entry.week_starts_on.slice(0, 10),
+                              content: entry.content,
+                              status: "draft",
+                              ...(entry.review_comments ? { reason: entry.review_comments } : {}),
+                            })
+                          }
+                        >
+                          {entry.status === "rejected" ? "Revise journal" : "Edit journal"}
+                        </Button>
+                        {entry.status === "draft" && (
+                          <ConfirmButton
+                            size="sm"
+                            variant="primary"
+                            title={`Submit the journal for the week of ${entry.week_starts_on.slice(0, 10)}?`}
+                            description="Your coordinator reviews it. A submitted journal cannot be edited unless it is returned."
+                            confirmLabel="Submit journal"
+                            success="Journal submitted"
+                            onConfirm={() =>
+                              mutate(`/placements/${placement.id}/journals`, {
+                                week_starts_on: entry.week_starts_on.slice(0, 10),
+                                content: entry.content,
+                                status: "submitted",
+                              })
+                            }
+                            onDone={refresh}
+                          >
+                            Submit journal
+                          </ConfirmButton>
+                        )}
+                      </div>
+                    )}
+                    {user.role === "coordinator" && entry.status === "submitted" && (
+                      <div className="flex flex-wrap gap-2">
+                        <ConfirmButton
+                          size="sm"
+                          title={`Approve the journal for the week of ${entry.week_starts_on.slice(0, 10)}?`}
+                          description={`Approve the weekly journal from ${studentName(placement.student_enrollment.student.user)}. The intern is notified.`}
+                          confirmLabel="Approve"
+                          success="Journal approved"
+                          onConfirm={() =>
+                            mutate(`/journals/${entry.id}/review`, {
+                              status: "approved",
+                              comments: null,
+                            })
+                          }
+                          onDone={refresh}
+                        >
+                          Approve journal
+                        </ConfirmButton>
+                        <ReasonButton
+                          size="sm"
+                          title={`Return the journal for the week of ${entry.week_starts_on.slice(0, 10)}`}
+                          description="The intern sees this reason and can revise and resubmit the journal."
+                          submitLabel="Return journal"
+                          field="comments"
+                          success="Journal returned for correction"
+                          onSubmit={(reason) =>
+                            mutate(`/journals/${entry.id}/review`, {
+                              status: "rejected",
+                              comments: reason,
+                            })
+                          }
+                          onDone={refresh}
+                        >
+                          Return for correction
+                        </ReasonButton>
+                      </div>
+                    )}
+                  </section>
+                ))}
+              </div>
+            )}
+          </Paged>
         </Card>
       )}
       {(user.role === "student"
@@ -859,6 +946,9 @@ export function PlacementMonitoring({
         : section === "all" || section === "Evaluations") && (
         <EvaluationPanel placementId={placement.id} placementStatus={current.status} />
       )}
+      {user.role !== "student" &&
+        user.role !== "supervisor" &&
+        (section === "all" || section === "Evaluations") && <VisitLog placementId={placement.id} />}
       {timeEditor && (
         <TimeLogModal
           placementId={placement.id}
@@ -883,6 +973,42 @@ export function PlacementMonitoring({
       )}
     </div>
   );
+}
+
+const PLACEMENT_STATE: Record<string, string> = {
+  pending: "Waiting for approval",
+  approved: "Approved, not started",
+  active: "Interning now",
+  completed: "Completed",
+  incomplete: "Incomplete",
+  cancelled: "Cancelled",
+  rejected: "Not approved",
+};
+const niceDate = (value: string | null | undefined) =>
+  value
+    ? new Date(`${value.slice(0, 10)}T00:00:00`).toLocaleDateString("en-PH", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      })
+    : "not set";
+/** 152 → "152", 151.5 → "151.5" (hours from minutes, no trailing zeros). */
+const formatHours = (minutes: number) => String(Math.round((minutes / 60) * 10) / 10);
+const JOURNAL_STATE: Record<string, { label: string; tone: Tone }> = {
+  draft: { label: "Draft (not sent yet)", tone: "muted" },
+  submitted: { label: "Sent, waiting for review", tone: "info" },
+  approved: { label: "Approved", tone: "success" },
+  rejected: { label: "Returned for correction", tone: "warn" },
+};
+/** "Week of Aug 10 – 16, 2026" from the Monday the journal covers. */
+function weekLabel(start: string) {
+  const from = new Date(`${start.slice(0, 10)}T00:00:00`);
+  const to = new Date(from);
+  to.setDate(from.getDate() + 6);
+  const month = (d: Date) => d.toLocaleDateString("en-PH", { month: "short" });
+  return from.getMonth() === to.getMonth()
+    ? `Week of ${month(from)} ${from.getDate()} – ${to.getDate()}, ${to.getFullYear()}`
+    : `Week of ${month(from)} ${from.getDate()} – ${month(to)} ${to.getDate()}, ${to.getFullYear()}`;
 }
 
 type JournalDraft = { week_starts_on: string; content: string; status: string; reason?: string };
@@ -1072,7 +1198,7 @@ function JournalModal({
         />
       </FormField>
       <FormField label="Save as">
-        <select
+        <Select
           name="status"
           className={inputClass}
           value={value.status}
@@ -1080,7 +1206,7 @@ function JournalModal({
         >
           <option value="draft">Draft</option>
           <option value="submitted">Submit for review</option>
-        </select>
+        </Select>
       </FormField>
     </FormModal>
   );

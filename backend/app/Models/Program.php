@@ -13,6 +13,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 #[Fillable(['code', 'name', 'cluster', 'required_ojt_hours', 'internship_term', 'evaluation_rubric_id', 'is_active'])]
 class Program extends Model
 {
+    /** The order programs are always listed in (not alphabetical): BSA, BSCRIM, BSIT, then any other program. */
+    public const DISPLAY_ORDER = "CASE programs.code WHEN 'BSA' THEN 1 WHEN 'BSCRIM' THEN 2 WHEN 'BSIT' THEN 3 ELSE 9 END, programs.code";
+
     /** @use HasFactory<ProgramFactory> */
     use HasFactory;
 

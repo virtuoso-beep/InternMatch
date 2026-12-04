@@ -1,8 +1,9 @@
+import { Select } from "./Select";
 import { useEffect, useState } from "react";
 import { api, mutate } from "@/lib/api";
 import { toast } from "sonner";
 import { Button, Card, CardTitle, FormField, FormModal, PageHeader } from "./ui";
-import { inputClass, toFormError, type FormError } from "./formUtils";
+import { selectClass, inputClass, toFormError, type FormError } from "./formUtils";
 import { AcademicSetup } from "./AcademicSetup";
 
 type Program = {
@@ -60,7 +61,7 @@ export function ProgramRegistry() {
         <label className="text-sm">
           Find program
           <input
-            className="mt-1 block rounded border p-2"
+            className={`mt-1 ${inputClass} block`}
             placeholder="Code, name or cluster"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
@@ -68,16 +69,16 @@ export function ProgramRegistry() {
         </label>
         <label className="text-sm">
           Required hours
-          <select
+          <Select
             aria-label="Filter required hours"
-            className="mt-1 block rounded border p-2"
+            className={`mt-1 ${selectClass} block`}
             value={confirmation}
             onChange={(event) => setConfirmation(event.target.value)}
           >
             <option value="">All programs</option>
             <option value="confirmed">Hours recorded</option>
             <option value="unconfirmed">Awaiting confirmation</option>
-          </select>
+          </Select>
         </label>
         <Button
           variant="outline"

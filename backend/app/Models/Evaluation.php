@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-#[Fillable(['placement_id', 'evaluation_rubric_id', 'evaluator_id', 'period', 'status', 'comments', 'submitted_at'])]
+#[Fillable(['placement_id', 'evaluation_rubric_id', 'evaluator_id', 'period', 'status', 'comments', 'form_details', 'submitted_at'])]
 class Evaluation extends Model
 {
     /** @use HasFactory<EvaluationFactory> */
@@ -21,6 +21,7 @@ class Evaluation extends Model
         return [
             'status' => EvaluationStatus::class,
             'submitted_at' => 'immutable_datetime',
+            'form_details' => 'array',
         ];
     }
 

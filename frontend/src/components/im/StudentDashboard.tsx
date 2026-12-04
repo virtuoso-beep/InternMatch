@@ -1,21 +1,31 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { Briefcase, ClipboardCheck, Clock, ListOrdered, RotateCw } from "lucide-react";
-import { api } from "@/lib/api";
-import { TONE_COLOR } from "@/lib/status";
-import { Button, Card, PageHeader, Pill, formatSimilarity, statusTone } from "./ui";
-import { inputClass } from "./formUtils";
 import {
-  ActionList,
-  EmptyState,
-  ErrorState,
-  KpiCard,
-  LoadingBlock,
-  SectionHeading,
-  type ActionItem,
-} from "./ds";
-import { ChartCard, DonutChartView } from "./charts";
+  AlertTriangle,
+  Building2,
+  FileX,
+  ListOrdered,
+  PartyPopper,
+  Sparkles,
+  Upload,
+} from "lucide-react";
+import { api } from "@/lib/api";
+import { useSessionUser } from "./SessionGuard";
+import { FilterTabs, PageHeader, Pill, formatSimilarity, statusTone } from "./ui";
+import { EmptyState, ErrorState, LoadingBlock } from "./ds";
 import { SimilarityScoreLabel } from "./SimilarityScoreLabel";
+import { GettingStarted } from "./GettingStarted";
+import {
+  Donut,
+  Panel,
+  PanelLink,
+  PanelMessage,
+  PanelSkeleton,
+  ProgressRing,
+  TaskQueue,
+  type Task,
+} from "./DashboardKit";
+import { greeting, todayLabel } from "./dashboardUtils";
 
 type Enrollment = {
   id: number;
@@ -66,12 +76,12 @@ type Monitoring = {
   };
 };
 
-const linkClass = "text-sm font-semibold text-brand hover:underline";
 const number = (value: number) => value.toLocaleString("en-PH", { maximumFractionDigits: 2 });
 const manila = (value: string) =>
   new Date(value).toLocaleDateString("en-PH", { timeZone: "Asia/Manila", dateStyle: "medium" });
 
 export function StudentDashboard() {
+  const user = useSessionUser();
   const [enrollments, setEnrollments] = useState<Enrollment[] | null>(null);
   const [selected, setSelected] = useState("");
   const [revision, setRevision] = useState(0);
@@ -79,7 +89,6 @@ export function StudentDashboard() {
   useEffect(() => {
     let active = true;
     setError("");
-    setEnrollments(null);
     api<{ data: Enrollment[] }>("/enrollments")
       .then(({ data }) => {
         if (!active) return;
@@ -101,44 +110,30 @@ export function StudentDashboard() {
   }, [revision]);
   const enrollment = enrollments?.find((e) => String(e.id) === selected);
   return (
-    <div className="space-y-8">
+    <div className="space-y-5">
       <PageHeader
-        title="Dashboard"
+        title={greeting(user.name)}
         subtitle={
           enrollment
             ? `${enrollment.program_term.program.name}${enrollment.year_level ? `, year ${enrollment.year_level}` : ""} · ${enrollment.program_term.academic_term.name} ${enrollment.program_term.academic_term.academic_year}`
-            : "Your requirements, recommendations and internship progress"
-        }
-        action={
-          <>
-            {enrollments && enrollments.length > 1 && (
-              <label className="flex items-center gap-2 text-sm font-medium">
-                <span className="whitespace-nowrap">Enrollment</span>
-                <select
-                  className={`${inputClass} w-auto`}
-                  value={selected}
-                  onChange={(e) => setSelected(e.target.value)}
-                >
-                  {enrollments.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {e.program_term.program.code} · {e.program_term.academic_term.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setRevision((v) => v + 1)}
-              disabled={!enrollments && !error}
-            >
-              <RotateCw size={14} aria-hidden="true" />
-              Refresh
-            </Button>
-          </>
+            : todayLabel()
         }
       />
+      {enrollments && enrollments.length > 1 && (
+        <FilterTabs
+          label="Enrollment"
+          options={enrollments.map(
+            (e) =>
+              [
+                String(e.id),
+                `${e.program_term.program.code} · ${e.program_term.academic_term.name}`,
+                undefined,
+              ] as const,
+          )}
+          value={selected}
+          onChange={setSelected}
+        />
+      )}
       {error && (
         <ErrorState
           title="Could not load your enrollment"
@@ -168,7 +163,6 @@ function EnrollmentDashboard({ enrollment }: { enrollment: Enrollment }) {
     { matches: "", requirements: "", progress: "" },
   );
   const [loading, setLoading] = useState(true);
-  const [retry, setRetry] = useState(0);
   // A completed or ended placement is not "current"; fall back to the student's latest own placement.
   const [past, setPast] = useState<PastPlacement | null>(null);
   useEffect(() => {
@@ -215,7 +209,7 @@ function EnrollmentDashboard({ enrollment }: { enrollment: Enrollment }) {
     return () => {
       active = false;
     };
-  }, [enrollment.id, placementId, retry]);
+  }, [enrollment.id, placementId]);
 
   const rows = useMemo(
     () =>
@@ -255,314 +249,273 @@ function EnrollmentDashboard({ enrollment }: { enrollment: Enrollment }) {
     )
     .slice(0, 6);
 
-  const actions: ActionItem[] = [];
+  const tasks: Task[] = [];
   progress?.flags.forEach((flag) =>
-    actions.push({
+    tasks.push({
       id: `flag-${flag.code}`,
       tone: "danger",
-      to: "/student/internship",
+      icon: AlertTriangle,
       title: flag.description,
+      to: "/student/internship",
+      action: "Open",
     }),
   );
   if (returned)
-    actions.push({
+    tasks.push({
       id: "returned",
+      count: returned,
       tone: "danger",
+      icon: FileX,
+      title: `${returned === 1 ? "Document" : "Documents"} returned for correction`,
+      detail: "Fix and upload again",
       to: "/student/requirements",
-      title: `${returned} ${returned === 1 ? "document was" : "documents were"} returned for correction`,
+      action: "Fix",
     });
   if (todo > 0)
-    actions.push({
+    tasks.push({
       id: "todo",
+      count: todo,
       tone: "warn",
+      icon: Upload,
+      title: `Required ${todo === 1 ? "item" : "items"} not yet submitted or attended`,
+      detail: "Your coordinator needs these before you can be placed",
       to: "/student/requirements",
-      title: `${todo} required ${todo === 1 ? "item is" : "items are"} not yet submitted or attended`,
+      action: "Submit",
     });
   if (placement?.status === "approved")
-    actions.push({
+    tasks.push({
       id: "approved",
-      tone: "info",
-      to: "/student/internship",
+      tone: "success",
+      icon: PartyPopper,
       title: "Your placement is approved",
-      detail: "Time logs open when your coordinator marks the internship active.",
+      detail: "Time logs open when your coordinator marks the internship active",
+      to: "/student/internship",
+      action: "View",
     });
   if (!placement && recommendations?.length === 0)
-    actions.push({
+    tasks.push({
       id: "recommend",
       tone: "info",
-      to: "/student/recommendations",
+      icon: Sparkles,
       title: "No saved recommendations yet",
-      detail: "Update your competencies, then generate recommendations.",
+      detail: "Update your competencies, then generate recommendations",
+      to: "/student/recommendations",
+      action: "Start",
     });
 
   const requirementSlices = [
-    { label: "Done", value: finished, color: TONE_COLOR.success },
-    { label: "Waiting for review", value: waiting, color: TONE_COLOR.warn },
-    { label: "To do", value: Math.max(0, todo), color: TONE_COLOR.brand },
+    { label: "Done", value: finished, color: "var(--success)" },
+    { label: "Waiting for review", value: waiting, color: "var(--warn)" },
+    { label: "To do", value: Math.max(0, todo), color: "var(--brand)" },
   ];
 
   return (
     <>
-      <section aria-labelledby="student-attention">
-        <SectionHeading id="student-attention" title="Needs your attention" />
-        <ActionList
-          items={actions}
-          loading={loading}
-          emptyText="Nothing needs your attention right now."
+      {!loading && (
+        <GettingStarted
+          documentsUploaded={(checklist?.submissions.length ?? 0) > 0}
+          hasRecommendations={(recommendations?.length ?? 0) > 0}
+          placed={!!placement}
         />
-      </section>
-
-      <section aria-labelledby="student-kpis">
-        <SectionHeading id="student-kpis" title="Your internship at a glance" />
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <Card className="p-4 sm:col-span-2">
-            <div className="flex items-center justify-between gap-3">
-              <p className="text-sm font-medium text-muted-foreground">
-                Certified internship hours
-              </p>
-              <span className="rounded-lg bg-success-soft p-1.5 text-success">
-                <Clock size={16} strokeWidth={1.9} aria-hidden="true" />
-              </span>
-            </div>
-            {loading ? (
-              <LoadingBlock label="Loading certified hours" rows={2} />
-            ) : failed.progress ? (
-              <p className="mt-2 text-sm text-brand">Certified hours could not be loaded.</p>
-            ) : !placement ? (
-              <p className="mt-2 text-sm text-muted-foreground">
-                Hours are counted once a placement is recorded.
-              </p>
-            ) : (
-              <>
-                <p className="mt-2 text-3xl font-semibold tracking-tight tabular-nums">
-                  {hours === null ? "—" : number(hours)}
-                  <span className="ml-1.5 text-base font-normal text-muted-foreground">
-                    of {target === null ? "—" : number(target)} hours
-                  </span>
-                </p>
-                {percent !== null && (
-                  <div className="mt-3">
-                    <div
-                      role="progressbar"
-                      aria-label="Certified internship hours"
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                      aria-valuenow={Math.round(percent)}
-                      className="h-2.5 overflow-hidden rounded-full bg-muted"
-                    >
-                      <div
-                        className="h-full rounded-full bg-success transition-[width] duration-300"
-                        style={{ width: `${percent}%` }}
-                      />
-                    </div>
-                    <p className="mt-2 text-xs text-muted-foreground">
-                      {Math.round(percent)}% of required hours certified
-                      {progress?.remaining_minutes !== null &&
-                      progress?.remaining_minutes !== undefined
-                        ? ` · ${number(progress.remaining_minutes / 60)} hours remaining`
-                        : ""}
-                      . Pending time logs are not included.
-                    </p>
-                  </div>
-                )}
-                {target === null && (
-                  <p className="mt-2 text-xs text-muted-foreground">
-                    Required hours are awaiting department confirmation.
-                  </p>
-                )}
-              </>
-            )}
-          </Card>
-          <KpiCard
-            label="Required items completed"
-            value={required ? `${finished} of ${required.length}` : null}
-            icon={ClipboardCheck}
-            tone="success"
-            loading={loading}
-            to="/student/requirements"
-            hint="Approved documents and confirmed events"
-          />
-          <KpiCard
-            label="Placement"
-            value={
-              placement
-                ? placement.status.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase())
-                : "Not placed"
-            }
-            icon={Briefcase}
-            tone={placement ? statusTone(placement.status) : "muted"}
-            loading={loading}
-            to="/student/internship"
-            hint={
-              placement ? placement.host_establishment.name : "Your coordinator records placements"
-            }
-          />
-        </div>
-      </section>
-
-      <section aria-labelledby="student-detail" className="grid items-start gap-4 xl:grid-cols-5">
-        <h2 id="student-detail" className="sr-only">
-          Requirements and recommendations
-        </h2>
-        <ChartCard
-          className="xl:col-span-2"
-          title="Required items by status"
-          description="Required documents and events for this enrollment"
-          loading={loading}
-          error={failed.requirements}
-          onRetry={() => setRetry((v) => v + 1)}
-          isEmpty={!required?.length}
-          emptyTitle="No required items configured yet"
-          emptyDescription="Your coordinator sets the requirements for this cohort."
+      )}
+      <div className="grid gap-5 lg:grid-cols-3">
+        <Panel
+          title="Internship hours"
+          description="Certified by your company supervisor"
+          action={<PanelLink to="/student/internship">Time logs</PanelLink>}
         >
-          <DonutChartView
-            title="Required items by status"
-            slices={requirementSlices}
-            totalLabel="required"
-            unit="items"
-          />
-        </ChartCard>
-
-        <Card className="xl:col-span-3">
-          <SectionHeading
-            title="Requirement checklist"
-            description="Outstanding required items first"
-            action={
-              <Link
-                to="/student/$section"
-                params={{ section: "requirements" }}
-                className={linkClass}
-              >
-                Open requirements
-              </Link>
-            }
-          />
-          {failed.requirements ? (
-            <ErrorState
-              title="Could not load requirements"
-              message={failed.requirements}
-              onRetry={() => setRetry((v) => v + 1)}
-            />
-          ) : loading ? (
-            <LoadingBlock label="Loading requirements" rows={4} />
-          ) : !rows?.length ? (
-            <EmptyState compact title="No requirements configured for this cohort yet" />
+          {loading ? (
+            <PanelSkeleton />
+          ) : failed.progress ? (
+            <PanelMessage>Certified hours could not be loaded.</PanelMessage>
           ) : (
-            <>
-              <ul className="divide-y divide-border">
-                {shownRows.map((row) => (
-                  <li key={row.id} className="flex items-start justify-between gap-3 py-2.5">
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium">{row.requirement_type.name}</p>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        {row.is_required ? "Required" : "Optional"}
-                        {row.due_at ? ` · due ${manila(row.due_at)}` : ""}
-                      </p>
-                    </div>
-                    <Pill
-                      tone={row.done ? "success" : row.status === "rejected" ? "brand" : "warn"}
-                    >
-                      {row.status.replaceAll("_", " ")}
-                    </Pill>
-                  </li>
-                ))}
-              </ul>
-              {rows.length > 6 && (
-                <p className="mt-3 text-xs text-muted-foreground">
-                  Showing 6 of {rows.length} items.
+            <div className="flex flex-col items-center gap-3 p-5 text-center">
+              <ProgressRing
+                percent={placement ? percent : 0}
+                label={!placement ? "0%" : percent === null ? "—" : `${Math.round(percent)}%`}
+                sublabel={
+                  !placement
+                    ? "not started"
+                    : target === null
+                      ? "target not set"
+                      : `of ${number(target)} hours`
+                }
+              />
+              {placement ? (
+                <p className="text-sm">
+                  <span className="font-semibold tabular-nums">
+                    {hours === null ? "—" : number(hours)}
+                  </span>{" "}
+                  hours certified
+                  {progress?.remaining_minutes !== null && progress?.remaining_minutes !== undefined
+                    ? ` · ${number(progress.remaining_minutes / 60)} to go`
+                    : ""}
                 </p>
-              )}
-            </>
+              ) : null}
+              <p className="text-xs text-muted-foreground">
+                {placement
+                  ? "Time logs still waiting for your supervisor are not counted yet."
+                  : "Hours are counted once a placement is recorded."}
+              </p>
+            </div>
           )}
-        </Card>
-      </section>
+        </Panel>
+        <Panel
+          title="Requirements"
+          description="Required documents and events"
+          action={<PanelLink to="/student/requirements">Open</PanelLink>}
+        >
+          {loading ? (
+            <PanelSkeleton />
+          ) : failed.requirements ? (
+            <PanelMessage>{failed.requirements}</PanelMessage>
+          ) : !required?.length ? (
+            <PanelMessage>Your coordinator has not set requirements yet.</PanelMessage>
+          ) : (
+            <Donut slices={requirementSlices} totalLabel="required" unit="items" size={140} />
+          )}
+        </Panel>
+        <Panel
+          title="Placement"
+          description="Where you will do your internship"
+          action={<PanelLink to="/student/internship">Details</PanelLink>}
+        >
+          {loading ? (
+            <PanelSkeleton />
+          ) : !placement ? (
+            <div className="flex flex-col items-center gap-2 p-6 text-center">
+              <span className="rounded-full bg-muted p-3 text-muted-foreground">
+                <Building2 size={22} aria-hidden="true" />
+              </span>
+              <p className="text-sm font-medium">Not placed yet</p>
+              <p className="text-xs text-muted-foreground">
+                Your coordinator records your placement after reviewing your recommendations.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4 p-5">
+              <div className="flex items-start gap-3">
+                <span className="rounded-lg bg-brand-soft p-2.5 text-brand">
+                  <Building2 size={20} aria-hidden="true" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block font-semibold">{placement.host_establishment.name}</span>
+                  <span className="block text-sm text-muted-foreground">
+                    {placement.opportunity.title}
+                  </span>
+                </span>
+              </div>
+              <div className="flex items-center justify-between border-t border-border pt-3 text-sm">
+                <span className="text-muted-foreground">Status</span>
+                <Pill tone={statusTone(placement.status)}>{placement.status}</Pill>
+              </div>
+              <div className="flex items-center justify-between text-sm">
+                <span className="text-muted-foreground">Required items done</span>
+                <span className="font-semibold tabular-nums">
+                  {required ? `${finished} of ${required.length}` : "—"}
+                </span>
+              </div>
+            </div>
+          )}
+        </Panel>
+      </div>
 
-      <section aria-labelledby="student-recs">
-        <SectionHeading
-          id="student-recs"
-          title="Top recommendations"
-          description="Your latest saved matches, ranked by similarity score"
-          action={
-            <Link
-              to="/student/$section"
-              params={{ section: "recommendations" }}
-              className={linkClass}
-            >
-              All recommendations
-            </Link>
-          }
-        />
+      <div className="grid gap-5 lg:grid-cols-3">
+        <TaskQueue className="lg:col-span-2" tasks={tasks} ready={!loading} />
+        <Panel
+          title="Checklist"
+          description="Outstanding items first"
+          action={<PanelLink to="/student/requirements">All</PanelLink>}
+        >
+          {loading ? (
+            <PanelSkeleton rows={4} />
+          ) : !rows?.length ? (
+            <PanelMessage>No requirements for this cohort yet.</PanelMessage>
+          ) : (
+            <ul className="divide-y divide-border">
+              {shownRows.map((row) => (
+                <li key={row.id} className="flex items-center gap-3 px-5 py-2.5">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium">
+                      {row.requirement_type.name}
+                    </span>
+                    <span className="block truncate text-xs text-muted-foreground">
+                      {row.is_required ? "Required" : "Optional"}
+                      {row.due_at ? ` · due ${manila(row.due_at)}` : ""}
+                    </span>
+                  </span>
+                  <Pill tone={row.done ? "success" : row.status === "rejected" ? "brand" : "warn"}>
+                    {row.status.replaceAll("_", " ")}
+                  </Pill>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+      </div>
+
+      <Panel
+        title="Top recommendations"
+        description="Your latest saved matches, ranked by similarity score"
+        action={<PanelLink to="/student/recommendations">All recommendations</PanelLink>}
+      >
         {failed.matches ? (
-          <ErrorState
-            title="Could not load recommendations"
-            message={failed.matches}
-            onRetry={() => setRetry((v) => v + 1)}
-          />
+          <PanelMessage>{failed.matches}</PanelMessage>
         ) : loading ? (
-          <Card>
-            <LoadingBlock label="Loading recommendations" rows={3} />
-          </Card>
+          <PanelSkeleton rows={2} />
         ) : !recommendations?.length ? (
-          <EmptyState
-            icon={ListOrdered}
-            title="No saved recommendations yet"
-            description="Recommendations use your competencies. Update them, then generate recommendations."
-            action={
-              <Link
-                to="/student/$section"
-                params={{ section: "recommendations" }}
-                className={linkClass}
-              >
-                Go to recommendations
-              </Link>
-            }
-          />
+          <div className="flex flex-col items-center gap-2 p-8 text-center">
+            <span className="rounded-full bg-info-soft p-3 text-info">
+              <ListOrdered size={22} aria-hidden="true" />
+            </span>
+            <p className="text-sm font-medium">No saved recommendations yet</p>
+            <p className="text-xs text-muted-foreground">
+              Recommendations use your competencies. Update them, then generate recommendations.
+            </p>
+          </div>
         ) : (
           <>
-            <ul className="grid gap-3 md:grid-cols-3">
+            <ul className="grid gap-3 p-5 md:grid-cols-3">
               {recommendations.slice(0, 3).map((item) => (
                 <li key={item.id}>
                   <Link
                     to="/student/$section"
                     params={{ section: "recommendations" }}
-                    className="block h-full rounded-xl border border-border bg-card p-4 shadow-xs transition-colors hover:border-brand/40 hover:bg-brand-soft/30"
+                    className="block h-full rounded-xl border border-border p-4 transition-colors hover:border-brand/40 hover:bg-brand-soft/30"
                   >
-                    <p className="text-xs font-medium text-muted-foreground">Rank {item.rank}</p>
-                    <p className="mt-1 font-semibold">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex size-7 items-center justify-center rounded-full bg-brand text-xs font-semibold text-brand-foreground">
+                        {item.rank}
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        <SimilarityScoreLabel align="end" />{" "}
+                        <span className="font-semibold text-foreground tabular-nums">
+                          {formatSimilarity(item.similarity_score)}
+                        </span>
+                      </span>
+                    </div>
+                    <p className="mt-3 font-semibold">
                       {item.snapshot.host_name ?? "Host not recorded"}
                     </p>
                     <p className="mt-0.5 text-sm text-muted-foreground">
                       {item.snapshot.opportunity_title ?? "Internship opportunity"}
                     </p>
-                    <dl className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                      <div>
-                        <dt className="inline">
-                          <SimilarityScoreLabel />{" "}
-                        </dt>
-                        <dd className="inline font-semibold text-foreground tabular-nums">
-                          {formatSimilarity(item.similarity_score)}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="sr-only">Distance</dt>
-                        <dd className="inline">
-                          {item.distance_km === null
-                            ? "Distance not recorded"
-                            : `${Number(item.distance_km).toFixed(2)} km straight-line`}
-                        </dd>
-                      </div>
-                    </dl>
+                    <p className="mt-3 text-xs text-muted-foreground">
+                      {item.distance_km === null
+                        ? "Distance not recorded"
+                        : `${Number(item.distance_km).toFixed(1)} km straight-line`}
+                    </p>
                   </Link>
                 </li>
               ))}
             </ul>
-            <p className="mt-3 text-xs text-muted-foreground">
+            <p className="border-t border-border px-5 py-3 text-xs text-muted-foreground">
               Saved {manila(recommendations[0]!.generated_at)}. Slots may have changed since then; a
               similarity score is not a placement decision.
             </p>
           </>
         )}
-      </section>
+      </Panel>
     </>
   );
 }

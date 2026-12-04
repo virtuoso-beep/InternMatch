@@ -5,9 +5,12 @@ namespace App\Http\Controllers;
 use App\Enums\PlacementStatus;
 use App\Enums\Role;
 use App\Models\Evaluation;
+use App\Models\EvaluationRubric;
 use App\Models\HostEstablishment;
+use App\Models\Moa;
 use App\Models\Opportunity;
 use App\Models\Placement;
+use App\Models\Program;
 use App\Models\Recommendation;
 use App\Services\EvaluationScoring;
 use App\Services\Haversine;
@@ -22,14 +25,17 @@ class ProgramAnalyticsController extends Controller
     {
         $user = $request->user();
         abort_unless(in_array($user->role, [Role::Dean, Role::Coordinator], true), 403);
-        $programs = $user->programs()->orderBy('code')->get();
+        $programs = $user->programs()->orderByRaw(Program::DISPLAY_ORDER)->get();
         $programIds = $programs->pluck('id');
         $hideSynthetic = SyntheticData::excluded($request);
+        // The dashboard's Batch selector: one academic term, or every term when none is given.
+        $term = $request->validate(['academic_term_id' => ['nullable', 'integer', 'exists:academic_terms,id']])['academic_term_id'] ?? null;
         $enrollments = StudentAccess::enrollments($user)->when($hideSynthetic, fn ($q) => $q->where('student_enrollments.is_synthetic', false))
+            ->when($term, fn ($q, $id) => $q->whereHas('programTerm', fn ($q) => $q->where('academic_term_id', $id)))
             ->with('programTerm.academicTerm')->get();
         $placements = Placement::whereIn('student_enrollment_id', $enrollments->pluck('id'))
             ->whereIn('status', ['approved', 'active', 'completed'])->with(['studentEnrollment.student.user.profile', 'hostEstablishment'])->get();
-        $evaluations = Evaluation::whereIn('placement_id', $placements->pluck('id'))->where('status', 'submitted')
+        $evaluations = Evaluation::whereIn('placement_id', $placements->pluck('id'))->where('status', 'submitted')->where('period', 'not like', EvaluationRubric::HTE_PERIOD.'%')
             ->with(['scores', 'evaluationRubric.criteria'])->get();
         $summary = function ($group) use ($placements) {
             $records = $placements->whereIn('student_enrollment_id', $group->pluck('id'));
@@ -57,7 +63,7 @@ class ProgramAnalyticsController extends Controller
         $inventory = $hosts->map(fn ($host) => [
             'id' => $host->id, 'name' => $host->name, 'industry' => $host->industry, 'city' => $host->city, 'is_active' => $host->is_active,
             'current_agreements' => $host->moas->filter(fn ($m) => $m->status->value === 'active' && $m->effective_on && $m->effective_on->lte($today) && $m->expires_on && $m->expires_on->gte($today))->count(),
-            'agreements_expiring_90_days' => $host->moas->filter(fn ($m) => $m->status->value === 'active' && $m->effective_on && $m->effective_on->lte($today) && $m->expires_on && $m->expires_on->betweenIncluded($today, $today->copy()->addDays(90)))->count(),
+            'agreements_expiring_90_days' => $host->moas->filter(fn ($m) => $m->status->value === 'active' && $m->effective_on && $m->effective_on->lte($today) && $m->expires_on && $m->expires_on->betweenIncluded($today, $today->copy()->addDays(Moa::EXPIRING_DAYS)))->count(),
         ]);
         $distances = collect();
         $missing = 0;

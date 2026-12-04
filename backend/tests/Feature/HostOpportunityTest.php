@@ -9,8 +9,10 @@ use App\Models\HostEstablishment;
 use App\Models\Placement;
 use App\Models\Program;
 use App\Models\User;
+use App\Notifications\AccountActivationLink;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
 use Tests\TestCase;
 
 class HostOpportunityTest extends TestCase
@@ -60,6 +62,45 @@ class HostOpportunityTest extends TestCase
         $payload['programs'][0]['capacity'] = 1;
         $payload['capacity'] = 100;
         $this->putJson('/api/v1/opportunities/'.$id, $payload)->assertUnprocessable();
+    }
+
+    public function test_coordinator_adds_a_supervisor_by_name_and_email_from_the_company_page(): void
+    {
+        Notification::fake();
+        [$host, $program] = $this->setupHost();
+        $coordinator = User::factory()->withRole(Role::Coordinator)->create();
+        $coordinator->programs()->attach($program);
+        $this->actingAs($coordinator);
+
+        $this->postJson("/api/v1/hosts/{$host->id}/supervisors", ['name' => 'Maria Santos', 'email' => 'Maria.Santos@Example.test'])
+            ->assertCreated()->assertJsonPath('new_account', true)->assertJsonPath('activation_sent', true);
+        $maria = User::where('email', 'maria.santos@example.test')->sole();
+        $this->assertSame(Role::Supervisor, $maria->role);
+        $this->assertSame('pending', $maria->status->value);
+        $this->assertTrue($host->supervisors()->whereKey($maria->id)->exists());
+        Notification::assertSentTo($maria, AccountActivationLink::class);
+        $this->getJson("/api/v1/hosts/{$host->id}/supervisors")->assertOk()->assertJsonFragment(['name' => 'Maria Santos', 'activation' => 'link_sent']);
+        $this->postJson("/api/v1/users/{$maria->id}/activation")->assertStatus(202); // re-send
+        $this->postJson("/api/v1/hosts/{$host->id}/supervisors", ['name' => 'Maria Santos', 'email' => 'maria.santos@example.test'])->assertUnprocessable(); // already here
+
+        // An e-mail of another kind of account is refused; a supervisor of another company is only linked.
+        $this->postJson("/api/v1/hosts/{$host->id}/supervisors", ['name' => 'X', 'email' => $coordinator->email])->assertUnprocessable();
+        $other = HostEstablishment::factory()->create();
+        DB::table('host_program_capacity')->insert(['host_establishment_id' => $other->id, 'program_id' => $program->id, 'academic_term_id' => AcademicTerm::factory()->create()->id, 'capacity' => 1]);
+        $this->postJson("/api/v1/hosts/{$other->id}/supervisors", ['name' => 'Maria Santos', 'email' => 'maria.santos@example.test'])->assertCreated()->assertJsonPath('new_account', false);
+        $this->assertSame(1, User::where('email', 'maria.santos@example.test')->count());
+
+        // Removed from a company: the account stays. Not possible while supervising interns there.
+        $this->deleteJson("/api/v1/hosts/{$other->id}/supervisors/{$maria->id}")->assertNoContent();
+        $this->assertNotNull($maria->fresh());
+        $placement = Placement::factory()->create(['supervisor_id' => $maria->id, 'status' => 'approved']);
+        $busy = $placement->host_establishment_id;
+        DB::table('host_establishment_user')->insert(['host_establishment_id' => $busy, 'user_id' => $maria->id]);
+        DB::table('host_program_capacity')->insert(['host_establishment_id' => $busy, 'program_id' => $program->id, 'academic_term_id' => AcademicTerm::factory()->create()->id, 'capacity' => 1]);
+        $this->deleteJson("/api/v1/hosts/{$busy}/supervisors/{$maria->id}")->assertUnprocessable();
+
+        // Students cannot do this.
+        $this->actingAs(User::factory()->withRole(Role::Student)->create())->postJson("/api/v1/hosts/{$host->id}/supervisors", ['name' => 'Y', 'email' => 'y@example.test'])->assertForbidden();
     }
 
     public function test_coordinator_cannot_manage_capacity_of_another_program_at_a_shared_host(): void

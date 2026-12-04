@@ -26,7 +26,7 @@ class ProgramMonitoringController extends Controller
         $user = $request->user();
         abort_unless($user->hasPermission(Permission::ManageAcademicRecords) || $user->role === Role::Coordinator, 403);
         $programs = Program::query()->where('is_active', true)->when($user->role === Role::Coordinator, fn ($query) => $query->whereIn('id', $user->programs()->select('programs.id')))
-            ->with(['programTerms.academicTerm'])->orderBy('code')->get();
+            ->with(['programTerms' => fn ($q) => $q->whereHas('academicTerm', fn ($t) => $t->whereNull('archived_at')), 'programTerms.academicTerm'])->orderByRaw(Program::DISPLAY_ORDER)->get();
         $rubrics = EvaluationRubric::with('criteria')->whereIn('id', $programs->pluck('evaluation_rubric_id')->filter())->get()->keyBy('id');
 
         return response()->json(['programs' => $programs, 'rubrics' => $rubrics]);

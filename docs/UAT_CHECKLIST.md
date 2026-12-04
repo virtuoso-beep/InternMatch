@@ -43,9 +43,11 @@
 | 2.1 | Activate and sign in | Open the activation e-mail, set a password, sign in | Student **Dashboard** opens; privacy notice shown once | | | | |
 | 2.2 | Profile and location | Profile → fill in details and home location | Saved; location is used for distance only | | | | |
 | 2.3 | Competencies | **Competencies** → add skills | Skills are saved | | | | |
-| 2.4 | Upload requirements | **Requirements** → upload each document | Each shows "Under review" | | | | |
+| 2.4 | Upload requirements | **Requirements** → upload each document | Each shows "Under review". "Endorsement Letter" has no Upload button and shows "Not yet submitted" | | | | |
 | 2.5 | Recommendations | **Recommendations** → generate | Internships are listed with rank and similarity score; only internships the student can actually take (valid agreement, slot left) appear | | | | |
 | 2.6 | Browse opportunities | **Opportunities** | Published internships for the program are shown | | | | |
+| 2.7 | Location preferences | Profile → choose how far you can travel and up to 3 places; open **Opportunities** | The Distance and Place filters start from your choices and can be changed | | | | |
+| 2.8 | Propose a place | **My Internship** → **Propose a place** → fill in a company not in the list, attach a letter | Shows "Waiting for your coordinator"; the coordinator is notified | | | | |
 
 ## 3. Coordinator: review and placement
 
@@ -56,6 +58,8 @@
 | 3.3 | Judge a recommendation | **Recommendations** → mark one suggestion suitable or not suitable, with a reason | Judgment is saved (these teach the recommendations later) | | | | |
 | 3.4 | Approve a placement | **Pending Approvals** → approve the student's placement | Student's **My Internship** shows the placement; the student is notified | | | | |
 | 3.5 | Start deployment | **Internship Progress** → start the deployment | Status becomes active; the supervisor sees the intern | | | | |
+| 3.6 | Review a proposed place | **Pending Approvals** → Places proposed by students → ask for more information, then approve | Student sees the request, adds information; after approval the screen shows the next step (add host, agreement, slot, placement) | | | | |
+| 3.7 | Endorsement letter | **Host Establishments** → the host → **Upload endorsement letter**: term, file, received by and date; uncheck one student | Checked students' Endorsement Letter shows "Completed" with the date and View; the unchecked student still shows "Not yet submitted"; the dean sees the letter; the host supervisor sees the endorsed students | | | | |
 
 ## 4. Host supervisor: hours, journals and evaluation
 
@@ -115,14 +119,14 @@
 |---|---|---|---|---|
 | 0 Administrator setup | 5 | | | |
 | 1 Coordinator setup | 6 | | | |
-| 2 Student | 6 | | | |
-| 3 Coordinator placement | 5 | | | |
+| 2 Student | 8 | | | |
+| 3 Coordinator placement | 7 | | | |
 | 4 Supervisor | 7 | | | |
 | 5 Completion | 3 | | | |
 | 6 Dean | 4 | | | |
 | 7 Administrator | 5 | | | |
 | 8 Access and quality | 8 | | | |
-| **Total** | **49** | | | |
+| **Total** | **53** | | | |
 
 ## Sign-off
 

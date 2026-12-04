@@ -4,9 +4,13 @@ namespace App\Services;
 
 use App\Enums\AccountStatus;
 use App\Enums\Role;
+use App\Models\AcademicTerm;
 use App\Models\HostEstablishment;
 use App\Models\Placement;
 use App\Models\User;
+use App\Rules\PhilippinePhone;
+use App\Support\AcademicCalendar;
+use App\Support\PhoneNumber;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -22,6 +26,11 @@ class HostManagement
         HostAccess::authorizePrograms($actor, array_column($capacity, 'program_id'));
 
         return DB::transaction(function () use ($actor, $data, $capacity) {
+            // No code typed: the next free reference code (HTE-121 after HTE-120).
+            if (blank($data['code'] ?? null)) {
+                DB::table('host_establishments')->lockForUpdate()->count();
+                $data['code'] = self::nextCode();
+            }
             $host = HostEstablishment::create($data);
             self::saveCapacity($host, $capacity);
             Audit::record($actor, 'host.created', $host, ['fields' => array_keys($data)]);
@@ -64,21 +73,60 @@ class HostManagement
             $query->whereIn('program_id', $actor->programs()->select('programs.id'));
         }
 
-        return $query->get(['program_id', 'academic_term_id', 'capacity'])->map(fn ($row) => (array) $row)->all();
+        // Semesters that were archived (not part of the schedule) are not listed.
+        $rows = $query->whereNotIn('academic_term_id', DB::table('academic_terms')->whereNotNull('archived_at')->select('id'))
+            ->get(['program_id', 'academic_term_id', 'capacity']);
+        $programs = DB::table('programs')->whereIn('id', $rows->pluck('program_id'))->pluck('code', 'id');
+        $terms = AcademicTerm::query()->whereIn('id', $rows->pluck('academic_term_id'))->get()->keyBy('id');
+
+        // Readable names and the slots already taken (the same count the opportunity eligibility check uses).
+        return $rows->map(function ($row) use ($host, $programs, $terms) {
+            $term = $terms->get($row->academic_term_id);
+            $used = Placement::query()->where('host_establishment_id', $host->id)
+                ->whereIn('status', ['pending', 'approved', 'active', 'completed'])
+                ->whereHas('studentEnrollment.programTerm', fn ($q) => $q->where('program_id', $row->program_id)->where('academic_term_id', $row->academic_term_id))
+                ->count();
+
+            return (array) $row + [
+                'program_code' => $programs->get($row->program_id),
+                'term_label' => $term ? AcademicCalendar::label($term, true) : null,
+                'term_is_active' => (bool) $term?->is_active,
+                'term_archived' => $term?->archived_at !== null,
+                'used' => $used,
+            ];
+        })->sortByDesc(fn ($row) => [$row['term_is_active'], $row['academic_term_id']])->values()->all();
+    }
+
+    /**
+     * The next host reference code: "HTE-" and the number after the highest one in use (HTE-120 and DAE-HTE-010
+     * give HTE-121). Never a code that already exists.
+     */
+    public static function nextCode(): string
+    {
+        $highest = HostEstablishment::query()->pluck('code')
+            ->map(fn ($code) => preg_match('/(?:^|-)HTE-(\d{1,4})$/i', (string) $code, $m) ? (int) $m[1] : 0)->max() ?? 0;
+        do {
+            $code = sprintf('HTE-%03d', ++$highest);
+        } while (HostEstablishment::where('code', $code)->exists());
+
+        return $code;
     }
 
     private static function validateHost(array $input, ?HostEstablishment $host = null): array
     {
         $required = $host ? 'sometimes' : 'required';
+        if (array_key_exists('contact_number', $input)) {
+            $input['contact_number'] = PhoneNumber::normalize($input['contact_number']);
+        }
 
         return Validator::make($input, [
-            'code' => [$required, 'string', 'max:50', Rule::unique('host_establishments')->ignore($host?->id)],
+            'code' => [$host ? 'sometimes' : 'nullable', 'string', 'max:50', Rule::unique('host_establishments')->ignore($host?->id)],
             'name' => [$required, 'string', 'max:255'], 'address' => [$required, 'string', 'max:255'],
             'city' => [$required, 'string', 'max:255'], 'industry' => ['sometimes', 'nullable', 'string', 'max:255'],
             'description' => ['sometimes', 'nullable', 'string', 'max:10000'],
             'contact_name' => ['sometimes', 'nullable', 'string', 'max:255'],
             'contact_email' => ['sometimes', 'nullable', 'email', 'max:255'],
-            'contact_number' => ['sometimes', 'nullable', 'string', 'max:40'],
+            'contact_number' => ['sometimes', 'nullable', 'string', 'max:20', PhilippinePhone::any()],
             'latitude' => ['present_with:longitude', 'nullable', 'required_with:longitude', 'numeric', 'between:-90,90'],
             'longitude' => ['present_with:latitude', 'nullable', 'required_with:latitude', 'numeric', 'between:-180,180'],
             'is_active' => ['sometimes', 'boolean'],

@@ -1,5 +1,5 @@
 /** Roles that may opt in to test data on aggregate screens (backend: App\Support\SyntheticData). */
-export const SYNTHETIC_ROLES = ["coordinator", "dean", "admin"];
+export const SYNTHETIC_ROLES = ["coordinator", "dean", "admin", "student", "supervisor"];
 
 export const SYNTHETIC_LABEL = "Contains test data";
 

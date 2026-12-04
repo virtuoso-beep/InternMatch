@@ -17,6 +17,7 @@ use App\Services\OpportunityEligibility;
 use App\Services\PlacementAccess;
 use App\Services\PlacementReadiness;
 use App\Services\StudentAccess;
+use App\Support\AcademicCalendar;
 use App\Support\SyntheticData;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -36,7 +37,7 @@ class DashboardController extends Controller
         } elseif ($user->role === Role::Supervisor) {
             $programs->whereHas('programTerms.enrollments.placements', fn ($query) => $query->whereIn('id', PlacementAccess::query($user)->select('id')));
         }
-        $availablePrograms = $programs->orderBy('code')->get(['id', 'code', 'name']);
+        $availablePrograms = $programs->orderByRaw(Program::DISPLAY_ORDER)->get(['id', 'code', 'name']);
         if (isset($filters['program_id'])) {
             abort_unless($availablePrograms->contains('id', (int) $filters['program_id']), 403);
         }
@@ -45,6 +46,10 @@ class DashboardController extends Controller
             $enrollments = StudentEnrollment::whereHas('placements', fn ($query) => $query->whereIn('id', PlacementAccess::query($user)->select('id')));
         }
         $hideSynthetic = SyntheticData::excluded($request);
+        if (! isset($filters['academic_term_id'])) {
+            // Figures describe the current semester; closed terms are History (still in reports and analytics).
+            $enrollments = AcademicCalendar::scope($request, $enrollments);
+        }
         $enrollments->when($hideSynthetic, fn ($query) => $query->where('student_enrollments.is_synthetic', false))
             ->when($filters['program_id'] ?? null, fn ($query, $id) => $query->whereHas('programTerm', fn ($query) => $query->where('program_id', $id)))
             ->when($filters['academic_term_id'] ?? null, fn ($query, $id) => $query->whereHas('programTerm', fn ($query) => $query->where('academic_term_id', $id)))
@@ -79,9 +84,16 @@ class DashboardController extends Controller
         }
         if ($user->role === Role::Coordinator) {
             array_push($stats, ...$this->coordinatorTiles($enrollments, $hideSynthetic));
+            // Hours still owed, whatever the term: incomplete and not placed again, or still open after the term closed.
+            $all = StudentAccess::enrollments($user)->when($hideSynthetic, fn ($q) => $q->where('student_enrollments.is_synthetic', false));
+            $stats[] = ['label' => 'Students who still owe internship hours', 'value' => (clone $all)
+                ->whereHas('placements', fn ($q) => $q->where('status', 'incomplete'))
+                ->whereDoesntHave('placements', fn ($q) => $q->whereIn('status', ['pending', 'approved', 'active', 'completed']))->count()];
+            $stats[] = ['label' => 'Deployments still open in a closed term', 'value' => Placement::query()->whereIn('status', ['approved', 'active'])
+                ->whereIn('student_enrollment_id', (clone $all)->whereHas('programTerm.academicTerm', fn ($q) => $q->where('is_active', false))->select('student_enrollments.id'))->count()];
         }
         $breakdown = (clone $enrollments)->join('program_terms', 'program_terms.id', '=', 'student_enrollments.program_term_id')
-            ->join('programs', 'programs.id', '=', 'program_terms.program_id')->selectRaw('programs.code, COUNT(*) as enrollments')->groupBy('programs.id', 'programs.code')->orderBy('programs.code')->get();
+            ->join('programs', 'programs.id', '=', 'program_terms.program_id')->selectRaw('programs.code, COUNT(*) as enrollments')->groupBy('programs.id', 'programs.code')->orderByRaw(Program::DISPLAY_ORDER)->get();
 
         return response()->json(['stats' => $stats, 'programs' => $availablePrograms, 'program_breakdown' => $breakdown, 'synthetic' => SyntheticData::meta($request), 'generated_at' => now()->toIso8601String()], headers: ['Cache-Control' => 'no-store']);
     }
@@ -120,6 +132,9 @@ class DashboardController extends Controller
             ['label' => 'Awaiting students with incomplete requirements', 'value' => $incomplete],
             ['label' => 'Available placement slots', 'value' => $slots],
             ['label' => 'Students needing attention (open monitoring flags)', 'value' => $attention],
+            // Approved but never started, and the planned end date has already passed: needs a new date or a decision.
+            ['label' => 'Approved placements past their end date', 'value' => Placement::query()->where('status', 'approved')
+                ->whereIn('student_enrollment_id', (clone $enrollments)->select('id'))->where('ends_on', '<', AcademicCalendar::today())->count()],
         ];
     }
 }

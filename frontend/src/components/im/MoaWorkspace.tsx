@@ -1,8 +1,11 @@
+import { FilePreview } from "./FilePreview";
+import { AddAgreementButton } from "./AddAgreement";
+import { ArchiveTabs } from "./TermBar";
+import { Select } from "./Select";
 import { useEffect, useState } from "react";
 import { api, mutate, upload } from "@/lib/api";
 import type { PlacementReference } from "@/lib/placement";
 import { useSessionUser } from "./SessionGuard";
-import { ExcelImportButton } from "./ExcelImportButton";
 import { Plus, Upload } from "lucide-react";
 import { ConfirmButton } from "./actions";
 import { toast } from "sonner";
@@ -14,8 +17,14 @@ import {
   FormGrid,
   FormModal,
   FormSection,
+  FilterTabs,
+  ListPager,
+  ListToolbar,
   PageHeader,
   Pill,
+  Row,
+  Table,
+  ViewModal,
   statusTone,
 } from "./ui";
 import { inputClass, toFormError, type FormError } from "./formUtils";
@@ -32,11 +41,33 @@ type Moa = {
   expires_on: string | null;
   programs: { id: number; code: string }[];
   notes: string | null;
-  document: { original_name: string } | null;
+  document: { original_name: string; mime_type?: string | null } | null;
+  document_versions_count?: number;
   archived_at?: string | null;
 };
+const PDF_ONLY = "The agreement must be a PDF file.";
+const isPdf = (file: File) => file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+type Version = {
+  id: number;
+  original_name: string;
+  replaced_at: string;
+  replaced_by: string | null;
+};
+const when = (value: string) =>
+  new Date(value.replace(" ", "T")).toLocaleString("en-PH", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
 export function MoaWorkspace() {
-  const [data, setData] = useState<{ data: Moa[]; last_page: number } | null>(null);
+  const [data, setData] = useState<{
+    data: Moa[];
+    last_page: number;
+    total?: number;
+    counts?: Record<string, number>;
+  } | null>(null);
   const [reference, setReference] = useState<PlacementReference | null>(null);
   const [page, setPage] = useState(1);
   const [revision, setRevision] = useState(0);
@@ -60,25 +91,35 @@ export function MoaWorkspace() {
     if (expiry && expiry < today) return "expired";
     if (item.status !== "active") return item.status;
     if (!item.effective_on || item.effective_on.slice(0, 10) > today || !expiry) return "other";
-    return (Date.parse(`${expiry}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000 <= 90
+    return (Date.parse(`${expiry}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000 <= 60
       ? "expiring"
       : "active";
   };
-  const visible = data?.data.filter(
-    (item) =>
-      `${item.reference_number} ${item.host_establishment.name}`
-        .toLowerCase()
-        .includes(search.trim().toLowerCase()) &&
-      (!filter || (filter === "missing-document" ? !item.document : dateState(item) === filter)),
-  );
+  // Tabs and search are applied by the server to every agreement, not only this page.
+  const visible = data?.data;
+  const [term, setTerm] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setTerm(search.trim());
+      setPage(1);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [search]);
   useEffect(() => {
     let active = true;
-    setData(null);
+    // Keep what is on screen until the new results arrive, so nothing jumps.
     setMessage("");
+    const params = new URLSearchParams({ page: String(page) });
+    if (showArchived) params.set("archived", "1");
+    if (filter) params.set("status", filter);
+    if (term) params.set("search", term);
     Promise.all([
-      api<{ data: Moa[]; last_page: number }>(
-        `/moas?page=${page}${showArchived ? "&include_archived=1" : ""}`,
-      ),
+      api<{
+        data: Moa[];
+        last_page: number;
+        total?: number;
+        counts?: Record<string, number>;
+      }>(`/moas?${params}`),
       api<PlacementReference>("/placement-reference"),
     ])
       .then(([records, refs]) => {
@@ -93,173 +134,140 @@ export function MoaWorkspace() {
     return () => {
       active = false;
     };
-  }, [page, revision, showArchived]);
+  }, [page, revision, showArchived, filter, term]);
   return (
     <>
       <PageHeader
-        title="Memoranda of agreement"
+        title="Memorandum of Agreement"
         subtitle="Register executed agreements and their program coverage. Recording an agreement here does not sign it."
-      />
-      <ExcelImportButton module="agreement" onImported={() => setRevision((v) => v + 1)} />
-      {message && <p role="alert">{message}</p>}
-      <Button disabled={!reference} onClick={() => setEditing(null)}>
-        <Plus size={16} aria-hidden="true" />
-        Add MOA
-      </Button>
-      {user.role !== "supervisor" && (
-        <label className="my-4 flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={showArchived}
-            onChange={(event) => {
-              setSelected(null);
-              setPage(1);
-              setShowArchived(event.target.checked);
-            }}
-          />
-          Show archived agreements
-        </label>
-      )}
-      {isAdmin && (
-        <>
-          <div className="my-5 grid gap-4 sm:grid-cols-3">
-            {[
-              ["active", "Active beyond 90 days"],
-              ["expiring", "Active, expiring within 90 days"],
-              ["expired", "Past expiry date"],
-            ].map(([value, label]) => (
-              <Card key={value}>
-                <p className="text-sm text-muted-foreground">{label}</p>
-                <p className="mt-2 text-2xl font-semibold">
-                  {data ? data.data.filter((item) => dateState(item) === value).length : "—"}
-                </p>
-                <p className="text-xs text-muted-foreground">On this page</p>
-              </Card>
-            ))}
-          </div>
-          <Card>
-            <div className="mb-4 flex flex-wrap items-end gap-3">
-              <label className="text-sm">
-                Find agreement
-                <input
-                  className="mt-1 block w-64 max-w-full rounded border p-2"
-                  placeholder="Reference or establishment"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                />
-              </label>
-              <label className="text-sm">
-                Agreement filter
-                <select
-                  aria-label="Agreement filter"
-                  className="mt-1 block rounded border p-2"
-                  value={filter}
-                  onChange={(event) => setFilter(event.target.value)}
-                >
-                  <option value="">All agreements</option>
-                  <option value="active">Active beyond 90 days</option>
-                  <option value="expiring">Expiring within 90 days</option>
-                  <option value="expired">Past expiry date</option>
-                  <option value="pending">Pending</option>
-                  <option value="missing-document">Missing document</option>
-                </select>
-              </label>
-              <Button
-                onClick={() => {
-                  setSearch("");
-                  setFilter("");
-                }}
-              >
-                Clear filters
-              </Button>
-              <Button
-                disabled={!data && !message}
-                onClick={() => {
+        action={
+          <>
+            {user.role !== "supervisor" && (
+              <ArchiveTabs
+                label="Agreements"
+                value={showArchived ? "archive" : "current"}
+                onChange={(next) => {
                   setSelected(null);
-                  setEditing(undefined);
-                  setRevision((value) => value + 1);
+                  setPage(1);
+                  setShowArchived(next === "archive");
                 }}
-              >
-                Refresh agreements
-              </Button>
-            </div>
-            <p className="mb-3 text-sm text-muted-foreground">
-              Counts and filters apply to this page. Date summaries use Manila dates; document and
-              program coverage checks still apply to placement eligibility.
-            </p>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b text-xs text-muted-foreground">
-                  <tr>
-                    {[
-                      "Reference",
-                      "Establishment",
-                      "Effective / expiry",
-                      "Status",
-                      "Document",
-                      "Action",
-                    ].map((label) => (
-                      <th className="p-3" key={label}>
-                        {label}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {visible?.map((item) => (
-                    <tr className="border-b" key={item.id}>
-                      <td className="p-3 font-semibold">{item.reference_number}</td>
-                      <td className="p-3">{item.host_establishment.name}</td>
-                      <td className="p-3">
-                        {item.effective_on?.slice(0, 10) ?? "Not recorded"}
-                        <p>Until {item.expires_on?.slice(0, 10) ?? "not recorded"}</p>
-                        {dateState(item) === "expired" && (
-                          <p className="text-brand">Past expiry date</p>
-                        )}
-                        {dateState(item) === "expiring" && (
-                          <p className="text-warn">Expiring within 90 days</p>
-                        )}
-                      </td>
-                      <td className="p-3">
-                        <Pill tone={statusTone(dateState(item))}>{dateState(item)}</Pill>
-                        {item.status !== "active" && item.status !== dateState(item) && (
-                          <p className="mt-1 text-xs text-muted-foreground">
-                            Recorded: {item.status.replaceAll("_", " ")}
-                          </p>
-                        )}
-                      </td>
-                      <td className="p-3">{item.document ? "Uploaded" : "Missing"}</td>
-                      <td className="p-3">
-                        <Button variant="outline" onClick={() => setSelected(item.id)}>
-                          View agreement <span className="sr-only">{item.reference_number}</span>
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            {data && (
-              <p role="status" className="mt-3 text-sm">
-                {visible?.length
-                  ? `Showing ${visible.length} of ${data.data.length} agreements on page ${page}.`
-                  : "No agreements match these filters on this page."}
-              </p>
+              />
             )}
-          </Card>
-          {selected !== null && (
-            <div className="mt-3">
-              <Button variant="outline" onClick={() => setSelected(null)}>
-                Close agreement details
+            {user.role !== "supervisor" && reference ? (
+              <AddAgreementButton
+                reference={reference}
+                onAdded={() => setRevision((value) => value + 1)}
+              />
+            ) : (
+              <Button variant="outline" disabled={!reference} onClick={() => setEditing(null)}>
+                <Plus size={16} aria-hidden="true" />
+                Add Memorandum of Agreement
               </Button>
-            </div>
-          )}
-        </>
+            )}
+          </>
+        }
+      />
+      {message && (
+        <p role="alert" className="mb-4 text-sm text-destructive">
+          {message}
+        </p>
       )}
+      <ListToolbar
+        tabs={
+          <FilterTabs
+            label="Agreement status"
+            value={filter}
+            onChange={(value) => {
+              setFilter(value);
+              setPage(1);
+              setSelected(null);
+            }}
+            options={[
+              ["", "All", data?.counts?.["all"]],
+              ["active", "Active", data?.counts?.["active"] ?? 0],
+              ["expiring", "Expiring soon", data?.counts?.["expiring"] ?? 0],
+              ["expired", "History (expired)", data?.counts?.["expired"] ?? 0],
+              ["pending", "Pending", data?.counts?.["pending"] ?? 0],
+              ["no_document", "No document", data?.counts?.["no_document"] ?? 0],
+            ]}
+          />
+        }
+        search={{
+          value: search,
+          onChange: setSearch,
+          placeholder: "Find a reference or company",
+        }}
+      ></ListToolbar>
       {!data && !message && (
-        <p role="status" className="mt-4">
+        <p role="status" className="py-10 text-center text-sm text-muted-foreground">
           Loading agreements…
         </p>
+      )}
+      {data && (
+        <Card>
+          {!visible?.length ? (
+            <p className="text-sm text-muted-foreground">
+              {term || filter
+                ? "No agreements match."
+                : "No agreements are available in your scope."}{" "}
+              {(term || filter) && (
+                <button
+                  type="button"
+                  className="font-semibold text-brand hover:underline"
+                  onClick={() => {
+                    setSearch("");
+                    setFilter("");
+                  }}
+                >
+                  Show all agreements
+                </button>
+              )}
+            </p>
+          ) : (
+            <Table head={["Reference", "Company", "Effective / expiry", "Status", "Document", ""]}>
+              {visible.map((item) => (
+                <Row key={item.id}>
+                  <td className="font-semibold">{item.reference_number}</td>
+                  <td>{item.host_establishment.name}</td>
+                  <td className="whitespace-nowrap">
+                    {item.effective_on?.slice(0, 10) ?? "Not recorded"}
+                    <span className="block text-xs text-muted-foreground">
+                      until {item.expires_on?.slice(0, 10) ?? "not recorded"}
+                    </span>
+                  </td>
+                  <td>
+                    <Pill tone={statusTone(dateState(item))}>{dateState(item)}</Pill>
+                    {item.archived_at && (
+                      <span className="ml-1">
+                        <Pill tone="muted">Archived</Pill>
+                      </span>
+                    )}
+                  </td>
+                  <td>{item.document ? "Uploaded" : "Missing"}</td>
+                  <td className="text-right">
+                    <Button size="sm" variant="outline" onClick={() => setSelected(item.id)}>
+                      View <span className="sr-only">{item.reference_number}</span>
+                    </Button>
+                  </td>
+                </Row>
+              ))}
+            </Table>
+          )}
+        </Card>
+      )}
+      {data && (
+        <ListPager
+          page={page}
+          lastPage={data.last_page}
+          total={data.total ?? data.data.length}
+          perPage={30}
+          noun="agreements"
+          onPage={(next) => {
+            setSelected(null);
+            setEditing(undefined);
+            setPage(next);
+          }}
+        />
       )}
       {editing !== undefined && reference && (
         <MoaEditor
@@ -273,149 +281,133 @@ export function MoaWorkspace() {
           }}
         />
       )}
-      {data?.data.length === 0 && (
-        <p className="mt-4">No agreements are available in your scope.</p>
-      )}
-      <div className="mt-5 space-y-4">
-        {data?.data
-          .filter((item) => !isAdmin || item.id === selected)
-          .map((item) => (
-            <Card key={item.id}>
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <CardTitle>
-                  {item.reference_number} · {item.host_establishment.name}
-                </CardTitle>
-                <div className="flex gap-2">
-                  {item.archived_at && <Pill tone="muted">Archived</Pill>}
-                  <Pill tone={statusTone(dateState(item))}>{dateState(item)}</Pill>
+      {(() => {
+        const item = data?.data.find((entry) => entry.id === selected);
+        return (
+          <ViewModal
+            open={!!item}
+            onClose={() => setSelected(null)}
+            size="lg"
+            title={item ? `${item.reference_number} · ${item.host_establishment.name}` : ""}
+          >
+            {item && (
+              <div>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <CardTitle>
+                    {item.reference_number} · {item.host_establishment.name}
+                  </CardTitle>
+                  <div className="flex gap-2">
+                    {item.archived_at && <Pill tone="muted">Archived</Pill>}
+                    <Pill tone={statusTone(dateState(item))}>{dateState(item)}</Pill>
+                  </div>
                 </div>
-              </div>
-              <div className="my-5 grid gap-4 sm:grid-cols-2">
-                <div>
-                  <p className="text-xs text-muted-foreground">Effective date</p>
-                  <p>{item.effective_on?.slice(0, 10) ?? "Not recorded"}</p>
+                <div className="my-5 grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <p className="text-xs text-muted-foreground">Effective date</p>
+                    <p>{item.effective_on?.slice(0, 10) ?? "Not recorded"}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-muted-foreground">Expiry date</p>
+                    <p>{item.expires_on?.slice(0, 10) ?? "Not recorded"}</p>
+                  </div>
                 </div>
-                <div>
-                  <p className="text-xs text-muted-foreground">Expiry date</p>
-                  <p>{item.expires_on?.slice(0, 10) ?? "Not recorded"}</p>
-                </div>
-              </div>
-              {item.expires_on &&
-                item.expires_on.slice(0, 10) <
-                  new Intl.DateTimeFormat("en-CA", {
-                    timeZone: "Asia/Manila",
-                    year: "numeric",
-                    month: "2-digit",
-                    day: "2-digit",
-                  }).format(new Date()) && (
-                  <p className="my-3 rounded border border-warn p-3 text-sm">
-                    This agreement is past its expiry date and is not eligible for new placements.
+                {item.expires_on &&
+                  item.expires_on.slice(0, 10) <
+                    new Intl.DateTimeFormat("en-CA", {
+                      timeZone: "Asia/Manila",
+                      year: "numeric",
+                      month: "2-digit",
+                      day: "2-digit",
+                    }).format(new Date()) && (
+                    <p className="my-3 rounded border border-warn p-3 text-sm">
+                      This agreement is past its expiry date and is not eligible for new placements.
+                    </p>
+                  )}
+                {!item.document && (
+                  <p className="my-3 text-sm text-muted-foreground">
+                    No executed document has been uploaded.
                   </p>
                 )}
-              {!item.document && (
-                <p className="my-3 text-sm text-muted-foreground">
-                  No executed document has been uploaded.
+                <p>
+                  Coverage:{" "}
+                  {item.programs.map((program) => program.code).join(", ") ||
+                    "No programs recorded"}
                 </p>
-              )}
-              <p>
-                Coverage:{" "}
-                {item.programs.map((program) => program.code).join(", ") || "No programs recorded"}
-              </p>
-              <p>{item.notes}</p>
-              {item.document && (
-                <a
-                  className="my-2 block text-sm underline"
-                  href={`/api/v1/moas/${item.id}/document`}
-                >
-                  Download agreement · {item.document.original_name}
-                </a>
-              )}
-              {(user.role === "admin" ||
-                (user.role === "coordinator" &&
-                  item.programs.every((program) =>
-                    reference?.programs.some((own) => own.id === program.id),
-                  )) ||
-                (user.role === "supervisor" && item.status === "draft")) && (
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {!item.archived_at && (
-                    <Button variant="outline" onClick={() => setEditing(item)}>
-                      Edit agreement record
-                    </Button>
-                  )}
-                  {!item.archived_at && item.status !== "active" && (
-                    <AgreementUpload record={item} done={() => setRevision((value) => value + 1)} />
-                  )}
-                  {user.role !== "supervisor" && !item.archived_at && (
-                    <ConfirmButton
-                      tone="danger"
-                      title={`Archive MOA ${item.reference_number}?`}
-                      description={`The agreement with ${item.host_establishment.name} is hidden from lists and no longer covers new placements. Its history is kept, and you can restore it later. Agreements still used by pending, approved or active placements cannot be archived.`}
-                      confirmLabel="Archive"
-                      success="Agreement archived"
-                      onConfirm={() => mutate(`/moas/${item.id}/archive`, {})}
-                      onDone={() => setRevision((value) => value + 1)}
-                    >
-                      Archive
-                    </ConfirmButton>
-                  )}
-                  {user.role !== "supervisor" && item.archived_at && (
-                    <ConfirmButton
-                      title={`Restore MOA ${item.reference_number}?`}
-                      description={`The agreement with ${item.host_establishment.name} returns to the lists and can cover new placements while its dates are valid.`}
-                      confirmLabel="Restore"
-                      success="Agreement restored"
-                      onConfirm={() => mutate(`/moas/${item.id}/restore`, {})}
-                      onDone={() => setRevision((value) => value + 1)}
-                    >
-                      Restore
-                    </ConfirmButton>
-                  )}
-                  {user.role !== "supervisor" && (
-                    <ConfirmButton
-                      tone="danger"
-                      variant="ghost"
-                      title={`Delete MOA ${item.reference_number}?`}
-                      description="Only an agreement with no uploaded document and no placements can be deleted. This cannot be undone. Anything with history must be archived instead."
-                      confirmLabel="Delete"
-                      success="Agreement deleted"
-                      onConfirm={() => mutate(`/moas/${item.id}`, undefined, "DELETE")}
-                      onDone={() => setRevision((value) => value + 1)}
-                    >
-                      Delete
-                    </ConfirmButton>
-                  )}
-                </div>
-              )}
-            </Card>
-          ))}
-      </div>
-      {data && data.last_page > 1 && (
-        <div className="mt-4 flex gap-3">
-          <Button
-            disabled={page === 1}
-            onClick={() => {
-              setSelected(null);
-              setEditing(undefined);
-              setPage(page - 1);
-            }}
-          >
-            Previous
-          </Button>
-          <span>
-            {page} / {data.last_page}
-          </span>
-          <Button
-            disabled={page === data.last_page}
-            onClick={() => {
-              setSelected(null);
-              setEditing(undefined);
-              setPage(page + 1);
-            }}
-          >
-            Next
-          </Button>
-        </div>
-      )}
+                <p>{item.notes}</p>
+                {item.document && (
+                  // The stored agreement, shown whole (fit to the width of the window); Download is in its header.
+                  <div className="my-3">
+                    <FilePreview
+                      path={`/moas/${item.id}/document`}
+                      fileName={item.document.original_name}
+                      mimeType={item.document.mime_type}
+                    />
+                  </div>
+                )}
+                {(user.role === "admin" ||
+                  (user.role === "coordinator" &&
+                    item.programs.every((program) =>
+                      reference?.programs.some((own) => own.id === program.id),
+                    )) ||
+                  (user.role === "supervisor" && item.status === "draft")) && (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {!item.archived_at && (
+                      <Button variant="outline" onClick={() => setEditing(item)}>
+                        Edit agreement
+                      </Button>
+                    )}
+                    {!item.archived_at && item.status !== "active" && (
+                      <AgreementUpload
+                        record={item}
+                        done={() => setRevision((value) => value + 1)}
+                      />
+                    )}
+                    {user.role !== "supervisor" && !item.archived_at && (
+                      <ConfirmButton
+                        tone="danger"
+                        title={`Archive MOA ${item.reference_number}?`}
+                        description={`The agreement with ${item.host_establishment.name} is hidden from lists and no longer covers new placements. Its history is kept, and you can restore it later. Agreements still used by pending, approved or active placements cannot be archived.`}
+                        confirmLabel="Archive"
+                        success="Agreement archived"
+                        onConfirm={() => mutate(`/moas/${item.id}/archive`, {})}
+                        onDone={() => setRevision((value) => value + 1)}
+                      >
+                        Archive
+                      </ConfirmButton>
+                    )}
+                    {user.role !== "supervisor" && item.archived_at && (
+                      <ConfirmButton
+                        title={`Restore MOA ${item.reference_number}?`}
+                        description={`The agreement with ${item.host_establishment.name} returns to the lists and can cover new placements while its dates are valid.`}
+                        confirmLabel="Restore"
+                        success="Agreement restored"
+                        onConfirm={() => mutate(`/moas/${item.id}/restore`, {})}
+                        onDone={() => setRevision((value) => value + 1)}
+                      >
+                        Restore
+                      </ConfirmButton>
+                    )}
+                    {user.role !== "supervisor" && (
+                      <ConfirmButton
+                        tone="danger"
+                        variant="outline"
+                        title={`Delete MOA ${item.reference_number}?`}
+                        description="Only an agreement with no uploaded document and no placements can be deleted. This cannot be undone. Anything with history must be archived instead."
+                        confirmLabel="Delete"
+                        success="Agreement deleted"
+                        onConfirm={() => mutate(`/moas/${item.id}`, undefined, "DELETE")}
+                        onDone={() => setRevision((value) => value + 1)}
+                      >
+                        Delete
+                      </ConfirmButton>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </ViewModal>
+        );
+      })()}
     </>
   );
 }
@@ -442,7 +434,7 @@ function AgreementUpload({ record, done }: { record: Moa; done: () => void }) {
         open={open}
         onClose={() => setOpen(false)}
         title={`Upload executed agreement: ${record.reference_number}`}
-        description={`Signed agreement with ${record.host_establishment.name}. PDF, JPG, PNG or DOCX, up to 10 MB.`}
+        description={`Signed agreement with ${record.host_establishment.name}. PDF only, up to 10 MB.`}
         submitLabel="Upload document"
         busyLabel="Uploading…"
         busy={busy}
@@ -453,6 +445,10 @@ function AgreementUpload({ record, done }: { record: Moa; done: () => void }) {
               message: "Choose a non-empty file.",
               fields: { file: ["Choose a non-empty file."] },
             });
+            return;
+          }
+          if (!isPdf(file)) {
+            setError({ message: PDF_ONLY, fields: { file: [PDF_ONLY] } });
             return;
           }
           if (file.size > 10 * 1024 * 1024) {
@@ -478,16 +474,12 @@ function AgreementUpload({ record, done }: { record: Moa; done: () => void }) {
           }
         }}
       >
-        <FormField
-          label="Executed agreement document"
-          required
-          helper="PDF, JPG, PNG or DOCX. Maximum 10 MB."
-        >
+        <FormField label="Executed agreement document" required helper="PDF only. Maximum 10 MB.">
           <input
             type="file"
             name="file"
             required
-            accept=".pdf,.jpg,.jpeg,.png,.docx"
+            accept=".pdf,application/pdf"
             className={inputClass}
             onChange={(event) => setFile(event.target.files?.[0] ?? null)}
           />
@@ -511,6 +503,15 @@ function MoaEditor({
   const user = useSessionUser();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FormError | null>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [created, setCreated] = useState<number | null>(null);
+  const [versions, setVersions] = useState<Version[]>([]);
+  useEffect(() => {
+    if (!record?.document_versions_count) return;
+    api<{ data: Version[] }>(`/moas/${record.id}/versions`)
+      .then((result) => setVersions(result.data))
+      .catch(() => setVersions([]));
+  }, [record]);
   const [form, setForm] = useState({
     host_establishment_id: record ? String(record.host_establishment_id) : "",
     reference_number: record?.reference_number ?? "",
@@ -518,33 +519,78 @@ function MoaEditor({
     effective_on: record?.effective_on?.slice(0, 10) ?? "",
     expires_on: record?.expires_on?.slice(0, 10) ?? "",
     notes: record?.notes ?? "",
-    program_ids: record?.programs.map((item) => item.id) ?? ([] as number[]),
+    program_ids:
+      record?.programs.map((item) => item.id) ??
+      (reference.programs.length === 1 ? [reference.programs[0]!.id] : ([] as number[])),
   });
   return (
     <FormModal
       open
       onClose={onClose}
-      title={record ? `Edit MOA for ${record.host_establishment.name}` : "Add MOA"}
-      description="Save the draft, upload the executed agreement, then record active status with valid dates."
-      submitLabel={record ? "Save changes" : "Save MOA"}
+      title={
+        record
+          ? `Edit Memorandum of Agreement: ${record.host_establishment.name}`
+          : "Add Memorandum of Agreement"
+      }
+      size="lg"
+      description={
+        record
+          ? "Change the agreement file and its details. A replaced file is kept under Earlier versions."
+          : "Save the draft, upload the executed agreement, then record active status with valid dates."
+      }
+      submitLabel={record ? "Save changes" : "Save"}
       busy={busy}
       error={error}
       onSubmit={async () => {
+        // A new agreement is added by uploading its signed PDF.
+        if (!record && !file) {
+          setError({
+            message: "Upload the agreement PDF.",
+            fields: { file: ["Upload the agreement PDF."] },
+          });
+          return;
+        }
+        if (file && !isPdf(file)) {
+          setError({ message: PDF_ONLY, fields: { file: [PDF_ONLY] } });
+          return;
+        }
+        if (file && file.size > 10 * 1024 * 1024) {
+          setError({
+            message: "Choose a file no larger than 10 MB.",
+            fields: { file: ["Choose a file no larger than 10 MB."] },
+          });
+          return;
+        }
         setBusy(true);
         setError(null);
         try {
-          await mutate(
-            record ? `/moas/${record.id}` : "/moas",
+          // After a first try that created the record but failed on the file, save into that record again
+          // (never a second agreement).
+          const target = record?.id ?? created;
+          const saved = await mutate<{ data: { id: number } }>(
+            target ? `/moas/${target}` : "/moas",
             {
               ...form,
               host_establishment_id: Number(form.host_establishment_id),
               effective_on: form.effective_on || null,
               expires_on: form.expires_on || null,
             },
-            record ? "PUT" : "POST",
+            target ? "PUT" : "POST",
           );
+          if (!target) setCreated(saved.data.id);
+          if (file) {
+            const payload = new FormData();
+            payload.set("file", file);
+            await upload(`/moas/${target ?? saved.data.id}/replace-document`, payload);
+          }
           done();
-          toast.success(record ? "MOA updated" : "MOA added");
+          toast.success(
+            file && record?.document
+              ? "Agreement updated; the new file replaced the old one (kept under Earlier versions)"
+              : record
+                ? "Memorandum of Agreement updated"
+                : "Memorandum of Agreement added",
+          );
         } catch (cause) {
           setError(toFormError(cause, "Unable to save the agreement."));
         } finally {
@@ -552,9 +598,74 @@ function MoaEditor({
         }
       }}
     >
-      <FormSection title="Agreement">
+      <FormSection title="Agreement file">
+        {record?.document ? (
+          <div className="space-y-2">
+            <p className="text-sm">
+              Current file: <span className="font-medium">{record.document.original_name}</span>
+            </p>
+            <FilePreview
+              path={`/moas/${record.id}/document`}
+              fileName={record.document.original_name}
+              mimeType={record.document.mime_type}
+            />
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">No file uploaded yet.</p>
+        )}
+        <FormField
+          label={record?.document ? "Replace with a corrected PDF" : "Agreement PDF"}
+          required={!record}
+          helper={
+            record?.document
+              ? "PDF only, up to 10 MB. Leave empty to keep the current file."
+              : "The signed agreement as a PDF, up to 10 MB."
+          }
+        >
+          <input
+            type="file"
+            name="file"
+            required={!record}
+            accept=".pdf,application/pdf"
+            className={inputClass}
+            onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+          />
+        </FormField>
+        {file && record?.document && (
+          <p className="rounded-lg bg-info-soft px-3 py-2 text-sm">
+            When you save, <span className="font-medium">{file.name}</span> becomes the agreement
+            file. {record.document.original_name} is kept under Earlier versions.
+          </p>
+        )}
+        {versions.length > 0 && (
+          <div>
+            <p className="mb-1 text-sm font-medium">Earlier versions ({versions.length})</p>
+            <ul className="divide-y divide-border rounded-lg border border-border text-sm">
+              {versions.map((v) => (
+                <li
+                  key={v.id}
+                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
+                >
+                  <span className="min-w-0 truncate">{v.original_name}</span>
+                  <span className="text-xs text-muted-foreground">
+                    Replaced {when(v.replaced_at)}
+                    {v.replaced_by ? ` by ${v.replaced_by}` : ""}
+                  </span>
+                  <a
+                    className="text-sm text-brand underline"
+                    href={`/api/v1/moas/${record?.id}/versions/${v.id}`}
+                  >
+                    Download
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </FormSection>
+      <FormSection title="Agreement details">
         <FormField label="Host establishment" required>
-          <select
+          <Select
             required
             name="host_establishment_id"
             disabled={!!record}
@@ -570,7 +681,7 @@ function MoaEditor({
                 {item.name}
               </option>
             ))}
-          </select>
+          </Select>
         </FormField>
         <FormGrid>
           <FormField label="Agreement reference" required>
@@ -586,7 +697,7 @@ function MoaEditor({
             />
           </FormField>
           <FormField label="Agreement status">
-            <select
+            <Select
               name="status"
               value={form.status}
               onChange={(event) =>
@@ -602,7 +713,7 @@ function MoaEditor({
                   {status.replaceAll("_", " ")}
                 </option>
               ))}
-            </select>
+            </Select>
           </FormField>
           <FormField label="Effective date">
             <input
@@ -637,28 +748,30 @@ function MoaEditor({
           />
         </FormField>
       </FormSection>
-      <FormSection title="Coverage">
-        <fieldset data-field="program_ids" className="grid gap-2 border-0 p-0 sm:grid-cols-3">
-          <legend className="mb-2 text-sm font-medium">Covered programs</legend>
-          {reference.programs.map((program) => (
-            <label key={program.id} className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={form.program_ids.includes(program.id)}
-                onChange={(event) =>
-                  setForm((current) => ({
-                    ...current,
-                    program_ids: event.target.checked
-                      ? [...current.program_ids, program.id]
-                      : current.program_ids.filter((id) => id !== program.id),
-                  }))
-                }
-              />
-              {program.code}
-            </label>
-          ))}
-        </fieldset>
-      </FormSection>
+      {reference.programs.length > 1 && (
+        <FormSection title="Coverage">
+          <fieldset data-field="program_ids" className="grid gap-2 border-0 p-0 sm:grid-cols-3">
+            <legend className="mb-2 text-sm font-medium">Covered programs</legend>
+            {reference.programs.map((program) => (
+              <label key={program.id} className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={form.program_ids.includes(program.id)}
+                  onChange={(event) =>
+                    setForm((current) => ({
+                      ...current,
+                      program_ids: event.target.checked
+                        ? [...current.program_ids, program.id]
+                        : current.program_ids.filter((id) => id !== program.id),
+                    }))
+                  }
+                />
+                {program.code}
+              </label>
+            ))}
+          </fieldset>
+        </FormSection>
+      )}
     </FormModal>
   );
 }

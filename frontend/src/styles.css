@@ -239,6 +239,23 @@
   animation: im-shimmer 1.4s ease infinite;
 }
 
+/* Windows (modals) stay compact so they need little scrolling: smaller text, tighter cards and headings. */
+[data-modal-body] {
+  font-size: 0.875rem;
+  line-height: 1.35rem;
+}
+[data-modal-body] [data-card] {
+  padding: 1rem;
+  box-shadow: none;
+}
+[data-modal-body] [data-card-title] {
+  margin-bottom: 0.75rem;
+}
+[data-modal-body] [data-card] + [data-card],
+[data-modal-body] .space-y-4 > * + * {
+  margin-top: 0.75rem;
+}
+
 /* Native dialogs never exceed the viewport and scroll inside. */
 @layer base {
   dialog[open] {
@@ -321,7 +338,8 @@
  * mode), --warn (gold), --brand-foreground and the neutrals, with tints via opacity and color-mix.
  */
 @theme inline {
-  --font-serif: "Newsreader Variable", ui-serif, Georgia, serif;
+  /* One font for the whole system (the landing page used a serif before). */
+  --font-serif: "Public Sans Variable", "Public Sans", ui-sans-serif, system-ui, sans-serif;
   /* Type scale (fluid display sizes; body sizes use the Tailwind defaults). */
   --text-display: clamp(2.75rem, 1.4rem + 5.4vw, 6rem);
   --text-display--line-height: 1.02;
@@ -441,6 +459,15 @@
   }
 }
 
+/* No visible scrollbars anywhere (requested by the project owner). Wheel, touch, keyboard and dragging
+   still scroll every page, window and list. */
+* {
+  scrollbar-width: none;
+}
+*::-webkit-scrollbar {
+  display: none;
+}
+
 /* Landing page only: no visible page scrollbar over the full-bleed hero. Wheel, touch, keyboard and the
    header links still scroll; the portals keep their normal scrollbar. */
 html.im-no-scrollbar {
@@ -460,4 +487,46 @@ input::-ms-clear {
    other panes and keep their colours. */
 .dark .leaflet-tile-pane {
   filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.9);
+}
+
+/* Page change: the new page fades in (no sliding, so nothing on screen moves). */
+@keyframes im-page-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.im-page-in {
+  animation: im-page-in 180ms ease-out;
+}
+/* The thin loading bar at the top of the window. */
+@keyframes im-activity {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+.im-activity {
+  animation: im-activity 1.1s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .im-page-in,
+  .im-activity {
+    animation: none;
+  }
+}
+
+/*
+ * While a list waits for new results (a tab, search, filter, checkbox or page change), everything under its
+ * toolbar fades a little and comes back when the answer arrives. Nothing moves.
+ */
+.im-toolbar ~ * {
+  transition: opacity 150ms ease-out;
+}
+body[data-loading] .im-toolbar ~ * {
+  opacity: 0.6;
 }

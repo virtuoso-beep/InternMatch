@@ -3,7 +3,18 @@
 Import Excel is an inline action in Student Profiles, Host Establishments, Opportunities, and Agreements. Each action imports its own module's records. There is no separate import portal.
 
 
-## Student account workflow — November 13, 2026
+## Importing students (simplified, November 24, 2026)
+
+1. **Student Profiles → Import Students.**
+2. Fill in the **Excel template** (link on the screen): Student ID (6 digits), First Name, Middle Name (optional), Last Name, Program, Academic Term, Year Level, Email.
+3. Check the **Term** (filled in with your program's current term) and choose the **Excel file**. Uploading, column matching and checking run automatically.
+4. The screen says how many students are **ready to import** and lists the **rows that need fixing** in plain words (for example "E-mail is missing" or "Student ID must be exactly 6 digits").
+5. Click **Import N students** and confirm. Rows that need fixing are left out: fix them in Excel and upload the file again (students already imported are recognised and not duplicated).
+6. Each new student receives an e-mail with a link to set their own password.
+
+Program and Academic Term in the file are compared ignoring case, spacing and dash style ("AY 2025-2026 First Semester" matches "AY 2025–2026 First Semester"). Host, opportunity and agreement imports keep the detailed screen below (they need host matching and conflict choices).
+
+## Student account workflow — November 13, 2026 (superseded for students by the simplified import above)
 
 Use **Student Profiles → Import Students → Download Excel template**. The seven columns are Student ID, First Name, Middle Name, Last Name, Program, Academic Term, and Year Level. Student ID is formatted as Text in the template. Keep exactly six digits, including leading zeros. Middle Name is optional. Legacy Full Name columns are also accepted. Import one assigned active program and academic term per batch; values in the file must match the selected program code/name and term code/name. An optional enrollment date may be supplied; otherwise the import date is recorded.
 
@@ -75,3 +86,8 @@ On November 4, 2026, the expanded import suite passed **13 tests / 227 assertion
 This run found and fixed excess memory use from creating absent spreadsheet cells while scanning formatted rows. Four consecutive reads of the actual twelve-sheet workbook now peak at 16 MB in the standalone parser check, within the 256 MB PHP limit. Final browser interaction verification remains incomplete because computer-use could not reliably determine the Windows browser URL; automated API and database checks do not substitute for that visual acceptance check.
 
 Final November 13 checks: StudentAccountImportTest passed 7 tests / 130 assertions; AuthenticationTest and AuthControllerTest passed 36 tests / 177 assertions. The revised coordinator import suite passed its 12 available tests; the private-source workbook case remains conditional. StudentPortalTest also passed. TypeScript, targeted ESLint, production build, and browser fixture workflow checks passed.
+
+
+## Requirement rows (2026-11-25)
+
+A source requirement row listing several items separated by ";" becomes one requirement per item, each with its own status and upload. The endorsement letter is provided by the coordinator for the group (Host Establishments, Endorsements); students do not upload it.

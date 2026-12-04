@@ -56,6 +56,24 @@ class RecommendationReviewTest extends TestCase
         $this->assertFalse(RecommendationReview::query($actor)->whereKey($other->id)->exists());
     }
 
+    public function test_tabs_search_and_counts_cover_every_recommendation_not_one_page(): void
+    {
+        $enrollment = StudentEnrollment::factory()->create();
+        $actor = User::factory()->withRole(Role::Coordinator)->create();
+        $actor->programs()->attach($enrollment->programTerm->program_id);
+        $recs = collect(range(1, 33))->map(fn () => $this->recommendation(StudentEnrollment::factory()->create(['program_term_id' => $enrollment->program_term_id])));
+        RecommendationReview::record($actor, $recs[0], ['judgment' => 'suitable', 'reason' => 'Synthetic evidence supports these tasks.', 'confirm' => true]);
+
+        // 33 recommendations over two pages of 30: the counts still cover all of them.
+        $this->actingAs($actor)->getJson('/api/v1/recommendation-reviews')->assertOk()
+            ->assertJsonPath('counts', ['all' => 33, 'reviewed' => 1, 'unreviewed' => 32])->assertJsonPath('last_page', 2);
+        $this->getJson('/api/v1/recommendation-reviews?status=reviewed')->assertJsonPath('total', 1)->assertJsonPath('data.0.id', $recs[0]->id);
+        $this->getJson('/api/v1/recommendation-reviews?status=unreviewed')->assertJsonPath('total', 32);
+        $name = $recs[5]->studentEnrollment->student->user->name;
+        $this->getJson('/api/v1/recommendation-reviews?search='.urlencode($name))->assertJsonPath('counts.all', 1);
+        $this->getJson('/api/v1/recommendation-reviews?status=everything')->assertUnprocessable();
+    }
+
     public function test_administrator_has_no_academic_judgment_authority(): void
     {
         $admin = User::factory()->withRole(Role::Admin)->create();

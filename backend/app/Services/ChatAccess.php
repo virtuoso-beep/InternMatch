@@ -32,10 +32,20 @@ class ChatAccess
 
     public static function scope(Builder $query, ?User $user): Builder
     {
-        if (! $user || $user->trashed() || $user->status->value !== 'active' || ! in_array($user->role, [Role::Student, Role::Coordinator, Role::Supervisor], true)) {
+        if (! $user || $user->trashed() || $user->status->value !== 'active' || ! in_array($user->role, ChatDirectory::ROLES, true)) {
             return $query->whereRaw('1=0');
         }
+        // One-on-one and group chats: only their current members see them.
+        $member = DB::table('conversation_members')->where('user_id', $user->id)->whereNull('left_at')->select('conversation_id');
 
+        return $query->where(fn ($all) => $all
+            ->where(fn ($chat) => $chat->where('conversations.type', '!=', 'internship')->whereIn('conversations.id', $member))
+            ->orWhere(fn ($internship) => self::internshipScope($internship->where('conversations.type', 'internship'), $user)));
+    }
+
+    /** The internship conversations (one per enrollment or placement) a person may read. */
+    private static function internshipScope(Builder $query, User $user): Builder
+    {
         return match ($user->role) {
             Role::Student => $query->whereHas('enrollment.student', fn ($q) => $q->where('user_id', $user->id)),
             Role::Coordinator => $query->whereHas('enrollment.programTerm', fn ($q) => $q->whereIn('program_id', $user->programs()->select('programs.id'))),
@@ -61,6 +71,9 @@ class ChatAccess
 
     public static function writable(Conversation $conversation, ?bool $enabled = null): bool
     {
+        if ($conversation->type !== 'internship') {
+            return (bool) ($enabled ?? self::enabled());
+        }
         if (! ($enabled ?? self::enabled()) || self::coordinators($conversation->enrollment)->isEmpty()) {
             return false;
         }
@@ -84,6 +97,10 @@ class ChatAccess
 
     public static function participants(Conversation $conversation): array
     {
+        if ($conversation->type !== 'internship') {
+            return User::whereIn('id', DB::table('conversation_members')->where('conversation_id', $conversation->id)->whereNull('left_at')->select('user_id'))
+                ->where('status', 'active')->orderBy('name')->get()->all();
+        }
         $users = [$conversation->enrollment->student->user, ...self::coordinators($conversation->enrollment)->all()];
         $supervised = $conversation->relationLoaded('placement') && $conversation->placement
             ? in_array($conversation->placement->status->value, ['approved', 'active', 'completed'], true)

@@ -8,10 +8,13 @@ use App\Models\Opportunity;
 use App\Models\Placement;
 use App\Models\ProgramTermRequirement;
 use App\Models\RequirementSubmission;
+use App\Models\RequirementType;
 use App\Models\StudentEnrollment;
 use App\Models\User;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -113,5 +116,78 @@ class CohortAllocationTest extends TestCase
             'starts_on' => today()->toDateString(), 'ends_on' => today()->addMonth()->toDateString()];
         $this->postJson('/api/v1/allocation-items/'.$item->id.'/decision', $decision)->assertOk()->assertJsonPath('data.id', $placement->id)->assertJsonPath('data.status', 'approved');
         $this->assertDatabaseCount('placements', 1);
+    }
+
+    public function test_coordinator_can_place_a_student_manually_without_recommendations(): void
+    {
+        [$e, $coordinator, $supervisor, $opportunity] = $this->fixture();
+        DB::table('recommendations')->delete();
+        DB::table('recommendation_generations')->delete();
+        $batch = $this->actingAs($coordinator)->postJson('/api/v1/program-terms/'.$e->program_term_id.'/allocation')->assertCreated()->json('id');
+        $place = ['opportunity_id' => $opportunity->id, 'supervisor_id' => $supervisor->id, 'starts_on' => today()->toDateString(), 'ends_on' => today()->addMonth()->toDateString(), 'reason' => 'Arranged with the company directly.'];
+
+        $this->actingAs(User::factory()->withRole(Role::Coordinator)->create())->postJson('/api/v1/enrollments/'.$e->id.'/manual-placement', $place)->assertNotFound();
+        $this->actingAs($coordinator)->postJson('/api/v1/enrollments/'.$e->id.'/manual-placement', $place)
+            ->assertCreated()->assertJsonPath('data.status', 'approved')->assertJsonPath('data.opportunity_id', $opportunity->id);
+        $this->assertDatabaseHas('placements', ['student_enrollment_id' => $e->id, 'supervisor_id' => $supervisor->id, 'status' => 'approved']);
+        $this->assertDatabaseHas('placement_decisions', ['decision' => 'approve', 'reason' => 'Arranged with the company directly.']);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'allocation.approve']);
+
+        // The batch stays the batch; the manual placement is listed apart.
+        $list = $this->getJson('/api/v1/allocation')->assertOk()->json('proposals');
+        $this->assertSame($batch, collect($list)->first(fn ($p) => $p['source'] !== 'manual')['id']);
+        $manual = collect($list)->firstWhere('source', 'manual');
+        $this->assertSame('approved', $manual['items'][0]['review_status']);
+        $this->assertSame($opportunity->title, $manual['items'][0]['opportunity_title']);
+
+        // Placing the same student again is refused and leaves no extra record.
+        $before = DB::table('placement_proposals')->count();
+        $this->postJson('/api/v1/enrollments/'.$e->id.'/manual-placement', $place)->assertUnprocessable();
+        $this->assertSame($before, DB::table('placement_proposals')->count());
+        $this->assertDatabaseCount('placements', 1);
+    }
+
+    public function test_manual_placement_keeps_the_usual_checks(): void
+    {
+        [$e, $coordinator, $supervisor, $opportunity, $requirement] = $this->fixture();
+        $place = ['opportunity_id' => $opportunity->id, 'supervisor_id' => $supervisor->id, 'starts_on' => today()->toDateString(), 'ends_on' => today()->addMonth()->toDateString(), 'reason' => 'Arranged with the company directly.'];
+        $url = '/api/v1/enrollments/'.$e->id.'/manual-placement';
+
+        // Supervisor not at this company.
+        $other = User::factory()->withRole(Role::Supervisor)->create();
+        $this->actingAs($coordinator)->postJson($url, ['supervisor_id' => $other->id] + $place)->assertUnprocessable();
+        // Placement longer than the MOA.
+        $this->postJson($url, ['ends_on' => today()->addYears(2)->toDateString()] + $place)->assertUnprocessable();
+        // Requirement no longer approved.
+        RequirementSubmission::factory()->create(['student_enrollment_id' => $e->id, 'program_term_requirement_id' => $requirement->id, 'revision' => 2, 'status' => 'submitted']);
+        $this->postJson($url, $place)->assertUnprocessable();
+        // Missing reason.
+        $this->postJson($url, ['reason' => ''] + $place)->assertUnprocessable();
+
+        $this->assertDatabaseCount('placements', 0);
+        $this->assertDatabaseCount('placement_proposals', 0);
+    }
+
+    public function test_the_endorsement_letter_comes_before_placement(): void
+    {
+        Storage::fake('local');
+        [$e, $coordinator, $supervisor, $opportunity] = $this->fixture();
+        // A required endorsement letter, uploaded by the coordinator for a group before placement.
+        $type = RequirementType::factory()->create(['name' => 'Endorsement Letter', 'coordinator_provided' => true]);
+        ProgramTermRequirement::factory()->create(['program_term_id' => $e->program_term_id, 'requirement_type_id' => $type->id, 'is_required' => true, 'required_before_deployment' => true]);
+        $place = ['opportunity_id' => $opportunity->id, 'supervisor_id' => $supervisor->id, 'starts_on' => today()->toDateString(), 'ends_on' => today()->addMonth()->toDateString(), 'reason' => 'Endorsed and accepted.'];
+
+        $reasons = fn () => collect($this->actingAs($coordinator)->getJson('/api/v1/allocation')->assertOk()->json('students'))->firstWhere('id', $e->id)['reasons'];
+        $this->assertSame(['Endorsement Letter requires approval or confirmed attendance.'], $reasons());
+        $this->postJson('/api/v1/enrollments/'.$e->id.'/manual-placement', $place)->assertUnprocessable();
+
+        // The coordinator uploads the letter (student not placed yet); the student becomes ready and can be placed.
+        $this->post('/api/v1/hosts/'.$opportunity->host_establishment_id.'/endorsements', [
+            'program_id' => $e->programTerm->program_id, 'academic_term_id' => $e->programTerm->academic_term_id,
+            'file' => UploadedFile::fake()->create('endorsement.pdf', 80, 'application/pdf'), 'received_by' => 'HR Office', 'received_on' => today()->toDateString(),
+            'student_enrollment_ids' => [$e->id],
+        ], ['Accept' => 'application/json'])->assertCreated();
+        $this->assertSame([], $reasons());
+        $this->postJson('/api/v1/enrollments/'.$e->id.'/manual-placement', $place)->assertCreated();
     }
 }

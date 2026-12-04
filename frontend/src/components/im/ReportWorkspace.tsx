@@ -1,9 +1,11 @@
+import { termName } from "@/lib/term";
+import { useIncludeSynthetic } from "./useIncludeSynthetic";
+import { Select } from "./Select";
 import { useEffect, useState } from "react";
 import { api, mutate } from "@/lib/api";
 import { useSessionUser } from "./SessionGuard";
-import { Button, Card, CardTitle, PageHeader, Pill, Row, Table } from "./ui";
+import { Button, Card, CardTitle, PageHeader, Pill, Row, Table, ListPager } from "./ui";
 import { SYNTHETIC_LABEL } from "@/lib/synthetic";
-import { SyntheticToggle } from "./SyntheticToggle";
 import { ConfirmButton } from "./actions";
 
 type Report = {
@@ -53,13 +55,13 @@ export function ReportWorkspace({
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [revision, setRevision] = useState(0),
-    [includeSynthetic, setIncludeSynthetic] = useState(false);
+    [includeSynthetic] = useIncludeSynthetic();
   const syntheticPill = (report: Report) =>
     report.contains_synthetic ? <Pill tone="warn">{SYNTHETIC_LABEL}</Pill> : null;
   useEffect(() => {
     let active = true;
     setError("");
-    setData(null);
+    // Keep what is on screen until the new results arrive, so nothing jumps.
     api<Index>(`/reports?page=${page}&kind=${kind}${cohort ? `&program_term_id=${cohort}` : ""}`)
       .then((d) => {
         if (active) setData(d);
@@ -100,7 +102,7 @@ export function ReportWorkspace({
       <div className="flex flex-wrap items-end gap-3">
         <label className="text-sm">
           Program cohort
-          <select
+          <Select
             aria-label="Report cohort"
             className="mt-1 block rounded-lg border border-input bg-background p-2"
             disabled={busy}
@@ -114,14 +116,14 @@ export function ReportWorkspace({
             <option value="">All assigned cohorts</option>
             {data?.cohorts.map((c) => (
               <option key={c.id} value={c.id}>
-                {c.program.code} · {c.academic_term.name}
+                {c.program.code} · {termName(c.academic_term)}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <label className="text-sm">
           Report type
-          <select
+          <Select
             aria-label="Report type"
             className="mt-1 block rounded-lg border border-input bg-background p-2"
             disabled={busy}
@@ -137,15 +139,10 @@ export function ReportWorkspace({
                 {label}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         {user.role === "coordinator" && (
           <>
-            <SyntheticToggle
-              checked={includeSynthetic}
-              onChange={setIncludeSynthetic}
-              disabled={busy}
-            />
             <ConfirmButton
               variant="primary"
               disabled={busy || !cohort}
@@ -153,7 +150,7 @@ export function ReportWorkspace({
               description={`Creates a new snapshot for ${(() => {
                 const c = data?.cohorts.find((item) => String(item.id) === cohort);
                 return c
-                  ? `${c.program.code} · ${c.academic_term.name}`
+                  ? `${c.program.code} · ${termName(c.academic_term)}`
                   : "the selected program and term";
               })()}${includeSynthetic ? ", including test records (labelled on every export)" : ""}. It stays a draft until you approve it for the dean.`}
               confirmLabel="Generate report"
@@ -218,7 +215,7 @@ export function ReportWorkspace({
                   </td>
                   <td>
                     {scope
-                      ? `${scope.program.code} · ${scope.academic_term.name}`
+                      ? `${scope.program.code} · ${termName(scope.academic_term)}`
                       : "Assigned cohort"}
                   </td>
                   <td>
@@ -257,7 +254,9 @@ export function ReportWorkspace({
                   </p>
                   <p className="mt-1 text-sm text-muted-foreground">
                     {data?.cohorts.find((c) => c.id === report.program_term_id)?.program.code} ·{" "}
-                    {data?.cohorts.find((c) => c.id === report.program_term_id)?.academic_term.name}
+                    {termName(
+                      data?.cohorts.find((c) => c.id === report.program_term_id)?.academic_term,
+                    )}
                   </p>
                   {presentation === "export" && (
                     <p className="text-xs text-muted-foreground">CSV · saved snapshot</p>
@@ -283,29 +282,15 @@ export function ReportWorkspace({
         <Card>No {user.role === "dean" ? "approved " : ""}reports match these filters.</Card>
       )}
       {data && data.reports.last_page > 1 && (
-        <div className="flex gap-3">
-          <Button
-            disabled={busy || page === 1}
-            onClick={() => {
-              setSelected(null);
-              setPage((p) => p - 1);
-            }}
-          >
-            Previous
-          </Button>
-          <span>
-            {page} / {data.reports.last_page}
-          </span>
-          <Button
-            disabled={busy || page === data.reports.last_page}
-            onClick={() => {
-              setSelected(null);
-              setPage((p) => p + 1);
-            }}
-          >
-            Next
-          </Button>
-        </div>
+        <ListPager
+          page={page}
+          lastPage={data.reports.last_page}
+          noun="reports"
+          onPage={(next) => {
+            setSelected(null);
+            setPage(next);
+          }}
+        />
       )}
       {selected?.payload && (
         <Card>

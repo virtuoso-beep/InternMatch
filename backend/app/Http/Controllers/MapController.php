@@ -9,6 +9,7 @@ use App\Services\Haversine;
 use App\Services\HostAccess;
 use App\Services\OpportunityEligibility;
 use App\Services\StudentAccess;
+use App\Support\SyntheticData;
 use Illuminate\Http\Request;
 
 class MapController extends Controller
@@ -47,6 +48,10 @@ class MapController extends Controller
             $hosts = HostEstablishment::whereHas('opportunities.programs', fn ($q) => $q->whereIn('programs.id', $user->programs()->select('programs.id')));
         } else {
             $hosts = HostAccess::query($user);
+        }
+
+        if (! $enrollment) {
+            $hosts = SyntheticData::hide($request, $hosts, 'host_establishments.is_synthetic');
         }
 
         return response()->json(['student' => $student, 'hosts' => $hosts->orderBy('name')->get()->map(function ($host) use ($student, $eligibleOpportunities, $enrollment) {

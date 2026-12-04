@@ -1,18 +1,32 @@
+import { Select } from "./Select";
 import { useEffect, useState } from "react";
-import { Bell, ClipboardList, MessageSquare } from "lucide-react";
+import {
+  Bell,
+  Briefcase,
+  Check,
+  ClipboardList,
+  FileCheck2,
+  MessageSquare,
+  Sparkles,
+  Star,
+  UserRound,
+} from "lucide-react";
 import { api, mutate } from "@/lib/api";
-import { Button, Card, cx, FilterChips, PageHeader } from "./ui";
+import { Button, Card, cx, FilterTabs, ListPager, ListToolbar, PageHeader } from "./ui";
+import { selectClass } from "./formUtils";
 import { useSessionUser } from "./SessionGuard";
+import { notificationLink, openNotification } from "@/lib/notificationLink";
 
 export type NotificationPage = {
   data: {
     id: string;
-    data: { title: string; body: string; conversation_id?: number };
+    data: { title: string; body: string; conversation_id?: number; url?: string };
     created_at: string;
     read_at: string | null;
   }[];
   unread_count: number;
   last_page: number;
+  counts?: { all: number; unread: number; read: number };
 };
 
 function timeAgo(dateString: string) {
@@ -31,6 +45,34 @@ function timeAgo(dateString: string) {
   });
 }
 
+function dayGroup(value: string) {
+  const d = new Date(value);
+  const today = new Date();
+  const yesterday = new Date();
+  yesterday.setDate(today.getDate() - 1);
+  if (d.toDateString() === today.toDateString()) return "Today";
+  if (d.toDateString() === yesterday.toDateString()) return "Yesterday";
+  return "Earlier";
+}
+
+/** What a notification is about, from its link and title: icon, colour and a short label. */
+function kindOf(data: { title: string; conversation_id?: number }) {
+  const t = data.title.toLowerCase();
+  if (data.conversation_id || /message|chat/.test(t))
+    return { icon: MessageSquare, tone: "bg-info-soft text-info", label: "Message" };
+  if (/requirement|document|submission|endorsement|letter/.test(t))
+    return { icon: FileCheck2, tone: "bg-warn-soft text-warn", label: "Requirements" };
+  if (/placement|placed|deploy|proposal|slot/.test(t))
+    return { icon: Briefcase, tone: "bg-success-soft text-success", label: "Placement" };
+  if (/evaluation|rating|score/.test(t))
+    return { icon: Star, tone: "bg-brand-soft text-brand", label: "Evaluation" };
+  if (/recommend|match/.test(t))
+    return { icon: Sparkles, tone: "bg-brand-soft text-brand", label: "Recommendations" };
+  if (/account|password|activation|sign/.test(t))
+    return { icon: UserRound, tone: "bg-muted text-muted-foreground", label: "Account" };
+  return { icon: ClipboardList, tone: "bg-muted text-muted-foreground", label: "Update" };
+}
+
 export function NotificationList() {
   const user = useSessionUser();
   const [result, setResult] = useState<NotificationPage | null>(null);
@@ -44,11 +86,22 @@ export function NotificationList() {
   const [category, setCategory] = useState("");
   const [notice, setNotice] = useState("");
 
+  const [term, setTerm] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setTerm(search.trim());
+      setPage(1);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [search]);
   useEffect(() => {
     let active = true;
     setError("");
-    setResult(null);
-    api<NotificationPage>(`/notifications?page=${page}&status=${filter.toLowerCase()}`)
+    // Keep what is on screen until the new results arrive, so nothing jumps.
+    const params = new URLSearchParams({ page: String(page), status: filter.toLowerCase() });
+    if (term) params.set("search", term);
+    if (category) params.set("type", category);
+    api<NotificationPage>(`/notifications?${params}`)
       .then((value) => {
         if (active) setResult(value);
       })
@@ -58,18 +111,10 @@ export function NotificationList() {
     return () => {
       active = false;
     };
-  }, [page, revision, filter]);
+  }, [page, revision, filter, term, category]);
 
-  const visible =
-    result?.data.filter(
-      (item) =>
-        (filter === "All" ? true : filter === "Unread" ? !item.read_at : !!item.read_at) &&
-        `${item.data.title} ${item.data.body}`
-          .toLowerCase()
-          .includes(search.trim().toLowerCase()) &&
-        (!category ||
-          (category === "messages" ? !!item.data.conversation_id : !item.data.conversation_id)),
-    ) ?? [];
+  // The server applied the tab, search and type to the whole inbox.
+  const visible = result?.data ?? [];
 
   async function markAllRead() {
     if (!result || markingAll) return;
@@ -94,81 +139,51 @@ export function NotificationList() {
         title="Notifications"
         subtitle="Keep track of internship updates, requirements and conversations."
         action={
-          result && result.unread_count > 0 ? (
-            <Button variant="outline" disabled={markingAll || !!marking} onClick={markAllRead}>
-              {markingAll ? "Marking…" : `Mark all as read (${result.unread_count})`}
-            </Button>
-          ) : undefined
+          <>
+            {result && result.unread_count > 0 && (
+              <Button variant="outline" disabled={markingAll || !!marking} onClick={markAllRead}>
+                {markingAll ? "Marking…" : `Mark all as read (${result.unread_count})`}
+              </Button>
+            )}
+          </>
         }
       />
-      <div className="mb-5 grid gap-3 sm:grid-cols-2">
-        <Card>
-          <p className="text-sm text-muted-foreground">Unread updates</p>
-          <p className="mt-1 text-3xl font-semibold text-brand">{result?.unread_count ?? "—"}</p>
-          <p className="mt-1 text-xs text-muted-foreground">Across all your notifications</p>
-        </Card>
-        <Card>
-          <p className="font-semibold">Your notification inbox</p>
-          <p className="mt-2 text-sm text-muted-foreground">
-            Unread updates have a highlighted edge. Marking an update as read keeps it available in
-            the Read tab.
-          </p>
-          <Button
-            variant="outline"
-            className="mt-3"
-            disabled={(!result && !error) || markingAll || !!marking}
-            onClick={() => setRevision((value) => value + 1)}
-          >
-            Refresh notifications
-          </Button>
-        </Card>
-      </div>
-      <FilterChips
-        options={["All", "Unread", "Read"]}
-        value={filter}
-        onChange={(value) => {
-          setFilter(value);
-          setPage(1);
-          setResult(null);
-        }}
-      />
-      <div className="mb-5 flex flex-wrap items-end gap-3 rounded-lg border bg-card p-4">
-        <label className="min-w-0 flex-1 text-sm">
-          Search this page
-          <input
-            type="search"
-            placeholder="Search notification title or message"
-            className="mt-1 block w-full rounded border p-2"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
+      <ListToolbar
+        tabs={
+          <FilterTabs
+            label="Read status"
+            value={filter}
+            onChange={(value) => {
+              setFilter(value);
+              setPage(1);
+            }}
+            options={[
+              ["All", "All", result?.counts?.all],
+              ["Unread", "Unread", result?.counts?.unread ?? result?.unread_count ?? 0],
+              ["Read", "Read", result?.counts?.read ?? 0],
+            ]}
           />
-        </label>
-        <label className="text-sm">
-          Update type
-          <select
-            aria-label="Notification type"
-            className="mt-1 block rounded border p-2"
-            value={category}
-            onChange={(event) => setCategory(event.target.value)}
-          >
-            <option value="">All types</option>
-            <option value="messages">Conversations</option>
-            <option value="events">System updates</option>
-          </select>
-        </label>
-        <Button
-          variant="outline"
-          onClick={() => {
-            setSearch("");
-            setCategory("");
+        }
+        search={{
+          value: search,
+          onChange: setSearch,
+          placeholder: "Find a title or message",
+        }}
+      >
+        <Select
+          aria-label="Notification type"
+          className={selectClass}
+          value={category}
+          onChange={(event) => {
+            setCategory(event.target.value);
+            setPage(1);
           }}
         >
-          Clear search and type
-        </Button>
-        <p className="w-full text-xs text-muted-foreground">
-          Read-status tabs cover your full inbox. Search and type filters apply to the current page.
-        </p>
-      </div>
+          <option value="">All types</option>
+          <option value="messages">Conversations</option>
+          <option value="events">System updates</option>
+        </Select>
+      </ListToolbar>
       {notice && (
         <p role="status" className="mb-3 text-sm text-success">
           {notice}
@@ -221,76 +236,89 @@ export function NotificationList() {
           </Button>
         </Card>
       )}
-      <div className="space-y-3">
-        {visible.map((item) => (
-          <Card
-            key={item.id}
-            className={cx(
-              "relative transition-colors",
-              !item.read_at && "border-l-4 border-l-brand bg-brand-soft/30",
-            )}
-          >
-            <div className="flex items-start gap-4">
-              <div
-                className={cx(
-                  "mt-1 flex size-10 shrink-0 items-center justify-center rounded-full text-lg",
-                  !item.read_at ? "bg-brand/10 text-brand" : "bg-muted text-muted-foreground",
-                )}
-              >
-                {item.data.conversation_id ? (
-                  <MessageSquare size={18} aria-hidden="true" />
-                ) : (
-                  <ClipboardList size={18} aria-hidden="true" />
-                )}
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <p
-                    className={cx(
-                      "break-words text-sm",
-                      !item.read_at ? "font-semibold" : "font-medium",
-                    )}
-                  >
-                    {item.data.title}
+      {visible.length > 0 && (
+        <Card className="overflow-hidden p-0">
+          {visible.map((item, index) => {
+            const day = dayGroup(item.created_at);
+            const header = index === 0 || dayGroup(visible[index - 1]!.created_at) !== day;
+            const kind = kindOf(item.data);
+            const Icon = kind.icon;
+            const link = notificationLink(user.role, item.data);
+            return (
+              <div key={item.id}>
+                {header && (
+                  <p className="border-b border-border bg-muted/40 px-4 py-1.5 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
+                    {day}
                   </p>
-                  <span
-                    className="shrink-0 text-xs text-muted-foreground"
-                    title={
-                      new Date(item.created_at).toLocaleString("en-PH", {
-                        timeZone: "Asia/Manila",
-                      }) + " (Asia/Manila)"
+                )}
+                <div
+                  role={link ? "button" : undefined}
+                  tabIndex={link ? 0 : undefined}
+                  onClick={() => link && void openNotification(user.role, item)}
+                  onKeyDown={(e) => {
+                    if (link && (e.key === "Enter" || e.key === " ")) {
+                      e.preventDefault();
+                      void openNotification(user.role, item);
                     }
-                  >
-                    {timeAgo(item.created_at)}
-                  </span>
-                </div>
-                <p className="mt-1 whitespace-pre-wrap break-words text-sm text-muted-foreground">
-                  {item.data.body}
-                </p>
-                <p className="mt-2 text-xs text-muted-foreground">
-                  {item.read_at ? "Read" : "Unread"} ·{" "}
-                  {item.data.conversation_id ? "Conversation" : "System update"}
-                </p>
-                <div className="mt-3 flex flex-wrap items-center gap-3">
-                  {item.data.conversation_id &&
-                    ["student", "coordinator", "supervisor"].includes(user.role) && (
-                      <a
-                        className="text-sm font-semibold text-brand hover:underline"
-                        href={`/${user.role}/inbox?conversation=${item.data.conversation_id}`}
-                      >
-                        Open conversation →
-                      </a>
+                  }}
+                  className={cx(
+                    "group flex items-start gap-3 border-b border-border px-4 py-3 last:border-b-0",
+                    link && "cursor-pointer hover:bg-muted/40",
+                    !item.read_at && "bg-brand-soft/25",
+                  )}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={cx(
+                      "mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full",
+                      kind.tone,
                     )}
+                  >
+                    <Icon size={17} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-start justify-between gap-3">
+                      <p
+                        className={cx(
+                          "text-sm break-words",
+                          !item.read_at ? "font-semibold" : "font-medium",
+                        )}
+                      >
+                        {item.data.title}
+                      </p>
+                      <span className="flex shrink-0 items-center gap-2">
+                        <span
+                          className="text-xs text-muted-foreground"
+                          title={new Date(item.created_at).toLocaleString("en-PH", {
+                            timeZone: "Asia/Manila",
+                          })}
+                        >
+                          {timeAgo(item.created_at)}
+                        </span>
+                        {!item.read_at && (
+                          <span className="size-2 rounded-full bg-info" aria-label="Unread" />
+                        )}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 line-clamp-2 text-sm break-words text-muted-foreground">
+                      {item.data.body}
+                    </p>
+                    <p className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+                      <span>{kind.label}</span>
+                      {link && <span className="font-medium text-brand">· Click to open</span>}
+                    </p>
+                  </div>
                   {!item.read_at && (
-                    <Button
-                      variant="ghost"
+                    <button
+                      type="button"
+                      title="Mark as read"
+                      aria-label={`Mark "${item.data.title}" as read`}
                       disabled={!!marking || markingAll}
-                      onClick={async () => {
+                      onClick={async (e) => {
+                        e.stopPropagation();
                         setMarking(item.id);
                         try {
                           await mutate(`/notifications/${item.id}/read`, undefined, "PATCH");
-                          setNotice("Notification marked as read.");
-                          setPage(1);
                           window.dispatchEvent(new Event("internmatch:notifications-changed"));
                           setRevision((value) => value + 1);
                         } catch (cause) {
@@ -303,32 +331,19 @@ export function NotificationList() {
                           setMarking(null);
                         }
                       }}
+                      className="mt-0.5 rounded-full p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
                     >
-                      {marking === item.id ? "Marking…" : "Mark as read"}
-                    </Button>
+                      <Check size={15} />
+                    </button>
                   )}
                 </div>
               </div>
-            </div>
-          </Card>
-        ))}
-      </div>
-      {result && result.last_page > 1 && (
-        <div className="mt-6 flex items-center justify-center gap-3">
-          <Button variant="outline" disabled={page === 1} onClick={() => setPage(page - 1)}>
-            ← Previous
-          </Button>
-          <span className="text-sm text-muted-foreground">
-            Page {page} of {result.last_page}
-          </span>
-          <Button
-            variant="outline"
-            disabled={page >= result.last_page}
-            onClick={() => setPage(page + 1)}
-          >
-            Next →
-          </Button>
-        </div>
+            );
+          })}
+        </Card>
+      )}
+      {result && (
+        <ListPager page={page} lastPage={result.last_page} noun="notifications" onPage={setPage} />
       )}
     </>
   );

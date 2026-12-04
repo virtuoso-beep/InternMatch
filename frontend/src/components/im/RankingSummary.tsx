@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { RANKING_LINE, TEST_MODE_LINE } from "@/lib/wording";
-import { Card } from "./ui";
+import { Pill } from "./ui";
 
 type Counts = { suitable: number; not_suitable: number; uncertain: number };
 type Summary = {
@@ -10,8 +10,8 @@ type Summary = {
 };
 
 /**
- * Coordinator, read only: how recommendations are ordered and the live judgment counts for their own
- * programs. Coordinators cannot update recommendations.
+ * Coordinator, read only: one line on how recommendations are ordered and the judgment counts for their
+ * own programs. Coordinators cannot update recommendations.
  */
 export function RankingSummary() {
   const [summary, setSummary] = useState<Summary | null>(null);
@@ -30,32 +30,46 @@ export function RankingSummary() {
     };
   }, []);
 
-  if (error) return null;
-  if (!summary)
-    return (
-      <p role="status" className="mb-5 text-sm text-muted-foreground">
-        Loading how recommendations are ordered…
-      </p>
-    );
+  if (error || !summary) return null;
   const programs = Object.entries(summary.counts.by_program);
   return (
-    <Card className="mb-5">
-      <div className="space-y-1 text-sm">
-        <p className="font-medium">{RANKING_LINE[summary.ranking.mode]}</p>
-        {summary.ranking.test_mode && <p className="text-muted-foreground">{TEST_MODE_LINE}</p>}
-        {programs.length === 0 ? (
-          <p className="text-muted-foreground">
-            No coordinator judgments recorded for your programs yet.
-          </p>
-        ) : (
-          programs.map(([program, counts]) => (
-            <p key={program} className="tabular-nums text-muted-foreground">
-              Judgments for {program}: Suitable {counts.suitable} · Not suitable{" "}
-              {counts.not_suitable} · Uncertain {counts.uncertain}
-            </p>
-          ))
-        )}
-      </div>
-    </Card>
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm text-muted-foreground">
+      <span className="font-medium text-foreground">{RANKING_LINE[summary.ranking.mode]}</span>
+      {summary.ranking.test_mode && (
+        <span title={TEST_MODE_LINE}>
+          <Pill tone="warn">Test mode</Pill>
+          <span className="sr-only">{TEST_MODE_LINE}</span>
+        </span>
+      )}
+      {/* Learning starts after 30 real "suitable" and 30 real "not suitable" reviews. */}
+      {(() => {
+        const total = programs.reduce(
+          (sum, [, c]) => ({
+            suitable: sum.suitable + c.suitable,
+            not_suitable: sum.not_suitable + c.not_suitable,
+          }),
+          { suitable: 0, not_suitable: 0 },
+        );
+        const bar = (label: string, value: number) => (
+          <span className="inline-flex items-center gap-2 tabular-nums">
+            <span className="text-foreground">{label}</span>
+            <span className="h-1.5 w-20 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+              <span
+                className="block h-full rounded-full bg-brand"
+                style={{ width: `${Math.min(100, (value / 30) * 100)}%` }}
+              />
+            </span>
+            {Math.min(value, 30)} of 30
+          </span>
+        );
+        return (
+          <span className="inline-flex flex-wrap items-center gap-x-4 gap-y-1">
+            <span>Real reviews needed for learning:</span>
+            {bar("Suitable", total.suitable)}
+            {bar("Not suitable", total.not_suitable)}
+          </span>
+        );
+      })()}
+    </div>
   );
 }

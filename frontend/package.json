@@ -26,6 +26,7 @@
     "@tanstack/router-plugin": "1.169.0",
     "clsx": "^2.1.1",
     "date-fns": "^4.1.0",
+    "docx-preview": "0.4.1",
     "leaflet": "1.9.4",
     "lucide-react": "^0.468.0",
     "react": "^19.2.0",

@@ -22,3 +22,5 @@ Artisan::command('inspire', function () {
 
 Schedule::call(fn () => DB::table('import_credential_handoffs')->where('expires_at', '<=', now())->whereNotNull('encrypted_credentials')->update(['encrypted_credentials' => null]))->everyMinute()->name('expire-import-credentials')->withoutOverlapping();
 Schedule::command('internmatch:notify-expiring-moas')->dailyAt('07:00')->withoutOverlapping();
+// A term closes the day after it ends; its records move to History (nothing is deleted).
+Schedule::command('internmatch:close-ended-terms')->dailyAt('00:10')->withoutOverlapping();

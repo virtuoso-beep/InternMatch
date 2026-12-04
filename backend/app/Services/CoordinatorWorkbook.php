@@ -16,7 +16,7 @@ class CoordinatorWorkbook
         'last_name' => ['last name', 'surname', 'family name'],
         'academic_term' => ['academic term', 'term', 'semester'],
         'name' => ['student name', 'full name', 'name of student', 'name'],
-        'email' => ['student email', 'email', 'email address', 'school email', 'institutional email'],
+        'email' => ['student email', 'email', 'emails', 'e mail', 'email address', 'email addresses', 'student emails', 'school email', 'institutional email'],
         'program' => ['program', 'academic program', 'course', 'degree program'],
         'year_level' => ['year level', 'year'],
         'student_address' => ['student address', 'residential address', 'home address'],
@@ -153,6 +153,11 @@ class CoordinatorWorkbook
                     $mapping[$field] = $index;
                 }
             }
+        }
+        // "Student Name" next to its own Last Name column (and no First Name column) holds the first name(s).
+        if (isset($mapping['name'], $mapping['last_name']) && ! isset($mapping['first_name'])) {
+            $mapping['first_name'] = $mapping['name'];
+            unset($mapping['name']);
         }
 
         return $mapping;

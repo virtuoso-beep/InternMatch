@@ -24,4 +24,12 @@ class RequirementSubmissionPolicy
             && $user->isAssignedToProgramTerm($submission->program_term_id)
             && in_array($submission->status, [SubmissionStatus::Submitted, SubmissionStatus::UnderReview], true);
     }
+
+    /** Approved by mistake: the coordinator may put an approved document back to "under review" (nothing else). */
+    public function undoApproval(User $user, RequirementSubmission $submission): bool
+    {
+        return $user->hasPermission(Permission::ReviewRequirements)
+            && $user->isAssignedToProgramTerm($submission->program_term_id)
+            && $submission->status === SubmissionStatus::Approved;
+    }
 }

@@ -9,7 +9,9 @@ use App\Models\Placement;
 use App\Models\StudentEnrollment;
 use App\Models\User;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -29,6 +31,53 @@ class ChatTest extends TestCase
         $conversation = Conversation::withoutGlobalScope('participant')->where('placement_id', $placement->id)->firstOrFail();
 
         return [$enrollment, $student, $coordinator, $supervisor, $placement, $conversation];
+    }
+
+    public function test_direct_and_group_chats_follow_the_role_rules(): void
+    {
+        Storage::fake('local');
+        [$enrollment, $student, $coordinator, $supervisor] = $this->fixture();
+        $dean = User::factory()->withRole(Role::Dean)->create();
+        $dean->programs()->attach($enrollment->programTerm->program_id);
+        $stranger = StudentEnrollment::factory()->create()->student->user; // another program's student
+
+        // Contacts: the student sees the coordinator and the assigned supervisor, not the dean or other students.
+        $ids = array_column($this->actingAs($student)->getJson('/api/v1/chat/contacts')->assertOk()->json('data'), 'id');
+        $this->assertEqualsCanonicalizing([$coordinator->id, $supervisor->id], $ids);
+        $this->postJson('/api/v1/chat/direct', ['user_id' => $dean->id])->assertForbidden();
+        $this->actingAs($dean)->postJson('/api/v1/chat/direct', ['user_id' => $coordinator->id])->assertOk();
+
+        // One-on-one: the same conversation is reused; a reply and a PDF; read receipts.
+        $chat = $this->actingAs($student)->postJson('/api/v1/chat/direct', ['user_id' => $coordinator->id])->assertOk()->json('conversation.id');
+        $this->assertSame($chat, $this->postJson('/api/v1/chat/direct', ['user_id' => $coordinator->id])->json('conversation.id'));
+        $first = $this->postJson("/api/v1/chat/conversations/$chat/messages", ['body' => 'Good morning, Sir', 'client_id' => (string) Str::uuid()])->assertOk()->json('messages.0.id');
+        $this->post("/api/v1/chat/conversations/$chat/messages", ['client_id' => (string) Str::uuid(), 'reply_to_id' => $first,
+            'file' => UploadedFile::fake()->create('dtr.pdf', 20, 'application/pdf')], ['Accept' => 'application/json'])
+            ->assertOk()->assertJsonPath('messages.1.attachment.name', 'dtr.pdf')->assertJsonPath('messages.1.reply_to.id', $first);
+        $last = $this->getJson("/api/v1/chat/conversations/$chat")->json('messages.1.id');
+        $this->actingAs($coordinator)->postJson("/api/v1/chat/conversations/$chat/read", ['last_message_id' => $last])->assertNoContent();
+        $this->actingAs($student)->getJson("/api/v1/chat/conversations/$chat")->assertJsonPath('reads.0.last_message_id', $last);
+        $this->get("/api/v1/chat/messages/$last/attachment")->assertOk();
+        $this->actingAs($stranger)->get("/api/v1/chat/messages/$last/attachment")->assertNotFound(); // not a member
+        $this->getJson("/api/v1/chat/conversations/$chat")->assertNotFound();
+
+        // Group: the coordinator creates it, renames it, makes the dean admin; the dean leaves; changes are recorded.
+        $group = $this->actingAs($coordinator)->postJson('/api/v1/chat/groups', ['name' => 'BSA interns', 'member_ids' => [$student->id, $dean->id]])
+            ->assertCreated()->assertJsonPath('conversation.title', 'BSA interns')->json('conversation.id');
+        $this->patchJson("/api/v1/chat/conversations/$group", ['name' => 'BSA 2026 interns'])->assertOk()->assertJsonPath('conversation.title', 'BSA 2026 interns');
+        $this->putJson("/api/v1/chat/conversations/$group/admins/{$dean->id}", ['admin' => true])->assertOk();
+        $this->actingAs($student)->patchJson("/api/v1/chat/conversations/$group", ['name' => 'x'])->assertForbidden(); // not an admin
+        $this->actingAs($dean)->deleteJson("/api/v1/chat/conversations/$group/members/{$dean->id}")->assertNoContent();
+        $this->getJson("/api/v1/chat/conversations/$group")->assertNotFound();
+        $this->assertDatabaseHas('audit_logs', ['action' => 'chat.group_created']);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'chat.group_left']);
+        $this->actingAs($coordinator)->getJson("/api/v1/chat/conversations/$group")->assertJsonFragment(['kind' => 'system', 'body' => $dean->name.' left the group.']);
+
+        // A supervisor cannot be put in a chat with a student who is not their intern.
+        $other = StudentEnrollment::factory()->create(['program_term_id' => $enrollment->program_term_id])->student->user;
+        $this->postJson('/api/v1/chat/groups', ['name' => 'Mixed', 'member_ids' => [$supervisor->id, $other->id]])->assertUnprocessable();
+        // Search finds conversations by name or message.
+        $this->getJson('/api/v1/chat/conversations?search=2026 interns')->assertJsonPath('data.0.id', $group);
     }
 
     public function test_program_chat_rejects_cross_program_reads_messages_and_notifications(): void
@@ -67,7 +116,10 @@ class ChatTest extends TestCase
         $this->assertSame(0, ChatMessage::count());
         foreach ([Role::Admin, Role::Dean] as $role) {
             $user = User::factory()->withRole($role)->create();
-            $this->actingAs($user)->getJson('/api/v1/chat/conversations')->assertForbidden();
+            // Chat flow §6: the dean chats with coordinators (own chats only); the admin has no chat.
+            $role === Role::Dean
+                ? $this->actingAs($user)->getJson('/api/v1/chat/conversations')->assertOk()->assertJsonCount(0, 'data')
+                : $this->actingAs($user)->getJson('/api/v1/chat/conversations')->assertForbidden();
             $this->getJson('/api/v1/chat/conversations/'.$conversation->id)->assertNotFound();
             $this->assertSame(0, Conversation::count());
         }

@@ -65,7 +65,7 @@ class StudentResource extends Resource
                 ->helperText('Use an existing student account. Account creation is managed by the administrator.'),
             TextInput::make('student_number')->required()->maxLength(50)->visibleOn('create'),
             Select::make('program_id')->label('Program')->required()->visibleOn('create')
-                ->options(fn () => Program::where('is_active', true)->orderBy('code')->pluck('name', 'id')),
+                ->options(fn () => Program::where('is_active', true)->orderByRaw(Program::DISPLAY_ORDER)->pluck('name', 'id')),
             Select::make('academic_term_id')->label('Academic term')->required()->visibleOn('create')
                 ->options(fn () => AcademicTerm::where('is_active', true)->orderByDesc('starts_on')->pluck('name', 'id')),
             TextInput::make('year_level')->integer()->required()->minValue(1)->maxValue(10),

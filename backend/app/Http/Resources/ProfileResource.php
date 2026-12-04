@@ -2,6 +2,8 @@
 
 namespace App\Http\Resources;
 
+use App\Enums\Role;
+use App\Services\PreferredLocations;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -25,6 +27,11 @@ class ProfileResource extends JsonResource
             'bio' => $this->profile?->bio,
             'avatar_url' => $this->profile?->avatar_path ? '/api/v1/profile/photo?v='.substr(hash('sha256', $this->profile->avatar_path), 0, 16) : null,
             'preferred_internship_location' => $this->profile?->preferred_internship_location,
+            // How far the student can travel (km from home; null = anywhere) and up to three preferred cities,
+            // chosen from where their program's host establishments are.
+            'preferred_distance_km' => $this->profile?->preferred_distance_km,
+            'preferred_cities' => $this->profile?->preferred_cities ?? [],
+            'location_options' => $this->role === Role::Student ? PreferredLocations::for($this->student) : [],
             'knowledge_areas' => $this->profile?->knowledge_areas,
             'latitude' => $this->profile?->latitude,
             'longitude' => $this->profile?->longitude,

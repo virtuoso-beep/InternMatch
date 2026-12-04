@@ -8,6 +8,7 @@ use App\Enums\Role;
 use App\Http\Resources\AuthenticatedUserResource;
 use App\Models\User;
 use App\Services\Audit;
+use App\Support\SyntheticData;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -21,8 +22,14 @@ class AccountController extends Controller
         abort_unless($request->user()->hasPermission(Permission::ManageAccounts), 403);
 
         $filters = $request->validate(['search' => 'nullable|string|max:255', 'role' => ['nullable', Rule::enum(Role::class)], 'status' => ['nullable', Rule::enum(AccountStatus::class)]]);
-        $accounts = User::select('id', 'name', 'email', 'role', 'status')
-            ->when($filters['search'] ?? null, fn ($q, $s) => $q->where(fn ($q) => $q->where('name', 'like', '%'.$s.'%')->orWhere('email', 'like', '%'.$s.'%')->orWhereHas('student', fn ($q) => $q->where('student_number', 'like', '%'.$s.'%'))))
+        $searched = fn () => SyntheticData::hide($request, User::query(), 'users.is_synthetic')
+            ->when($filters['search'] ?? null, fn ($q, $s) => $q->where(fn ($q) => $q->where('name', 'like', '%'.$s.'%')->orWhere('email', 'like', '%'.$s.'%')->orWhereHas('student', fn ($q) => $q->where('student_number', 'like', '%'.$s.'%'))));
+        // Counts for the role and status tabs over every account (the other filter and the search applied).
+        $counts = [
+            'roles' => $searched()->when($filters['status'] ?? null, fn ($q, $v) => $q->where('status', $v))->selectRaw('role, count(*) as n')->groupBy('role')->pluck('n', 'role'),
+            'statuses' => $searched()->when($filters['role'] ?? null, fn ($q, $v) => $q->where('role', $v))->selectRaw('status, count(*) as n')->groupBy('status')->pluck('n', 'status'),
+        ];
+        $accounts = $searched()->select('id', 'name', 'email', 'role', 'status')
             ->when($filters['role'] ?? null, fn ($q, $v) => $q->where('role', $v))
             ->when($filters['status'] ?? null, fn ($q, $v) => $q->where('status', $v))
             ->with(['programs:id,code', 'hostEstablishments:id,name'])->orderBy('name')->paginate(50)->withQueryString();
@@ -31,7 +38,7 @@ class AccountController extends Controller
             $account->setAttribute('program_label', $identity['program_label']);
         });
 
-        return response()->json($accounts, headers: ['Cache-Control' => 'no-store']);
+        return response()->json([...$accounts->toArray(), 'counts' => $counts], headers: ['Cache-Control' => 'no-store']);
     }
 
     public function assignHosts(Request $request, User $user)

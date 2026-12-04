@@ -46,7 +46,11 @@ def backup():
         record['consistency'] = 'Sequential database snapshot and document archive; use a production maintenance window for coordinated consistency.'
         manifest(folder, record)
         print('Backup completed:', stamp)
-        prune(int(os.environ.get('INTERNMATCH_BACKUP_KEEP', '14')))
+        # Retention only where it was asked for: on the production server (INTERNMATCH_PRODUCTION=1, keep 14 by
+        # default) or when INTERNMATCH_BACKUP_KEEP is set. Local backups (the Windows task) are never deleted.
+        keep = os.environ.get('INTERNMATCH_BACKUP_KEEP') or ('14' if os.environ.get('INTERNMATCH_PRODUCTION') == '1' else None)
+        if keep is not None:
+            prune(int(keep))
     except Exception:
         record['status'] = 'failed'
         manifest(folder, record)

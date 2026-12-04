@@ -9,7 +9,7 @@ import type { Tone } from "@/lib/status";
  * (a router Link there throws, so the dashboard crashed whenever it had items to show). The admin bundle
  * turns clicks on /admin/... links into navigation to the matching /manage page (admin-entry.tsx).
  */
-function AppLink({
+export function AppLink({
   to,
   className,
   children,
