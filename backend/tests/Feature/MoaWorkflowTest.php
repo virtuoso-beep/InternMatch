@@ -126,15 +126,22 @@ class MoaWorkflowTest extends TestCase
         $this->postJson('/api/v1/moas', ['host_establishment_id' => $host->id, 'reference_number' => 'QA-WIDE', 'status' => 'draft', 'is_institution_wide' => true, 'program_ids' => []])->assertUnprocessable(); // spec §5: programs must be listed
     }
 
-    public function test_supervisor_can_register_drafts_but_cannot_activate_or_access_other_hosts(): void
+    public function test_supervisor_can_only_view_their_own_companys_agreement(): void
     {
+        Storage::fake('local');
         $supervisor = User::factory()->withRole(Role::Supervisor)->create();
         $host = HostEstablishment::factory()->create();
         $supervisor->hostEstablishments()->attach($host);
         $program = Program::factory()->create();
+        $own = Moa::factory()->create(['host_establishment_id' => $host->id, 'status' => 'draft']);
+        $own->programs()->attach($program);
         $payload = ['host_establishment_id' => $host->id, 'reference_number' => 'QA-DRAFT', 'status' => 'draft', 'is_institution_wide' => false, 'program_ids' => [$program->id]];
-        $id = $this->actingAs($supervisor)->postJson('/api/v1/moas', $payload)->assertCreated()->json('data.id');
-        $this->putJson('/api/v1/moas/'.$id, [...$payload, 'status' => 'active', 'effective_on' => '2026-09-01', 'expires_on' => '2027-03-01'])->assertForbidden();
+        // Agreements are recorded by the university: the supervisor sees their company's, but cannot add, edit or upload.
+        $this->actingAs($supervisor)->getJson('/api/v1/moas')->assertOk()->assertJsonPath('data.0.id', $own->id);
+        $this->postJson('/api/v1/moas', $payload)->assertForbidden();
+        $this->putJson('/api/v1/moas/'.$own->id, $payload)->assertForbidden();
+        $this->post('/api/v1/moas/'.$own->id.'/document', ['file' => UploadedFile::fake()->create('moa.pdf', 10, 'application/pdf')], ['Accept' => 'application/json'])->assertForbidden();
+        $this->assertDatabaseMissing('moas', ['reference_number' => 'QA-DRAFT']);
         $other = Moa::factory()->create();
         $this->get('/api/v1/moas/'.$other->id.'/document')->assertNotFound();
         $this->actingAs(User::factory()->withRole(Role::Student)->create())->getJson('/api/v1/moas')->assertForbidden();

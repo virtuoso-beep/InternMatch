@@ -3,6 +3,9 @@ import { useEffect, useState, lazy, Suspense } from "react";
 import { PageHeader } from "@/components/im/ui";
 
 // Each screen's code is loaded only when that screen is opened (faster first load).
+const FinalPlacementList = lazy(() =>
+  import("@/components/im/FinalPlacementList").then((m) => ({ default: m.FinalPlacementList })),
+);
 const DeanApprovals = lazy(() =>
   import("@/components/im/DeanApprovals").then((m) => ({ default: m.DeanApprovals })),
 );
@@ -81,6 +84,8 @@ function CoordinatorSectionBody({ section }: { section: string }) {
   switch (section) {
     case "dean-approvals":
       return <DeanApprovals />;
+    case "placement-list":
+      return <FinalPlacementList />;
     case "inbox":
       return <ChatWorkspace />;
     case "notifications":

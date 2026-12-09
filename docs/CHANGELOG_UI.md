@@ -690,3 +690,117 @@ Recommendation ranking is unchanged (similarity score, then distance; raw score 
 - Batch 3 BSA students imported as coordinator: 19 new (activation pending), 10 already in the system skipped.
 - Coordinator recommendation review: each row shows required versus available skills ("Has 4 of 6 skills · missing: ...").
 - The 10 current BSA opportunities (test records) carry the company qualifications from the Batch 3 workbook.
+
+## 2026-12-04 - Dean approvals: documents
+- Sending a placement list requires the list file (PDF, Excel or photo). Any request can carry up to 5 supporting files when sent, and more can be added while it waits (10 per request).
+- The Dean can approve with a signed copy: for an agreement or letter it becomes the official file; the earlier file is kept (agreement versions, or "Earlier file (replaced)").
+- A returned request has "Resend with corrected file": the corrected file replaces the record's file (earlier one kept) and the request goes back to the Dean in one step. It cannot be resent twice.
+- Every request lists its files (placement list, supporting, signed, corrected, replaced) for both the Dean and the coordinator.
+- Send to the Dean is now a typed request: "What to send" (typed) and "Supporting files" (required). The Agreement choice is removed; agreements and endorsement letters still reach the Dean automatically. Typed documents can be returned and resent with a corrected file.
+
+## 2026-12-04 - Final Placement List (Dean approval)
+- Coordinator: Final Placement List page with a batch selector, status (Not Submitted, Pending Dean Approval, Approved, Returned for Revision), Upload & Submit window (PDF, DOCX or XLSX up to 10 MB, optional notes), the Dean's remarks at the top when returned, and the version history. One pending list per program and batch; a returned list allows a new version; an approved list is locked ("Approved by ... on ...").
+- Dean: Final Placement Lists with Pending Approvals and History tabs; each list opens with a PDF preview, download, coordinator's notes and version history; Approve (confirmation) or Return for Revision (remarks required).
+- Admin: Final Placement Lists in the management area, view only.
+- Files are on the private disk and downloaded only through the checked route. Submit notifies the program's deans; approve or return notifies every coordinator of the program (in the portal and by e-mail). Submit, approve and return are in the audit trail.
+- Start deployment now needs an approved final placement list for the program and batch (placement lists the Dean approved earlier still count). "Placement list" was removed from Send to the Dean.
+- Test students always see their own records, even with Include test data off (Noel and the other test student accounts saw an empty portal).
+
+## 2026-12-04: Evaluations are due at the end of the semester
+
+- Monitoring rule 7 no longer flags a missing supervisor evaluation while the semester (academic term) is still running. After the semester ends, the usual window (10 working days) plus grace (5 working days) applies.
+- Test: `SpecMonitoringRulesTest::test_rule_7_evaluation_is_not_due_while_the_semester_is_running`.
+
+## 2026-12-04: Student requirements per semester
+
+- A student who was extended (one enrollment per semester) no longer sees identical tables stacked. The Requirements page opens on the current semester. A Semester picker shows another semester or "All semesters", and with all shown a Sort picks newest or oldest first. The Status filter and Search apply to every table shown.
+- Each table is titled with its school year and semester, tagged "Current semester", "Extended to ..." or "Ended", and counts done and missing. Over semesters are view only (no Upload).
+
+## 2026-12-08: Tick students for activation links, premium checkboxes, sample final placement lists
+
+- Student Profiles (current term): students who are not activated get a tick box. "Select all N not activated" and "Send activation links" send a new one-time link to each ticked student after a confirmation. New endpoint `POST /api/v1/users/activation` (`user_ids`), same permission rules as the single send. Accounts already active, outside the sender's programs or without an e-mail are skipped and named. Test: `AccountActivationTest::test_ticked_students_get_links_and_the_rest_are_skipped_with_a_reason`.
+- Every checkbox in the app uses one style: rounded square, brand-colour tick, a dash when only some are selected, hover glow, focus ring, dark mode, reduced motion.
+- Test data: approved final placement lists for BSA AY 2025-2026 1st Semester (version 1 returned, version 2 approved), 2nd Semester and AY 2026-2027 1st Semester, each a PDF of that batch's test placements.
+
+## 2026-12-08: Signatures, evaluation summary, time logs, monitoring settings, Dean approvals, map
+
+- Evaluations (F-13050-010): the HTE supervisor adds a signature (draw or upload a picture) while filling in the form. After submission the UM OJT Coordinator countersigns from the evaluation window ("Sign as coordinator"). Both signatures print above the names on the form and on the PDF. The evaluator cannot set or replace the coordinator's signature. New route `POST placements/{placement}/evaluations/{evaluation}/sign` (coordinator or admin, submitted F-13050-010 only, audited as `evaluation.countersigned`).
+- Evaluation window opens on a one-screen Summary (overall rating, each section with a 5-step bar and average, comments, signature status). The full printed sheet is on the "Printed form" tab.
+- Time logs: totals, a "Next step" line for the viewer, logs grouped by week with weekly certified hours, and warning tags (weekend day, over 10 hours, waiting more than 3 days). Students now use the same view and can edit or correct a log that is not certified yet. The supervisor's certify screen is unchanged.
+- Monitoring settings: alert rules shown as plain sentences in four groups, with changed values marked against the standard. Values and limits match `ProgressSummary::DEFAULTS` and the server validation. The evaluation rule states that nothing is flagged before the semester ends.
+- Dean approvals: clickable count tiles, a type icon and coloured edge per request, "Waiting N days" badge, and a sent-to-decided timeline.
+- Accessibility map: coordinators and admins pick a student under "Measure distance from" to see real distances. Without a pick the list says "No distance" instead of "Unknown".
+- Data (no code): MOAs UMTC-BSA-MOA-2024-001 to 010 marked as real records with a Dean approval each. Test students received sample requirement files (149 submissions, test data only).
+
+## 2026-12-08: Saved signatures (replaces drawing a signature on each form)
+
+- Deans, HTE supervisors and practicum coordinators save one signature in My profile → My signature (draw or upload a picture). Replacing it needs a confirmation; documents already signed keep the version they were signed with. Students and admins cannot save one.
+- Storage: table `user_signatures` (additive migration `2026_12_11_100000`). The image is encrypted with the app key on the private disk and checked against a SHA-256 hash when read. No API response contains the image; only `GET me/signature/image` returns it, to its owner, with `no-store`. No route takes another user's id.
+- Applied automatically: the supervisor's signature when they submit F-13050-010; the coordinator's when they press Countersign; the Dean's when they approve a request in Dean approvals or a final placement list. The Dean's signature appears on a generated approval slip (`dean-approvals/{id}/slip`, `placement-lists/{id}/slip`) that names the approved file and its SHA-256 fingerprint. Uploaded files are not altered.
+- On screen, forms show "Signed electronically · date" instead of the image; the image appears only inside generated PDFs.
+- Removed: drawing a signature inside the evaluation form, and signature images sent by the browser (ignored by the server).
+
+## 2026-12-08: Features common to all programs (from the coordinator interviews)
+
+- Sidebar: "Memorandum of Agreement" is now "Agreements (MOA)" so it fits; Pending Approvals, Dean Approvals and Final Placement List have their own icons; the coordinator's Placement menu follows the work order (Student Profiles, Host Establishments, Agreements, Opportunities, Recommendations, Pending Approvals, Dean Approvals, Final Placement List).
+- Reminders (`internmatch:send-reminders`, daily 07:00 Manila, bell only, never e-mail, once per item): requirement due within 3 days or overdue, no hours logged for 2+ working days, a returned time log, last week's journal missing, a visit or meeting tomorrow, the company evaluation in the last 7 days of the semester (students); the intern evaluation in the last 7 days of the semester (supervisors). `--dry-run` counts without sending; `INTERNMATCH_REMINDERS=false` turns it off.
+- Reports: new "OJT terminal report" kind, one line per student: host, supervisor, dates, required and certified hours, outcome, supervisor rating (of 5), whether the supervisor and coordinator signed, and whether the intern evaluated the company.
+
+## 2026-12-08: Evaluation re-editing and program features
+
+- Evaluations: the person who filled in a form can open it from "View form" and edit it there ("Edit form" for a draft, "Edit again" for a submitted form until the coordinator countersigns). Submitting sends it to the practicum coordinator (bell notification). The coordinator can "Return for correction" with a reason until the internship is Completed; signatures are removed and the form must be signed again.
+- Monitoring settings, Program features (per program and term, all off by default): report every week or every two weeks; health checks before deployment (medical, neuro-psychological, physical fitness; only Cleared or Pending is stored); areas to cover (for example the 4 HR areas).
+- Student profiles: coordinators mark health checks Cleared or Pending, open the student's resume and see certificates and areas covered.
+- My profile (students): upload a private resume (PDF, 5 MB) and list certificates such as TESDA NC II.
+- Internship monitoring: "Areas covered" checklist (supervisor or coordinator updates it); 2-week reports when the program chose that. The OJT terminal report shows areas covered when the program uses them.
+- Database: additive columns only (program_terms.program_features, student_enrollments.clearances, placements.rotation_areas_done, user_profiles resume and certificates).
+
+## 2026-12-08: Map views, clearer program features, BSIT certificates
+
+- Accessibility map: opens on "Deployed students" (active placements in scope only): each company at its registered coordinates, each deployed student's saved home (coordinators and admins only, never the Dean) joined to the company by a dashed line, and a list of deployed students with distance. "All establishments" shows every company in scope and keeps the student picker. Students: "My placement" (when deployed) or "Companies I can apply to".
+- Monitoring settings: Program features moved to the top; each feature shows On/Off, its own "Switch on" button and where it shows up. Semester tabs are newest first.
+- Matching: for BSIT (config internmatch.certificate_matching_programs, default BSIT) the student's certificate names are added to their matching profile; saving certificates refreshes it. Other programs are unchanged.
+
+## 2026-12-08: Tidier layout, signing in one step, MOA view-only for supervisors
+
+- MOA: HTE supervisors can view and download their company's agreement only. Adding, editing, uploading, archiving and deleting are for the practicum coordinator (and admin); the API enforces it.
+- Signing: the Sign / Countersign button on an evaluation shows your saved signature and signs. If you have none yet, you draw or upload it right there; it is saved to My profile and the form is signed in the same step. A saved signature can be replaced any time (old signed documents keep the old one).
+- My profile: My signature and Resume and certificates now sit under Account details in the main column, as compact rows with one status and one button each.
+- Monitoring settings: one page with tabs (Program features, Alert rules, Evaluation rubric) and one Semester picker at the top.
+- Accessibility map: view switch and search share one toolbar; the deployed view shows counts as chips and a legend dot for student homes.
+- Program features: each feature has its own on/off switch. Switching one on opens a short window for that feature only (health checks come pre-ticked); switching off asks once. Fixes the old "Switch on" button, which opened one form with nothing selected.
+- Endorsement letters: test students get the same "Upload endorsement letter" button on the Requirements page (Test data switch on). A test company now offers the real semester too, for test students only (Batch 3 sits in the real semester); real students can never be put on a test company's letter.
+
+## 2026-12-08: No duplicate resume, Monday formation (BSCRIM only)
+
+- My profile (students): the resume upload is removed because every program already asks for the Resume under Requirements. The card is now "Certificates" only. Student profiles (coordinator) no longer show a separate resume line. The profile resume API routes are removed; the database columns stay (additive, empty).
+- Monday formation (BSCRIM only, config internmatch.formation, default program BSCRIM, 6:00 AM, UM Tagum College (UMTC)): interns attend formation every Monday before going to their company; Mondays that are holidays are skipped. No other program is affected.
+  - My Internship (student): "Monday formation" card with the rule, the next Monday and recent attendance. The supervisor sees a one-line note on the intern's page.
+  - Internship progress (coordinator of BSCRIM): "Monday formation" card with a date picker, counts and "Record attendance" (Present, Late, Absent, Excused, optional note). Absent students get a bell notification.
+  - Reminders: the day before formation the intern gets "Formation tomorrow"; the supervisor is told once per placement.
+  - Database: new table formation_attendances (additive). Backup 20261208T020609Z-f691a964 was taken first.
+
+## 2026-12-08: BSCRIM Batch 2 test data (540 hours), drug test clearance, dashboard endorsement fix
+
+- Health checks: "Drug test" added to the program clearance list (Program features).
+- BSCRIM Batch 2 (AY 2025-2026 Second Semester) imported from the coordinator's folder with `internmatch:import-bscrim-batch` (dry run unless --apply). The 9 companies are real records; everything else is test data: 40 students, 8 MOAs (plus one labelled internal test MOA for the school-run site HTE-CR-009, which has no MOA in the source), 9 test supervisors, 9 opportunities, weekly placements with verified time logs, journals (with the students' weekly report PDFs), monitoring records, supervisor (F-13050-010) and HTE (F-13050-026) evaluations, and 9 approved endorsement letters. Backup 20261208T025936Z-db6b349e was taken first.
+- 540 hours (corrected 9 Dec): Batch 1 (AY 2025-2026 1st Semester) and Batch 2 are the same 40 students, 270 hours each. `internmatch:import-bscrim-batch --batch=1` adds Batch 1's rotation weeks (Oct-Dec 2025, from the students' weekly report PDFs) to the same student records as Batch 2, so each student has 540 certified hours over the two semesters. The earlier made-up second rotation (weeks 9-16, Mar-May 2026) was removed and the Batch 2 values it changed were restored from the workbook. Backup 20261208T191824Z-b349b879 was taken first.
+- BSCRIM Batch 3 (AY 2026-2027 1st Semester, in progress): `--batch=3` sets BSCRIM up as a REAL program in the current semester (540 hours, Resume, Application Letter, Institutional Requirements, Endorsement Letter, four health checks) with 42 TEST students. Weeks 1-6 are completed with hours, journals and evaluations; week 7 (Dec 7-12) is the active placement, with Monday Dec 7 logged and waiting for the supervisor; week 8 is left for the coordinator to assign (one open placement per student). Two students are not placed yet (eligibility pending). Two students got the same generated e-mail as different Batch 1/2 test students; their new accounts use the e-mail with the student number added. The real schedule has 7 platoons (ALPHA to GOLF) and 8 stations, so one station is Vacant each week (the red bottom row of the schedule image). Group HAWK appears only in the test workbook and is test data, not a real 8th platoon. TCPD in the schedule means TCPS.
+- Student dashboard: the checklist now shows the Endorsement Letter as Approved when an approved coordinator letter covers the student (it showed "Not submitted" before, for every program).
+- My Internship (students): opens the placement the student is on now (rotation programs have one placement per week), else the latest one, instead of the first in the list. Staff screens are unchanged.
+- The internal test MOA for the school-run site (HTE-CR-009, "MOA not applicable" in the source) now runs to 2030 so it no longer shows Expiring.
+- BSCRIM source workbooks revised to the 540-hour requirement (user request, 9 Dec): Required Internship Hours and monitoring Required Hours are 540 in all three batches; "270-hour practicum" now reads "540-hour practicum (two semesters)"; Batch 1 ends Ongoing at 270 of 540 and Batch 2's running hours continue from 270 to 540. The zips in FINAL DATA/BSCRIM were updated; the originals are kept beside them as *_original_270h.zip. The system records were synced the same way (backup 20261208T195930Z-c00ae219). Interns do half-day duty (6 h), so one 8-week platoon rotation is 270 hours and 540 takes two rotations.
+
+## Hours plan, station rotation and platoons (Dec 9, 2026)
+
+- Hours plan for every program (`HoursPlan`): rendered hours from certified time logs, "324 of 540 hours - 216 hours left", projected finish date (today + hours left / hours per day duty days, skipping non-duty days and holidays) and an On Track (green), At Risk (amber) or Completed (blue) badge with text. Shown on Internship progress (coordinator), My Internship and the student dashboard.
+- Monitoring settings, new tab Hours and duty (per batch): duty days, hours per duty day, duty time, batch dates, extra non-duty days. Station rotation programs (BSCRIM) also get the UM Training phase (counts toward required hours by default, with a note that turning it off can make the required hours unreachable) and class name and code (CL YY-NN). Batches without settings keep Monday-Friday and the daily hour limit, so BSA/BSIT behaviour is unchanged until a coordinator saves settings. Saving Program features keeps these settings.
+- When a batch has settings, the "cannot finish" alert uses the batch end date, not the weekly placement end.
+- Internship progress, Station rotation card (BSCRIM only, `internmatch.rotation.programs`): Generate Rotation in 5 steps (Dates, Station order, Starting stations or an Excel file, Preview with editable cells, Save), Add cycle, Regenerate, Delete (with confirmation), Platoon members. Weeks as rows, platoons as columns, the current week highlighted, one colour per platoon, the Vacant station each week, platoon At Risk warnings from the platoon average. Problems are listed in plain words (for example "Week Nov 16-21: TCPS has no platoon and TCPD is not a known station.") and never fixed automatically. No rotation is seeded.
+- Stations keep a code and an editable full name; the 8 BSCRIM full names given by the coordinator only pre-fill when a known code is typed. A station can be split by sex: TCJ sends male interns to the Male Dormitory and female interns to the Female Dormitory; the platoon stays one entry in the table.
+- Students: new Sex field (Male / Female), set in Platoon members. Filled for the 82 BSCRIM test students from the "Sex" column of the test workbooks; the BSCRIM importer now stores it.
+- Student view: "This week: Tagum City Jail - Female Dormitory, 6:00 AM - 12:00 PM" (or "UM Training" during the UM Training phase).
+- Data: BSIT current batch required hours 400 to 486 (program term and its one enrollment), Mon-Fri, 8 hours a day (approved). Test batch BSCRIM-B2: class SANDAKILAB (CL 25-02), Mon-Sat, 6 hours, 6:00 AM - 12:00 PM.
+- Migration `2026_12_14_100000_create_rotation_tables` (additive): `rotation_stations`, `rotation_platoons`, `rotation_assignments`, `students.sex`, `student_enrollments.rotation_platoon_id`.
+- Real BSCRIM Batch 3 (approved): Hours and duty saved: Mon-Sat, 6 hours, 6:00 AM - 12:00 PM, Aug 10 - Dec 19, 2026, UM Training Aug 10 - Oct 24 (counts toward 540), class SINAGDANGAL (CL 26-01). Monday formation is not part of duty hours.
+- Test supervisor accounts (test data, `.test` e-mails that cannot receive mail): Brenda P. Anoñuevo (UM Tagum College), Ramon D. Villanueva (Tagum City Jail - Male Dormitory), Liza M. Robles (Tagum City Jail - Female Dormitory). The two dormitory names are made up for testing.

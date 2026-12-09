@@ -139,10 +139,14 @@ export function MoaWorkspace() {
     <>
       <PageHeader
         title="Memorandum of Agreement"
-        subtitle="Register executed agreements and their program coverage. Recording an agreement here does not sign it."
+        subtitle={
+          user.role === "supervisor"
+            ? "Your company's agreement with UM Tagum College. The practicum coordinator records it; you can view and download it."
+            : "Register executed agreements and their program coverage. Recording an agreement here does not sign it."
+        }
         action={
           <>
-            {user.role !== "supervisor" && (
+            {
               <ArchiveTabs
                 label="Agreements"
                 value={showArchived ? "archive" : "current"}
@@ -152,8 +156,8 @@ export function MoaWorkspace() {
                   setShowArchived(next === "archive");
                 }}
               />
-            )}
-            {user.role !== "supervisor" && reference ? (
+            }
+            {user.role === "supervisor" ? null : reference ? (
               <AddAgreementButton
                 reference={reference}
                 onAdded={() => setRevision((value) => value + 1)}
@@ -348,8 +352,7 @@ export function MoaWorkspace() {
                   (user.role === "coordinator" &&
                     item.programs.every((program) =>
                       reference?.programs.some((own) => own.id === program.id),
-                    )) ||
-                  (user.role === "supervisor" && item.status === "draft")) && (
+                    ))) && (
                   <div className="mt-3 flex flex-wrap gap-2">
                     {!item.archived_at && (
                       <Button variant="outline" onClick={() => setEditing(item)}>
@@ -362,7 +365,7 @@ export function MoaWorkspace() {
                         done={() => setRevision((value) => value + 1)}
                       />
                     )}
-                    {user.role !== "supervisor" && !item.archived_at && (
+                    {!item.archived_at && (
                       <ConfirmButton
                         tone="danger"
                         title={`Archive MOA ${item.reference_number}?`}
@@ -375,7 +378,7 @@ export function MoaWorkspace() {
                         Archive
                       </ConfirmButton>
                     )}
-                    {user.role !== "supervisor" && item.archived_at && (
+                    {item.archived_at && (
                       <ConfirmButton
                         title={`Restore MOA ${item.reference_number}?`}
                         description={`The agreement with ${item.host_establishment.name} returns to the lists and can cover new placements while its dates are valid.`}
@@ -387,7 +390,7 @@ export function MoaWorkspace() {
                         Restore
                       </ConfirmButton>
                     )}
-                    {user.role !== "supervisor" && (
+                    {
                       <ConfirmButton
                         tone="danger"
                         variant="outline"
@@ -400,7 +403,7 @@ export function MoaWorkspace() {
                       >
                         Delete
                       </ConfirmButton>
-                    )}
+                    }
                   </div>
                 )}
               </div>

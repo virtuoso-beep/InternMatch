@@ -36,6 +36,7 @@ const labels: Record<string, string> = {
   evaluation: "Supervisor evaluations",
   recommendation: "Recommendations",
   summary: "Program summary",
+  terminal: "OJT terminal report",
 };
 export function ReportWorkspace({
   title = "Reports",

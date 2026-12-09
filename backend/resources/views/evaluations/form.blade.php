@@ -238,9 +238,9 @@
 
         <table style="width:100%; margin-top:24px;"><tr>
             <td class="label" style="vertical-align:bottom;">HTE Supervisor:</td>
-            <td style="width:34%; text-align:center;"><div class="fill">{{ $details['hte_supervisor'] }}&nbsp;</div><div style="font-size:8.5pt; white-space:nowrap;">(Signature Above Printed Name)</div></td>
+            <td style="width:34%; text-align:center; vertical-align:bottom;">@if (! empty($details['supervisor_signature']))<img src="{{ $details['supervisor_signature'] }}" alt="" style="height:40px; max-width:100%; margin-bottom:-12px;">@endif<div class="fill">{{ $details['hte_supervisor'] }}&nbsp;</div><div style="font-size:8.5pt; white-space:nowrap;">(Signature Above Printed Name)</div></td>
             <td class="label" style="vertical-align:bottom; padding-left:14px;">UM OJT Coordinator:</td>
-            <td style="width:34%; text-align:center;"><div class="fill">{{ $details['coordinator'] }}&nbsp;</div><div style="font-size:8.5pt; white-space:nowrap;">(Signature Above Printed Name)</div></td>
+            <td style="width:34%; text-align:center; vertical-align:bottom;">@if (! empty($details['coordinator_signature']))<img src="{{ $details['coordinator_signature'] }}" alt="" style="height:40px; max-width:100%; margin-bottom:-12px;">@endif<div class="fill">{{ $details['coordinator'] }}&nbsp;</div><div style="font-size:8.5pt; white-space:nowrap;">(Signature Above Printed Name)</div></td>
         </tr></table>
     </div>
     <div class="footer">F-13050-010/ Rev. #5/ Effectivity: February 5, 2025</div>

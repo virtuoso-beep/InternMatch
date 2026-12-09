@@ -13,12 +13,29 @@ class SemanticEmbeddings
     public function source(Student|Opportunity $owner): string
     {
         if ($owner instanceof Student) {
-            return mb_substr($owner->studentCompetencies()->with('competency')->orderBy('competency_id')->get()
-                ->map(fn ($skill) => $skill->competency->name)->implode('; '), 0, 12000);
+            $skills = $owner->studentCompetencies()->with('competency')->orderBy('competency_id')->get()
+                ->map(fn ($skill) => $skill->competency->name);
+
+            return mb_substr($skills->toBase()->merge(self::certificates($owner))->implode('; '), 0, 12000);
         }
 
         return trim(mb_substr(implode("\n", [$owner->title, $owner->description, $owner->tasks,
             $owner->competencies()->orderBy('competencies.id')->pluck('name')->implode('; ')]), 0, 12000));
+    }
+
+    /**
+     * Certificate names (for example "TESDA NC II Computer Systems Servicing") for students in a program that uses
+     * them in matching (config internmatch.certificate_matching_programs). Other students: none, so their text is unchanged.
+     */
+    public static function certificates(Student $student): array
+    {
+        $programs = config('internmatch.certificate_matching_programs', []);
+        if ($programs === [] || ! $student->enrollments()->where('status', 'enrolled')
+            ->whereHas('programTerm.program', fn ($q) => $q->whereIn('code', $programs))->exists()) {
+            return [];
+        }
+
+        return collect($student->user?->profile?->certificates ?? [])->pluck('name')->filter()->map(fn ($name) => trim((string) $name))->values()->all();
     }
 
     public function key(Student|Opportunity $owner): array

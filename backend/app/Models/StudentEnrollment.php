@@ -28,6 +28,7 @@ class StudentEnrollment extends Model
     {
         return [
             'year_level' => 'integer',
+            'clearances' => 'array',
             'required_minutes' => 'integer',
             'status' => EnrollmentStatus::class,
             'enrolled_on' => 'immutable_date',
@@ -45,6 +46,12 @@ class StudentEnrollment extends Model
     public function programTerm(): BelongsTo
     {
         return $this->belongsTo(ProgramTerm::class);
+    }
+
+    /** The intern's platoon in the batch's station rotation (programs with rotation only). */
+    public function platoon(): BelongsTo
+    {
+        return $this->belongsTo(RotationPlatoon::class, 'rotation_platoon_id');
     }
 
     /** @return HasOne<Placement, $this> */

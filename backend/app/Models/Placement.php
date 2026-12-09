@@ -21,6 +21,7 @@ class Placement extends Model
         return [
             'status' => PlacementStatus::class,
             'starts_on' => 'immutable_date',
+            'rotation_areas_done' => 'array',
             'ends_on' => 'immutable_date',
             'completed_at' => 'immutable_datetime',
             'hours_certified_at' => 'immutable_datetime',

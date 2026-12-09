@@ -131,6 +131,8 @@ export function CoordinatorStudents() {
   const [page, setPage] = useState(1);
   // History: students ticked for Move to next term, and the move dialog.
   const [picked, setPicked] = useState<Set<number>>(new Set());
+  // Current term: students ticked to get an activation link (user ids).
+  const [invite, setInvite] = useState<Set<number>>(new Set());
   const [moving, setMoving] = useState<MoveCandidate[] | null>(null);
   const [extending, setExtending] = useState<Enrollment | null>(null);
   const history = period === "history";
@@ -138,6 +140,7 @@ export function CoordinatorStudents() {
     let active = true;
     setError("");
     setPicked(new Set());
+    setInvite(new Set());
     // Keep what is on screen until the new results arrive, so nothing jumps.
     api<{ data: Enrollment[] }>(
       period === "history"
@@ -260,6 +263,20 @@ export function CoordinatorStudents() {
       return next;
     });
   const allPicked = movable.length > 0 && movable.every((r) => picked.has(r.id));
+  // Send activation links: students not activated yet, many at once (outside Move to next term).
+  const invitable = selecting
+    ? []
+    : filtered.filter((r) => r.student.user.status === "pending" && !!r.student.user.email);
+  const inviting = invitable.length > 0;
+  const allInvited = inviting && invitable.every((r) => invite.has(r.student.user.id));
+  const toggleInvite = (id: number) =>
+    setInvite((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const invited = invitable.filter((r) => invite.has(r.student.user.id));
   const reset = () => {
     setSearch("");
     setFilter("All");
@@ -410,6 +427,52 @@ export function CoordinatorStudents() {
               </Button>
             </div>
           )}
+          {inviting && (
+            <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card px-4 py-3 text-sm">
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={allInvited}
+                  onChange={() =>
+                    setInvite(
+                      allInvited ? new Set() : new Set(invitable.map((r) => r.student.user.id)),
+                    )
+                  }
+                />
+                Select all {invitable.length} not activated
+              </label>
+              <span className="text-muted-foreground">{invited.length} selected</span>
+              <ConfirmButton
+                size="sm"
+                disabled={invited.length === 0}
+                title={`Send activation links to ${invited.length} ${invited.length === 1 ? "student" : "students"}?`}
+                description={`Each one gets an email with a new one-time link to set a password. Any earlier link stops working. ${invited
+                  .slice(0, 5)
+                  .map((r) => studentName(r.student.user))
+                  .join(", ")}${invited.length > 5 ? ` and ${invited.length - 5} more` : ""}.`}
+                confirmLabel="Send links"
+                success="Activation links sent"
+                onConfirm={async () => {
+                  const result = await mutate<{
+                    data: { sent: number; skipped: { name: string; reason: string }[] };
+                  }>(
+                    "/users/activation",
+                    { user_ids: invited.map((r) => r.student.user.id) },
+                    "POST",
+                  );
+                  if (result.data.skipped.length > 0)
+                    toast.warning(
+                      `${result.data.sent} sent. Not sent: ${result.data.skipped
+                        .map((x) => `${x.name} (${x.reason})`)
+                        .join(", ")}.`,
+                    );
+                }}
+                onDone={() => setRevision((v) => v + 1)}
+              >
+                Send activation links
+              </ConfirmButton>
+            </div>
+          )}
           <Card>
             {visible.length === 0 ? (
               <p className="text-sm text-muted-foreground">
@@ -431,7 +494,7 @@ export function CoordinatorStudents() {
             ) : (
               <Table
                 head={[
-                  ...(selecting
+                  ...(selecting || inviting
                     ? [
                         <span key="pick" className="sr-only">
                           Select
@@ -448,6 +511,18 @@ export function CoordinatorStudents() {
               >
                 {visible.map((r) => (
                   <Row key={r.id}>
+                    {inviting && (
+                      <td className="w-8">
+                        {r.student.user.status === "pending" && !!r.student.user.email && (
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${studentName(r.student.user)} for an activation link`}
+                            checked={invite.has(r.student.user.id)}
+                            onChange={() => toggleInvite(r.student.user.id)}
+                          />
+                        )}
+                      </td>
+                    )}
                     {selecting && (
                       <td className="w-8">
                         {r.can_move && (

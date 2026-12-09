@@ -35,4 +35,36 @@ class MapTest extends TestCase
         $e = StudentEnrollment::factory()->create();
         $this->actingAs($e->student->user)->getJson('/api/v1/map')->assertOk()->assertJsonPath('student', null)->assertJsonCount(0, 'hosts');
     }
+
+    public function test_default_view_shows_only_deployed_interns_and_their_companies(): void
+    {
+        $active = Placement::factory()->create(['status' => 'active', 'supervisor_id' => User::factory()->withRole(Role::Supervisor)->create()->id, 'starts_on' => '2026-08-10', 'ends_on' => '2026-12-18']);
+        $active->hostEstablishment->update(['latitude' => 7.4478, 'longitude' => 125.8078]);
+        $active->studentEnrollment->student->user->profile()->updateOrCreate([], ['latitude' => 7.40, 'longitude' => 125.80]);
+        $program = $active->studentEnrollment->programTerm->program_id;
+        // A company in the same program with no deployed intern stays off the default view.
+        $idle = HostEstablishment::factory()->create(['latitude' => 7.5, 'longitude' => 125.9]);
+        $finished = Placement::factory()->create(['status' => 'completed', 'completed_at' => now(), 'supervisor_id' => User::factory()->withRole(Role::Supervisor)->create()->id, 'starts_on' => '2026-01-10']);
+        $coordinator = User::factory()->withRole(Role::Coordinator)->create();
+        $coordinator->programs()->attach([$program, $finished->studentEnrollment->programTerm->program_id]);
+
+        $result = $this->actingAs($coordinator)->getJson('/api/v1/map?include_synthetic=1')->assertOk()->assertJsonPath('view', 'deployed');
+        $this->assertSame([$active->host_establishment_id], collect($result->json('hosts'))->pluck('id')->all());
+        $this->assertSame(7.4478, $result->json('hosts.0.latitude'));
+        $this->assertSame(1, $result->json('hosts.0.interns_count'));
+        $this->assertCount(1, $result->json('interns'));
+        $this->assertSame(7.4, $result->json('interns.0.latitude'));
+        $this->assertNotNull($result->json('interns.0.distance_km'));
+        $this->assertNotContains($idle->id, collect($result->json('hosts'))->pluck('id')->all());
+
+        // The Dean sees the companies and the count, never the interns' home locations.
+        $dean = User::factory()->withRole(Role::Dean)->create();
+        $dean->programs()->attach($program);
+        $deanView = $this->actingAs($dean)->getJson('/api/v1/map?include_synthetic=1')->assertOk();
+        $this->assertSame([$active->host_establishment_id], collect($deanView->json('hosts'))->pluck('id')->all());
+        $this->assertNull($deanView->json('interns.0.latitude'));
+
+        // "All establishments" still lists every company in scope.
+        $this->actingAs($coordinator)->getJson('/api/v1/map?view=all&include_synthetic=1')->assertOk()->assertJsonPath('view', 'all');
+    }
 }

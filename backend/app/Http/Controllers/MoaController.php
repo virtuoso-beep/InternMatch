@@ -34,7 +34,9 @@ class MoaController extends Controller
 
     private function authorizeEdit(Request $request, Moa $moa): void
     {
-        abort_if($request->user()->role === Role::Supervisor && $moa->status->value !== 'draft', 403, 'Only draft records may be edited by a host supervisor.');
+        // The agreement is between the university and the company and is recorded by the university:
+        // an HTE supervisor can view and download their company's agreement, but not add or change one.
+        abort_if($request->user()->role === Role::Supervisor, 403, "Agreements are recorded by the practicum coordinator. You can view and download your company's agreement.");
         if ($request->user()->role === Role::Coordinator) {
             HostAccess::authorizePrograms($request->user(), $moa->programs()->pluck('programs.id')->all());
         }
@@ -74,7 +76,7 @@ class MoaController extends Controller
             $this->authorizeEdit($request, $existing);
         }
         $user = $request->user();
-        abort_unless(in_array($user->role, [Role::Admin, Role::Coordinator, Role::Supervisor], true), 403);
+        abort_unless(in_array($user->role, [Role::Admin, Role::Coordinator], true), 403, "Agreements are recorded by the practicum coordinator. You can view and download your company's agreement.");
         $data = $request->validate([
             'host_establishment_id' => ['required', 'integer'], 'reference_number' => ['required', 'string', 'max:80', Rule::unique('moas')->ignore($existing?->id)],
             'status' => ['required', Rule::in(['draft', 'pending_signature', 'active', 'expired', 'terminated'])],
@@ -91,7 +93,6 @@ class MoaController extends Controller
         abort_if($host->archived_at !== null || $existing?->archived_at !== null, 409, 'Restore the archived record before changing it.');
         abort_if($existing && $existing->host_establishment_id !== $host->id, 422, 'An agreement cannot be moved to another host.');
         HostAccess::authorizePrograms($user, $data['program_ids']);
-        abort_if($user->role === Role::Supervisor && $data['status'] !== 'draft', 403, 'Host supervisors can register draft agreements for institutional review.');
         // A coordinator recording an agreement as active: it waits for the Dean's approval (when the program has a Dean),
         // saved as "pending signature" and sent to the Dean; the Dean's approval makes it Active.
         $waitDean = $user->role === Role::Coordinator && $data['status'] === 'active' && $existing?->status?->value !== 'active'

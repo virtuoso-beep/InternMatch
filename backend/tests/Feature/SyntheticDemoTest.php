@@ -6,6 +6,7 @@ use App\Models\Document;
 use App\Models\Program;
 use App\Models\StudentEnrollment;
 use App\Models\User;
+use App\Services\ReportBuilder;
 use Database\Seeders\InternMatchReferenceSeeder;
 use Database\Seeders\ProgramSeeder;
 use Database\Seeders\SyntheticDemoSeeder;
@@ -43,7 +44,7 @@ class SyntheticDemoTest extends TestCase
         $this->assertDatabaseCount('placements', 1);
         $this->assertDatabaseCount('evaluations', 1);
         $this->assertDatabaseCount('time_logs', 5);
-        $this->assertDatabaseCount('generated_reports', 7);
+        $this->assertDatabaseCount('generated_reports', count(ReportBuilder::KINDS)); // one sample per report kind
         $this->assertSame(350, Program::where('code', 'BSCS')->first()->required_ojt_hours); // confirmed 2026-11-02
         $this->assertNull(Program::where('code', 'BSIT')->first()->evaluation_rubric_id);
         $this->assertSame(0, DB::table('program_term_requirements')->whereNotNull('scheduled_on')->count());

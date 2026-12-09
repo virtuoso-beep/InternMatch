@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { PlanBadge, ThisWeekLine, type HoursPlan, type ThisWeek } from "./HoursPlan";
+import { shortDate } from "./shortDate";
 import { Link } from "@tanstack/react-router";
 import {
   AlertTriangle,
@@ -62,10 +64,12 @@ type Checklist = {
     id: number;
     is_required: boolean;
     due_at: string | null;
-    requirement_type: { name: string; kind: string };
+    requirement_type: { name: string; kind: string; coordinator_provided?: boolean };
   }[];
   submissions: { program_term_requirement_id: number; revision: number; status: string }[];
   attendances: { program_term_requirement_id: number; confirmed_at: string | null }[];
+  // The endorsement letter comes from the coordinator; it counts once an approved letter covers the student.
+  endorsement: { id: number; received_on: string | null } | null;
 };
 type Monitoring = {
   progress: {
@@ -73,6 +77,8 @@ type Monitoring = {
     required_hours: number | null;
     remaining_minutes: number | null;
     flags: { code: string; description: string }[];
+    plan?: HoursPlan;
+    this_week?: ThisWeek | null;
   };
 };
 
@@ -220,8 +226,11 @@ function EnrollmentDashboard({ enrollment }: { enrollment: Enrollment }) {
         const attendance = checklist.attendances.find(
           (a) => a.program_term_requirement_id === requirement.id,
         );
-        const status =
-          requirement.requirement_type.kind === "event"
+        const status = requirement.requirement_type.coordinator_provided
+          ? checklist.endorsement
+            ? "approved"
+            : "not submitted"
+          : requirement.requirement_type.kind === "event"
             ? attendance?.confirmed_at
               ? "confirmed"
               : attendance
@@ -318,6 +327,11 @@ function EnrollmentDashboard({ enrollment }: { enrollment: Enrollment }) {
           placed={!!placement}
         />
       )}
+      {placement && progress?.this_week ? (
+        <div className="mb-5">
+          <ThisWeekLine week={progress.this_week} />
+        </div>
+      ) : null}
       <div className="grid gap-5 lg:grid-cols-3">
         <Panel
           title="Internship hours"
@@ -341,6 +355,16 @@ function EnrollmentDashboard({ enrollment }: { enrollment: Enrollment }) {
                       : `of ${number(target)} hours`
                 }
               />
+              {placement && progress?.plan?.status ? (
+                <div className="flex flex-col items-center gap-1">
+                  <PlanBadge plan={progress.plan} />
+                  {progress.plan.status !== "completed" && progress.plan.projected_on ? (
+                    <p className="text-xs text-muted-foreground">
+                      Projected to finish {shortDate(progress.plan.projected_on)}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
               {placement ? (
                 <p className="text-sm">
                   <span className="font-semibold tabular-nums">

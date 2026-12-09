@@ -38,6 +38,8 @@ class ProfileResource extends JsonResource
             'notify_email' => $this->profile?->notify_email ?? true,
             'notify_digest' => $this->profile?->notify_digest ?? false,
             'student_number' => $this->student?->student_number,
+            // Certificates such as TESDA NC II (the resume is a Requirement, not part of the profile).
+            'certificates' => $this->role === Role::Student ? ($this->profile?->certificates ?? []) : [],
             'enrollments' => $this->student?->enrollments->map(fn ($enrollment): array => [
                 'id' => $enrollment->id,
                 'program' => $enrollment->programTerm->program->name,

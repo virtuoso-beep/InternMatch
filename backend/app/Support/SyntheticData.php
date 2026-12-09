@@ -42,7 +42,12 @@ final class SyntheticData
             return true;
         }
 
-        // The switch decides for everyone, test accounts too: off shows only real records.
+        // A test student always sees their own records (a student only ever sees their own). For everyone else the
+        // switch decides: off shows only real records.
+        if ($user->role === Role::Student && $user->is_synthetic) {
+            return false;
+        }
+
         return ! $request->boolean('include_synthetic');
     }
 

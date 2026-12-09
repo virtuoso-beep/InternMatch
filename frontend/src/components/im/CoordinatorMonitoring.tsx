@@ -17,6 +17,10 @@ import {
 } from "./ui";
 import { inputClass } from "./formUtils";
 import { PlacementMonitoring, type Placement, type Monitoring } from "./MonitoringWorkspace";
+import { FormationCard } from "./FormationAttendance";
+import { PlanBadge } from "./HoursPlan";
+import { shortDate } from "./shortDate";
+import { RotationCard } from "./RotationCard";
 
 type Assessment = {
   id: number;
@@ -126,6 +130,8 @@ export function CoordinatorMonitoring({ mode }: { mode: "progress" | "evaluation
           </>
         }
       />
+      {mode === "progress" && <RotationCard />}
+      {mode === "progress" && <FormationCard />}
       {error && (
         <p role="alert">
           {error} <Button onClick={() => setRevision((v) => v + 1)}>Try again</Button>
@@ -174,7 +180,7 @@ export function CoordinatorMonitoring({ mode }: { mode: "progress" | "evaluation
                     ? [
                         "Student / program",
                         "Host",
-                        "Certified hours",
+                        "Hours and status",
                         "Completion",
                         "Monitoring",
                         "Records",
@@ -208,9 +214,21 @@ export function CoordinatorMonitoring({ mode }: { mode: "progress" | "evaluation
                       {mode === "progress" ? (
                         <>
                           <td>
-                            {p
-                              ? `${(p.completed_minutes / 60).toFixed(1)} / ${p.required_hours ?? "Unconfirmed"}`
-                              : "Unavailable"}
+                            {p?.plan?.progress_text ? (
+                              <>
+                                <PlanBadge plan={p.plan} />
+                                <p className="mt-1 text-xs tabular-nums">{p.plan.progress_text}</p>
+                                {p.plan.status === "on_track" && p.plan.projected_on && (
+                                  <p className="text-xs text-muted-foreground">
+                                    Finishes about {shortDate(p.plan.projected_on)}
+                                  </p>
+                                )}
+                              </>
+                            ) : p ? (
+                              `${(p.completed_minutes / 60).toFixed(1)} / ${p.required_hours ?? "Unconfirmed"}`
+                            ) : (
+                              "Unavailable"
+                            )}
                           </td>
                           <td>
                             {percent === null ? (

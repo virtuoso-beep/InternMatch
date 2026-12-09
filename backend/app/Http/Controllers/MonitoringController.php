@@ -12,7 +12,9 @@ use App\Models\TimeLog;
 use App\Notifications\PortalNotification;
 use App\Services\Audit;
 use App\Services\EvaluationScoring;
+use App\Services\Formation;
 use App\Services\PlacementAccess;
+use App\Services\ProgramFeatures;
 use App\Services\ProgressSummary;
 use App\Support\AcademicCalendar;
 use App\Support\SyntheticData;
@@ -77,7 +79,11 @@ class MonitoringController extends Controller
     {
         $record = PlacementAccess::query($request->user())->findOrFail($placement);
 
-        return response()->json(['placement' => $record, 'time_logs' => $record->timeLogs()->orderByDesc('time_in')->get(), 'journals' => $record->journalEntries()->orderByDesc('week_starts_on')->get(), 'progress' => $progress->forPlacement($record)], headers: ['Cache-Control' => 'no-store']);
+        return response()->json(['placement' => $record, 'time_logs' => $record->timeLogs()->orderByDesc('time_in')->get(), 'journals' => $record->journalEntries()->orderByDesc('week_starts_on')->get(), 'progress' => $progress->forPlacement($record),
+            // Program features: the report schedule and the rotation areas the intern must cover.
+            'features' => ProgramFeatures::for($record->studentEnrollment->programTerm),
+            // Monday formation at UMTC (BSCRIM only; null for every other program).
+            'formation' => Formation::forPlacement($record)], headers: ['Cache-Control' => 'no-store']);
     }
 
     private function ownActive(Request $request, int $placement): Placement
@@ -150,6 +156,8 @@ class MonitoringController extends Controller
         $data = $request->validate(['week_starts_on' => ['required', 'date_format:Y-m-d', 'before_or_equal:'.now(config('internmatch.timezone', 'Asia/Manila'))->toDateString()], 'content' => ['required', 'string', 'max:30000'], 'status' => ['required', Rule::in(['draft', 'submitted'])]]);
         $week = CarbonImmutable::parse($data['week_starts_on']);
         abort_unless($week->isMonday() && $week->endOfWeek()->gte($record->starts_on) && (! $record->ends_on || $week->lte($record->ends_on)), 422, 'Choose the Monday of a week within the placement period.');
+        // Programs with a report every two weeks: the report starts on the first Monday of each 2-week period.
+        abort_unless(ProgramFeatures::reportStartsOn($record, $week), 422, 'This program has one report every two weeks. Choose the first Monday of a 2-week period.');
         $journal = DB::transaction(function () use ($record, $data, $request) {
             StudentEnrollment::whereKey($record->student_enrollment_id)->lockForUpdate()->firstOrFail();
             $entry = $record->journalEntries()->firstOrNew(['week_starts_on' => $data['week_starts_on']]);

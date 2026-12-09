@@ -60,6 +60,7 @@ const KIND: Record<string, string> = {
   evaluation: "Supervisor evaluations",
   recommendation: "Recommendations",
   summary: "Program summary",
+  terminal: "OJT terminal report",
 };
 const rate = (part: number, whole: number) =>
   whole ? `${((part / whole) * 100).toFixed(1)}%` : null;

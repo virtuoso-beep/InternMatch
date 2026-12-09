@@ -167,7 +167,7 @@ class EndorsementController extends Controller
         };
 
         // Every student of the program in the terms this window offers (same test-data rule as the term list).
-        $termIds = AcademicTerm::query()->when(! ($withTest && ! $test), fn ($q) => $q->where('is_synthetic', $test))->whereNull('archived_at')->pluck('id');
+        $termIds = AcademicTerm::query()->when(! $test && ! $withTest, fn ($q) => $q->where('is_synthetic', false))->whereNull('archived_at')->pluck('id');
         $found = StudentEnrollment::query()
             ->when(! ($withTest && ! $test), fn ($q) => $q->where('student_enrollments.is_synthetic', $test))
             ->where('student_enrollments.status', 'enrolled')
@@ -221,7 +221,7 @@ class EndorsementController extends Controller
         $test = (bool) $record->is_synthetic;
         // With "Include test data" on, test students (and their terms) can be endorsed to a real company as well.
         $withTest = ! SyntheticData::excluded($request);
-        $terms = AcademicTerm::query()->when(! ($withTest && ! $test), fn ($q) => $q->where('is_synthetic', $test))->whereNull('archived_at')
+        $terms = AcademicTerm::query()->when(! $test && ! $withTest, fn ($q) => $q->where('is_synthetic', false))->whereNull('archived_at')
             ->orderByDesc('is_active')->orderByDesc('starts_on')->get(['id', 'name', 'academic_year', 'starts_on', 'ends_on', 'dates_approximate', 'is_active', 'is_synthetic'])
             ->map(fn (AcademicTerm $t) => [...$t->only(['id', 'name', 'is_active', 'is_synthetic']), 'label' => AcademicCalendar::label($t), 'label_with_dates' => AcademicCalendar::label($t, true)]);
         $program = (int) ($request->integer('program_id') ?: $programs->first());
@@ -283,7 +283,9 @@ class EndorsementController extends Controller
         $record = $this->host($request, $host);
         $data = $this->validated($request, true);
         abort_unless(Endorsements::coordinatorPrograms($request->user())->contains((int) $data['program_id']), 403);
-        abort_unless(AcademicTerm::where('is_synthetic', (bool) $record->is_synthetic)->whereKey($data['academic_term_id'])->exists(), 422, 'Choose a term.');
+        // Test students can sit in a real term (Batch 3), so a test company accepts any term; its students stay test only.
+        abort_unless(AcademicTerm::query()->when(! $record->is_synthetic && SyntheticData::excluded($request), fn ($q) => $q->where('is_synthetic', false))
+            ->whereKey($data['academic_term_id'])->exists(), 422, 'Choose a term.');
         $students = $this->students($record->id, (int) $data['program_id'], (int) $data['academic_term_id'], $data['student_enrollment_ids'], (bool) $record->is_synthetic,
             ! SyntheticData::excluded($request));
         $letter = DB::transaction(function () use ($request, $record, $data, $students) {

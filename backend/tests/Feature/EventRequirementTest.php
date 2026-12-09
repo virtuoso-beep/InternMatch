@@ -77,7 +77,7 @@ class EventRequirementTest extends TestCase
         $base = '/api/v1/enrollments/'.$student->id;
         $this->actingAs(User::factory()->withRole(Role::Student)->create())->postJson($base.'/event-attendances', ['requirement_id' => $event->id, 'attended_on' => '2026-08-02'])->assertNotFound();
         $this->actingAs($student->student->user);
-        $this->postJson($base.'/event-attendances', ['requirement_id' => $event->id, 'attended_on' => now(config('internmatch.timezone'))->addDay()->toDateString()])->assertUnprocessable();
+        $this->postJson($base.'/event-attendances', ['requirement_id' => $event->id, 'attended_on' => now(config('internmatch.timezone', 'Asia/Manila'))->addDay()->toDateString()])->assertUnprocessable();
         $document = $student->programTerm->requirements()->whereHas('requirementType', fn ($q) => $q->where('kind', 'document'))->firstOrFail();
         $this->postJson($base.'/event-attendances', ['requirement_id' => $document->id, 'attended_on' => '2026-08-02'])->assertUnprocessable();
         $other = ProgramTermRequirement::factory()->create();

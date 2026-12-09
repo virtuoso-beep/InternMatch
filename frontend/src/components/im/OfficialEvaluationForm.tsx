@@ -784,9 +784,10 @@ function StudentForm({
           </div>
         </div>
 
-        <div style={{ display: "flex", alignItems: "flex-start", gap: 8, marginTop: 40 }}>
-          <span style={{ whiteSpace: "nowrap", paddingTop: 4 }}>HTE Supervisor:</span>
+        <div style={{ display: "flex", alignItems: "flex-start", gap: 8, marginTop: 4 }}>
+          <span style={{ whiteSpace: "nowrap", paddingTop: 50 }}>HTE Supervisor:</span>
           <div style={{ flex: 1, textAlign: "center" }}>
+            <SignatureMark by={details.supervisor_signed_by} at={details.supervisor_signed_at} />
             <div style={{ display: "flex" }}>
               <Blank
                 label="HTE Supervisor"
@@ -797,11 +798,17 @@ function StudentForm({
               />
             </div>
             <div style={{ fontSize: 12.5 }}>(Signature Above Printed Name)</div>
+            {edit && (
+              <div style={{ fontSize: 11.5, color: "#555", marginTop: 4 }}>
+                Your saved signature is added when you submit.
+              </div>
+            )}
           </div>
-          <span style={{ whiteSpace: "nowrap", paddingTop: 4, marginLeft: 16 }}>
+          <span style={{ whiteSpace: "nowrap", paddingTop: 50, marginLeft: 16 }}>
             UM OJT Coordinator:
           </span>
           <div style={{ flex: 1, textAlign: "center" }}>
+            <SignatureMark by={details.coordinator_signed_by} at={details.coordinator_signed_at} />
             <div style={{ display: "flex" }}>
               <Blank
                 label="UM OJT Coordinator"
@@ -819,6 +826,34 @@ function StudentForm({
         F-13050-010/ Rev. #5/ Effectivity: February 5, 2025
       </div>
     </>
+  );
+}
+
+/**
+ * Above the name line: who signed and when. The signature image itself is private and appears only in the
+ * generated PDF, never on screen.
+ */
+function SignatureMark({ by, at }: { by: string | undefined; at: string | undefined }) {
+  return (
+    <div style={{ height: 46, display: "flex", alignItems: "flex-end", justifyContent: "center" }}>
+      {by && (
+        <span
+          style={{
+            fontSize: 11,
+            color: "#1d7a46",
+            border: "1px solid #1d7a46",
+            borderRadius: 4,
+            padding: "1px 6px",
+            marginBottom: 2,
+          }}
+        >
+          Signed electronically
+          {at
+            ? ` · ${new Date(at).toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" })}`
+            : ""}
+        </span>
+      )}
+    </div>
   );
 }
 

@@ -16,6 +16,11 @@ export type FormDetails = {
   hte_supervisor: string;
   coordinator: string;
   tasks: TaskLine[];
+  /** Who signed F-13050-010 and when. The images stay on the server and appear only in the generated PDF. */
+  supervisor_signed_by?: string | undefined;
+  supervisor_signed_at?: string | undefined;
+  coordinator_signed_by?: string | undefined;
+  coordinator_signed_at?: string | undefined;
 };
 export type FormContext = {
   student_name: string;
@@ -39,6 +44,10 @@ export type StoredDetails = Partial<Omit<FormDetails, "tasks">> & {
     hours?: number | string | null;
     rating?: number | string | null;
   }[];
+  /** Set by the server when the coordinator returns a submitted form for correction. */
+  returned_reason?: string;
+  returned_by?: string;
+  returned_at?: string;
 };
 
 /** Stored blanks, with the internship's own values where nothing was written (same rule as the PDF). */
@@ -65,5 +74,9 @@ export function detailsFrom(
     hte_supervisor: pick(stored?.hte_supervisor, context.supervisor),
     coordinator: pick(stored?.coordinator, context.coordinator),
     tasks: Array.from({ length: 7 }, (_, i) => tasks[i] ?? { task: "", hours: "", rating: "" }),
+    supervisor_signed_by: stored?.supervisor_signed_by ?? undefined,
+    supervisor_signed_at: stored?.supervisor_signed_at ?? undefined,
+    coordinator_signed_by: stored?.coordinator_signed_by ?? undefined,
+    coordinator_signed_at: stored?.coordinator_signed_at ?? undefined,
   };
 }

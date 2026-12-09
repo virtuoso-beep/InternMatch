@@ -47,6 +47,13 @@ class ProgressSummary
         $rules = array_merge(self::DEFAULTS, array_intersect_key($stored, self::DEFAULTS));
         $legacy = isset($stored['remaining_days_threshold'], $stored['remaining_hours_threshold']);
         $flags = [];
+        // Hours plan (all programs): progress text, projected completion and On Track / At Risk / Completed.
+        $plan = [...HoursPlan::forEnrollment($enrollment, $placement), 'configured' => HoursPlan::settings($term)['configured']];
+        if ($plan['configured'] && $placement->status->value === 'active' && $plan['status'] === 'at_risk') {
+            $flags[] = ['code' => 'cannot_finish', 'severity' => 'critical', 'notify' => ['student', 'coordinator', 'supervisor'], 'description' => sprintf(
+                'May not finish %d hours by %s. %d more duty days are needed; only %d are left.',
+                $hours, CarbonImmutable::parse($plan['ends_on'])->format('M j'), $plan['duty_days_needed'], $plan['duty_days_left'])];
+        }
 
         // Legacy department threshold rule, kept for terms that configured it.
         if ($legacy && $remaining !== null && $days !== null && $remaining > 0
@@ -68,8 +75,8 @@ class ProgressSummary
                     'Behind schedule: %.1f certified hours against %.1f expected by today (below %d%% of the expected pace).',
                     $certified, $expected, $rules['behind_schedule_percent'])];
             }
-            // Rule 2 — Cannot finish on time.
-            if ($hours - $certified > $left * $rules['max_daily_hours']) {
+            // Rule 2 — Cannot finish on time. Batches with Hours and duty settings use the hours plan above instead.
+            if (! $plan['configured'] && $hours - $certified > $left * $rules['max_daily_hours']) {
                 $flags[] = ['code' => 'cannot_finish', 'severity' => 'critical', 'notify' => ['student', 'coordinator', 'supervisor'], 'description' => sprintf(
                     'Cannot finish on time: %.1f hours remain but at most %d can be logged in the %d remaining working days.',
                     $hours - $certified, $left * $rules['max_daily_hours'], $left)];
@@ -98,8 +105,10 @@ class ProgressSummary
             $missing = 0;
             $submitted = $placement->journalEntries()->where('status', '!=', 'draft')->pluck('week_starts_on')
                 ->map(fn ($date) => CarbonImmutable::parse($date)->toDateString())->all();
-            for ($week = $starts->startOfWeek(); $week->lte($today); $week = $week->addWeek()) {
-                $weekEnd = $week->endOfWeek()->startOfDay();
+            // Weekly, or one report every two weeks when the program chose that (Program features).
+            $every = ProgramFeatures::for($term)['report_every_weeks'];
+            for ($week = $starts->startOfWeek(); $week->lte($today); $week = $week->addWeeks($every)) {
+                $weekEnd = $week->addWeeks($every - 1)->endOfWeek()->startOfDay();
                 if ($weekEnd->gt($ends)) {
                     break;
                 }
@@ -109,7 +118,8 @@ class ProgressSummary
             }
             // Rule 7 — Evaluation pending. Midterm opens when half the required hours are certified; final at
             // completion (all hours certified, or the planned end date if earlier). Each period is open for
-            // `evaluation_window_days` and is flagged `evaluation_grace_days` after it closes without a submitted evaluation.
+            // `evaluation_window_days` and is flagged `evaluation_grace_days` after it closes without a submitted evaluation,
+            // but never before the semester (academic term) has ended.
             $opened = [];
             $running = 0;
             foreach ((clone $logs)->where('status', 'verified')->orderBy('work_date')->get(['work_date', 'credited_minutes']) as $log) {
@@ -125,9 +135,12 @@ class ProgressSummary
             if ($ends->lte($today) && (! isset($opened['final']) || $ends->lt($opened['final']))) {
                 $opened['final'] = $ends;
             }
+            // Evaluations are due when the semester ends: while it is still running nothing is overdue.
+            $semesterEnds = $term->academicTerm?->ends_on ? CarbonImmutable::parse($term->academicTerm->ends_on->toDateString(), $zone) : null;
+            $semesterRunning = $semesterEnds !== null && $today->lte($semesterEnds);
             $pendingPeriods = [];
             foreach ($opened as $period => $from) {
-                $overdue = self::workingDays($from, $today) >= $rules['evaluation_window_days'] + $rules['evaluation_grace_days'];
+                $overdue = ! $semesterRunning && self::workingDays($from, $today) >= $rules['evaluation_window_days'] + $rules['evaluation_grace_days'];
                 $submittedEvaluation = $placement->evaluations()->where('status', 'submitted')->where('period', 'like', '%'.$period.'%')->exists();
                 if ($overdue && ! $submittedEvaluation) {
                     $pendingPeriods[] = $period;
@@ -139,7 +152,7 @@ class ProgressSummary
             }
             if ($missing > 0) {
                 $flags[] = ['code' => 'weekly_report_missing', 'severity' => 'warning', 'notify' => ['student', 'coordinator'], 'description' => sprintf(
-                    'Weekly accomplishment report missing for %d completed week%s.', $missing, $missing === 1 ? '' : 's')];
+                    $every === 2 ? 'Accomplishment report missing for %d completed 2-week period%s.' : 'Weekly accomplishment report missing for %d completed week%s.', $missing, $missing === 1 ? '' : 's')];
             }
         }
 
@@ -169,7 +182,7 @@ class ProgressSummary
         return ['required_hours' => $hours, 'completed_minutes' => $completed, 'remaining_minutes' => $remaining,
             'remaining_days' => $days,
             // Spec §13 defaults are always active, so hour rules are configured whenever required hours are known.
-            'hours_rule_configured' => $hours !== null, 'rules' => $rules, 'flags' => $flags,
+            'hours_rule_configured' => $hours !== null, 'rules' => $rules, 'flags' => $flags, 'plan' => $plan, 'this_week' => Rotation::thisWeek($enrollment),
             'method' => 'Predefined program rules (spec §13 defaults); not a prediction.'];
     }
 

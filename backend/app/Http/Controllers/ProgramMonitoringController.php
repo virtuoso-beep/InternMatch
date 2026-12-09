@@ -4,11 +4,14 @@ namespace App\Http\Controllers;
 
 use App\Enums\Permission;
 use App\Enums\Role;
+use App\Models\AcademicTerm;
 use App\Models\EvaluationRubric;
 use App\Models\Program;
 use App\Models\ProgramTerm;
 use App\Services\Audit;
 use App\Services\EvaluationRubricConfiguration;
+use App\Services\HoursPlan;
+use App\Services\Rotation;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -26,8 +29,17 @@ class ProgramMonitoringController extends Controller
         $user = $request->user();
         abort_unless($user->hasPermission(Permission::ManageAcademicRecords) || $user->role === Role::Coordinator, 403);
         $programs = Program::query()->where('is_active', true)->when($user->role === Role::Coordinator, fn ($query) => $query->whereIn('id', $user->programs()->select('programs.id')))
-            ->with(['programTerms' => fn ($q) => $q->whereHas('academicTerm', fn ($t) => $t->whereNull('archived_at')), 'programTerms.academicTerm'])->orderByRaw(Program::DISPLAY_ORDER)->get();
+            ->with(['programTerms' => fn ($q) => $q->whereHas('academicTerm', fn ($t) => $t->whereNull('archived_at'))
+                // Newest semester first, so the first tab (and the Program features card) is the current one.
+                ->orderByDesc(AcademicTerm::select('starts_on')->whereColumn('academic_terms.id', 'program_terms.academic_term_id'))->orderByDesc('program_terms.id'), 'programTerms.academicTerm'])->orderByRaw(Program::DISPLAY_ORDER)->get();
         $rubrics = EvaluationRubric::with('criteria')->whereIn('id', $programs->pluck('evaluation_rubric_id')->filter())->get()->keyBy('id');
+
+        // Hours and duty settings: whether the program uses station rotation (UM Training, class info), and each batch's settings.
+        $programs->each(function (Program $program) {
+            $rotation = Rotation::appliesTo($program);
+            $program->setAttribute('uses_rotation', $rotation);
+            $program->programTerms->each(fn ($term) => $term->setAttribute('schedule', HoursPlan::settings($term, $rotation)));
+        });
 
         return response()->json(['programs' => $programs, 'rubrics' => $rubrics]);
     }

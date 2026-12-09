@@ -1,6 +1,6 @@
 import { Select } from "./Select";
 import { useEffect, useState } from "react";
-import { Download, FileText, Plus } from "lucide-react";
+import { Download, FileText, Plus, RotateCcw, SquarePen } from "lucide-react";
 import { toast } from "sonner";
 import { api, mutate } from "@/lib/api";
 import { useSessionUser } from "./SessionGuard";
@@ -8,6 +8,7 @@ import {
   Button,
   Card,
   CardTitle,
+  FilterTabs,
   FormField,
   FormModal,
   FormSection,
@@ -15,9 +16,10 @@ import {
   ViewModal,
   formatRating,
 } from "./ui";
-import { ConfirmButton } from "./actions";
+import { ConfirmButton, ReasonButton } from "./actions";
 import { inputClass, toFormError, type FormError } from "./formUtils";
 import { OfficialEvaluationForm } from "./OfficialEvaluationForm";
+import { SignButton } from "./MySignature";
 import {
   detailsFrom,
   type FormContext,
@@ -38,6 +40,7 @@ type Evaluation = {
   is_synthetic?: boolean;
   evaluation_rubric: Rubric;
   scores: Score[];
+  evaluator_id: number;
   evaluator: { name: string };
 };
 type Payload = {
@@ -58,6 +61,7 @@ type Draft = {
   notes: Record<number, string>;
   details: FormDetails;
   existing: boolean;
+  returned?: { reason: string; by?: string | undefined } | undefined;
 };
 
 /** The two official UM forms (Academic Affairs Office). */
@@ -151,6 +155,9 @@ const fromEvaluation = (item: Evaluation, context: FormContext): Draft => ({
   ),
   details: detailsFrom(item.form_details, context),
   existing: true,
+  returned: item.form_details?.returned_reason
+    ? { reason: item.form_details.returned_reason, by: item.form_details.returned_by }
+    : undefined,
 });
 
 const blank = (form: Form, rubric: Rubric, context: FormContext): Draft => ({
@@ -164,6 +171,112 @@ const blank = (form: Form, rubric: Rubric, context: FormContext): Draft => ({
   details: detailsFrom(null, context),
   existing: false,
 });
+
+/**
+ * The evaluation on one screen: the overall rating, then each section with a short title, a 5-step bar
+ * and the scale word for the rating. The full printed sheet is one tab away.
+ */
+function RatingSummary({ item }: { item: Evaluation }) {
+  const scale = SCALE[item.evaluation_rubric.code] ?? [];
+  const scores = new Map(
+    item.scores.map((score) => [score.evaluation_criterion_id, Number(score.score)]),
+  );
+  const groups = new Map<
+    string,
+    { id: number; title: string; score: number | undefined; max: number }[]
+  >();
+  for (const criterion of item.evaluation_rubric.criteria) {
+    const part = describe(criterion.name);
+    const key = part.section || "Ratings";
+    const rows = groups.get(key) ?? [];
+    rows.push({
+      id: criterion.id,
+      title: part.title.replace(/^\d+\.\s*/, ""),
+      score: scores.get(criterion.id),
+      max: Number(criterion.max_score) || 5,
+    });
+    groups.set(key, rows);
+  }
+  const overall = item.weighted_percentage === null ? null : (item.weighted_percentage / 100) * 5;
+  const word = (value: number | undefined) =>
+    value === undefined ? "Not rated" : (scale[5 - Math.round(value)] ?? "");
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-4 rounded-xl border bg-gradient-to-br from-brand/5 to-transparent p-4">
+        <div className="grid size-16 place-items-center rounded-full bg-brand text-xl font-bold text-white">
+          {overall === null ? "—" : overall.toFixed(1)}
+        </div>
+        <div className="min-w-0">
+          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            Overall rating
+          </p>
+          <p className="text-lg font-semibold">
+            {overall === null
+              ? "Not every item is rated yet"
+              : `${overall.toFixed(2)} of 5 · ${word(overall)}`}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            5 is the highest. Open "Printed form" to see the full sheet.
+          </p>
+        </div>
+      </div>
+      <div className="grid gap-3 md:grid-cols-2">
+        {[...groups.entries()].map(([section, rows]) => {
+          const rated = rows.filter((row) => row.score !== undefined);
+          const average = rated.length
+            ? rated.reduce((sum, row) => sum + (row.score ?? 0), 0) / rated.length
+            : undefined;
+          return (
+            <section key={section} className="rounded-xl border p-3">
+              <div className="mb-2 flex items-baseline justify-between gap-2">
+                <h4 className="text-sm font-semibold">{section}</h4>
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {average === undefined ? "Not rated" : `Average ${average.toFixed(1)}`}
+                </span>
+              </div>
+              <ul className="space-y-1.5">
+                {rows.map((row) => (
+                  <li key={row.id} className="flex items-center gap-2 text-sm">
+                    <span className="min-w-0 flex-1 truncate" title={row.title}>
+                      {row.title}
+                    </span>
+                    <span className="flex shrink-0 gap-0.5" aria-hidden="true">
+                      {Array.from({ length: row.max }, (_, i) => (
+                        <span
+                          key={i}
+                          className={`h-2 w-4 rounded-full ${row.score !== undefined && i < Math.round(row.score) ? "bg-brand" : "bg-muted"}`}
+                        />
+                      ))}
+                    </span>
+                    <span className="w-8 shrink-0 text-right font-semibold tabular-nums">
+                      {row.score === undefined ? "—" : row.score}
+                    </span>
+                    <span className="sr-only">
+                      {row.score === undefined
+                        ? "not rated"
+                        : `${row.score} of ${row.max}, ${word(row.score)}`}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          );
+        })}
+      </div>
+      {item.comments && (
+        <div className="rounded-xl border p-3 text-sm">
+          <p className="mb-1 font-semibold">Comments</p>
+          <p className="whitespace-pre-wrap text-muted-foreground">{item.comments}</p>
+        </div>
+      )}
+      {scale.length > 0 && (
+        <p className="text-xs text-muted-foreground">
+          Scale: {scale.map((label, i) => `${5 - i} ${label}`).join(" · ")}
+        </p>
+      )}
+    </div>
+  );
+}
 
 const pdfUrl = (placementId: number, evaluationId: number) =>
   `/api/v1/placements/${placementId}/evaluations/${evaluationId}/pdf`;
@@ -181,6 +294,7 @@ export function EvaluationPanel({
   const [revision, setRevision] = useState(0);
   const [editor, setEditor] = useState<Draft | null>(null);
   const [viewing, setViewing] = useState<Evaluation | null>(null);
+  const [view, setView] = useState("Summary");
   useEffect(() => {
     let active = true;
     api<Payload>(`/placements/${placementId}/evaluations`)
@@ -201,6 +315,24 @@ export function EvaluationPanel({
   const bySupervisor = data?.data.filter((item) => item.period !== HTE_PERIOD) ?? [];
   const hteDone = byStudent.find((item) => item.status === "submitted");
   const hteDraft = byStudent.find((item) => item.status === "draft");
+  const completed = placementStatus === "completed";
+  /** The person who filled in the form may change it: the supervisor their rating, the intern their company rating. */
+  const mayFill = (item: Evaluation) =>
+    item.evaluator_id === user.id &&
+    (item.period === HTE_PERIOD ? Boolean(data?.can_evaluate_host) : canEvaluate);
+  /** A submitted form can be opened again by its writer until the coordinator countersigns it. */
+  const mayReopen = (item: Evaluation) =>
+    item.status === "submitted" &&
+    !completed &&
+    mayFill(item) &&
+    !item.form_details?.coordinator_signed_by;
+  const reopen = (item: Evaluation, reason?: string) =>
+    mutate(`/placements/${placementId}/evaluations/${item.id}/reopen`, reason ? { reason } : {});
+  const editAgain = (item: Evaluation) =>
+    reopen(item).then(() => {
+      setViewing(null);
+      setEditor(fromEvaluation(item, data!.context));
+    });
 
   return (
     <Card>
@@ -240,8 +372,13 @@ export function EvaluationPanel({
               placementId={placementId}
               context={data!.context}
               editable={canEvaluate && item.status === "draft"}
-              onView={() => setViewing(item)}
+              reopenable={mayReopen(item)}
+              onView={() => {
+                setView("Summary");
+                setViewing(item);
+              }}
               onEdit={() => setEditor(fromEvaluation(item, data!.context))}
+              onReopen={() => editAgain(item)}
               onDone={refresh}
             />
           ))}
@@ -278,8 +415,13 @@ export function EvaluationPanel({
                 placementId={placementId}
                 context={data.context}
                 editable={data.can_evaluate_host && item.status === "draft"}
-                onView={() => setViewing(item)}
+                reopenable={mayReopen(item)}
+                onView={() => {
+                  setView("Summary");
+                  setViewing(item);
+                }}
                 onEdit={() => setEditor(fromEvaluation(item, data.context))}
+                onReopen={() => editAgain(item)}
                 onDone={refresh}
               />
             ))}
@@ -295,30 +437,138 @@ export function EvaluationPanel({
           title={`${viewing.evaluation_rubric.code}: ${viewing.evaluation_rubric.name.replace(/ \(F-.*\)$/, "")}`}
           description={`${viewing.period === HTE_PERIOD ? "Filled in by" : "Rated by"} ${viewing.evaluator.name} · ${viewing.status === "submitted" ? "Submitted" : "Draft"}`}
           actions={
-            <a
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand px-3 text-sm font-medium text-white"
-              href={pdfUrl(placementId, viewing.id)}
-            >
-              <Download size={16} aria-hidden="true" />
-              Export PDF
-            </a>
+            <>
+              {viewing.status === "draft" && mayFill(viewing) && (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setViewing(null);
+                    setEditor(fromEvaluation(viewing, data.context));
+                  }}
+                >
+                  <SquarePen size={16} aria-hidden="true" />
+                  Edit form
+                </Button>
+              )}
+              {mayReopen(viewing) && (
+                <ConfirmButton
+                  variant="outline"
+                  title="Edit this evaluation again?"
+                  description="The form becomes a draft again so you can change it. Any signature on it is removed. Submit it again to send it to the practicum coordinator."
+                  confirmLabel="Edit again"
+                  success="You can edit the form now"
+                  onConfirm={() => editAgain(viewing)}
+                  onDone={refresh}
+                >
+                  <SquarePen size={16} aria-hidden="true" />
+                  Edit again
+                </ConfirmButton>
+              )}
+              {user.role === "coordinator" && viewing.status === "submitted" && !completed && (
+                <ReasonButton
+                  variant="outline"
+                  title="Return this evaluation for correction?"
+                  description={`It goes back to ${viewing.evaluator.name} as a draft. Signatures on it are removed, and it must be submitted and signed again.`}
+                  label="What needs to be corrected"
+                  minLength={3}
+                  submitLabel="Return for correction"
+                  success="Evaluation returned for correction"
+                  onSubmit={(reason) => reopen(viewing, reason).then(() => setViewing(null))}
+                  onDone={refresh}
+                >
+                  <RotateCcw size={16} aria-hidden="true" />
+                  Return for correction
+                </ReasonButton>
+              )}
+              {viewing.status === "submitted" &&
+                viewing.evaluation_rubric.code === STUDENT_FORM &&
+                (user.role === "coordinator" ||
+                  (user.role === "supervisor" &&
+                    viewing.evaluator_id === user.id &&
+                    !viewing.form_details?.supervisor_signed_by)) && (
+                  <SignButton
+                    title={
+                      user.role === "coordinator"
+                        ? "Countersign this evaluation?"
+                        : "Sign this evaluation?"
+                    }
+                    signer={user.name}
+                    onSign={() =>
+                      mutate<{ data: { signed_as: string; signed_by: string; signed_at: string } }>(
+                        `/placements/${placementId}/evaluations/${viewing.id}/sign`,
+                        {},
+                      ).then((result) => {
+                        setViewing({
+                          ...viewing,
+                          form_details: {
+                            ...(viewing.form_details ?? {}),
+                            [`${result.data.signed_as}_signed_by`]: result.data.signed_by,
+                            [`${result.data.signed_as}_signed_at`]: result.data.signed_at,
+                          },
+                        });
+                        toast.success("Signed");
+                        refresh();
+                      })
+                    }
+                  >
+                    {user.role === "coordinator"
+                      ? viewing.form_details?.coordinator_signed_by
+                        ? "Sign again"
+                        : "Countersign"
+                      : "Sign"}
+                  </SignButton>
+                )}
+              <a
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand px-3 text-sm font-medium text-white"
+                href={pdfUrl(placementId, viewing.id)}
+              >
+                <Download size={16} aria-hidden="true" />
+                Export PDF
+              </a>
+            </>
           }
         >
-          <OfficialEvaluationForm
-            code={viewing.evaluation_rubric.code}
-            criteria={viewing.evaluation_rubric.criteria}
-            context={data.context}
-            evaluatorName={viewing.evaluator.name}
-            details={detailsFrom(viewing.form_details, data.context)}
-            scores={Object.fromEntries(
-              viewing.scores.map((score) => [
-                score.evaluation_criterion_id,
-                String(Number(score.score)),
-              ]),
-            )}
-            comments={viewing.comments ?? ""}
-            synthetic={Boolean(viewing.is_synthetic)}
-          />
+          <div className="mb-4">
+            <FilterTabs
+              label="How to show the evaluation"
+              value={view}
+              onChange={setView}
+              options={[
+                ["Summary", "Summary", undefined],
+                ["Printed form", "Printed form", undefined],
+              ]}
+            />
+          </div>
+          {view === "Summary" ? (
+            <RatingSummary item={viewing} />
+          ) : (
+            <OfficialEvaluationForm
+              code={viewing.evaluation_rubric.code}
+              criteria={viewing.evaluation_rubric.criteria}
+              context={data.context}
+              evaluatorName={viewing.evaluator.name}
+              details={detailsFrom(viewing.form_details, data.context)}
+              scores={Object.fromEntries(
+                viewing.scores.map((score) => [
+                  score.evaluation_criterion_id,
+                  String(Number(score.score)),
+                ]),
+              )}
+              comments={viewing.comments ?? ""}
+              synthetic={Boolean(viewing.is_synthetic)}
+            />
+          )}
+          {viewing.evaluation_rubric.code === STUDENT_FORM && (
+            <p className="mt-3 text-sm text-muted-foreground">
+              {viewing.form_details?.supervisor_signed_by
+                ? `Signed by ${viewing.form_details.supervisor_signed_by}`
+                : "Not signed by the HTE Supervisor yet"}
+              {" · "}
+              {viewing.form_details?.coordinator_signed_by
+                ? `Countersigned by ${viewing.form_details.coordinator_signed_by}`
+                : "Not countersigned by the coordinator yet"}
+            </p>
+          )}
         </ViewModal>
       )}
 
@@ -328,6 +578,7 @@ export function EvaluationPanel({
           initial={editor}
           context={data.context}
           evaluatorName={user.name}
+          returned={editor.returned}
           onClose={() => setEditor(null)}
           onSaved={() => {
             setEditor(null);
@@ -355,16 +606,20 @@ function EvaluationRow({
   placementId,
   context,
   editable,
+  reopenable,
   onView,
   onEdit,
+  onReopen,
   onDone,
 }: {
   item: Evaluation;
   placementId: number;
   context: FormContext;
   editable: boolean;
+  reopenable: boolean;
   onView: () => void;
   onEdit: () => void;
+  onReopen: () => Promise<unknown>;
   onDone: () => void;
 }) {
   const isOfficial = official(item.evaluation_rubric);
@@ -379,7 +634,16 @@ function EvaluationRow({
         <Pill tone={item.status === "submitted" ? "success" : "muted"}>
           {item.status === "submitted" ? "Submitted" : "Draft"}
         </Pill>
+        {item.status === "draft" && item.form_details?.returned_reason && (
+          <Pill tone="warn">Returned for correction</Pill>
+        )}
       </div>
+      {item.status === "draft" && item.form_details?.returned_reason && (
+        <p className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
+          {item.form_details.returned_by ?? "The coordinator"} asked for a correction:{" "}
+          {item.form_details.returned_reason}
+        </p>
+      )}
       <p className="text-muted-foreground">
         {item.evaluation_rubric.name} · Overall rating:{" "}
         {item.weighted_percentage === null
@@ -401,6 +665,21 @@ function EvaluationRow({
             <Download size={14} aria-hidden="true" />
             Export PDF
           </a>
+          {reopenable && (
+            <ConfirmButton
+              size="sm"
+              variant="outline"
+              title="Edit this evaluation again?"
+              description="The form becomes a draft again so you can change it. Any signature on it is removed. Submit it again to send it to the practicum coordinator."
+              confirmLabel="Edit again"
+              success="You can edit the form now"
+              onConfirm={onReopen}
+              onDone={onDone}
+            >
+              <SquarePen size={14} aria-hidden="true" />
+              Edit again
+            </ConfirmButton>
+          )}
         </div>
       )}
       {!isOfficial && (
@@ -439,10 +718,10 @@ function EvaluationRow({
             disabled={item.evaluation_rubric.criteria.some(
               (criterion) => !scores.has(criterion.id),
             )}
-            title="Submit this evaluation?"
-            description="A submitted evaluation counts toward completing the internship and cannot be edited afterwards."
+            title="Submit this evaluation to the practicum coordinator?"
+            description="It is sent to the practicum coordinator and counts toward completing the internship. You can still edit it again until the coordinator countersigns it."
             confirmLabel="Submit"
-            success="Evaluation submitted"
+            success="Evaluation sent to the coordinator"
             onConfirm={() =>
               mutate(
                 `/placements/${placementId}/evaluations`,
@@ -451,7 +730,7 @@ function EvaluationRow({
             }
             onDone={onDone}
           >
-            Submit evaluation
+            Submit to coordinator
           </ConfirmButton>
         </div>
       )}
@@ -507,7 +786,7 @@ function EvaluationModal({
               .join(", ")}.`
           : `${draft.rubric.name} · Version ${draft.rubric.version}.`
       }
-      submitLabel={final ? "Submit evaluation" : "Save draft"}
+      submitLabel={final ? "Submit to coordinator" : "Save draft"}
       busy={busy}
       error={error}
       onSubmit={async () => {
@@ -516,7 +795,7 @@ function EvaluationModal({
         try {
           await mutate(`/placements/${placementId}/evaluations`, payload(draft, draft.status));
           onSaved();
-          toast.success(final ? "Evaluation submitted" : "Draft saved");
+          toast.success(final ? "Evaluation sent to the coordinator" : "Draft saved");
         } catch (cause) {
           setError(toFormError(cause, "Unable to save the evaluation."));
         } finally {
@@ -637,7 +916,7 @@ function EvaluationModal({
       </FormField>
       <FormField
         label="Save as"
-        helper="A submitted evaluation cannot be edited. Rate every item first."
+        helper="Rate every item first. You can still edit it after submitting, until the coordinator countersigns it."
       >
         <Select
           name="status"
@@ -646,7 +925,7 @@ function EvaluationModal({
           onChange={(event) => setDraft((d) => ({ ...d, status: event.target.value }))}
         >
           <option value="draft">Draft</option>
-          <option value="submitted">Submit</option>
+          <option value="submitted">Submit to coordinator</option>
         </Select>
       </FormField>
     </FormModal>
@@ -659,6 +938,7 @@ function OfficialEditor({
   initial,
   context,
   evaluatorName,
+  returned,
   onClose,
   onSaved,
 }: {
@@ -666,6 +946,7 @@ function OfficialEditor({
   initial: Draft;
   context: FormContext;
   evaluatorName: string;
+  returned?: { reason: string; by?: string | undefined } | undefined;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -691,7 +972,7 @@ function OfficialEditor({
           ? "Tick one box in each row, from 5 (Very Strongly Agree) to 1 (Strongly Disagree). You can type in the light-blue boxes."
           : "Write each task with its hours and rating, then rate every box from 5 (Very High Competent) to 1 (Not Yet Competent). You can type in the light-blue boxes."
       }
-      submitLabel={final ? "Submit evaluation" : "Save draft"}
+      submitLabel={final ? "Submit to coordinator" : "Save draft"}
       submitDisabled={final && missing > 0}
       busy={busy}
       error={error}
@@ -701,7 +982,7 @@ function OfficialEditor({
         try {
           await mutate(`/placements/${placementId}/evaluations`, payload(draft, draft.status));
           onSaved();
-          toast.success(final ? "Evaluation submitted" : "Draft saved");
+          toast.success(final ? "Evaluation sent to the coordinator" : "Draft saved");
         } catch (cause) {
           setError(toFormError(cause, "Unable to save the evaluation."));
         } finally {
@@ -709,6 +990,11 @@ function OfficialEditor({
         }
       }}
     >
+      {returned && (
+        <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
+          {returned.by ?? "The coordinator"} asked for a correction: {returned.reason}
+        </p>
+      )}
       {draft.form === "student" && (
         <FormField label="Evaluation period" required helper="For example: Midterm or Final.">
           <input
@@ -746,7 +1032,7 @@ function OfficialEditor({
         helper={
           missing > 0
             ? `${missing} ${missing === 1 ? "item is" : "items are"} not rated yet. Save a draft now, or rate every item to submit.`
-            : "Every item is rated. A submitted evaluation cannot be edited."
+            : "Every item is rated. You can still edit it after submitting, until the coordinator countersigns it."
         }
       >
         <Select
@@ -756,7 +1042,7 @@ function OfficialEditor({
           onChange={(event) => setDraft((d) => ({ ...d, status: event.target.value }))}
         >
           <option value="draft">Draft</option>
-          <option value="submitted">Submit</option>
+          <option value="submitted">Submit to coordinator</option>
         </Select>
       </FormField>
     </FormModal>

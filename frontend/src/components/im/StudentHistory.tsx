@@ -1,7 +1,18 @@
 import { displayPhone } from "@/lib/phone";
 import { useEffect, useState, type ReactNode } from "react";
-import { Building2, CalendarDays, FileCheck2, Mail, MapPin, Phone, UserRound } from "lucide-react";
-import { api } from "@/lib/api";
+import {
+  Award,
+  Building2,
+  CalendarDays,
+  FileCheck2,
+  HeartPulse,
+  Mail,
+  MapPin,
+  Phone,
+  UserRound,
+} from "lucide-react";
+import { api, mutate } from "@/lib/api";
+import { ConfirmButton } from "./actions";
 import { termName } from "@/lib/term";
 import { Pill, ViewModal, studentName, type Tone } from "./ui";
 
@@ -25,6 +36,7 @@ type History = {
         preferred_internship_location: string | null;
         preferred_distance_km: number | null;
         preferred_cities: string[] | null;
+        certificates?: { name: string; issuer: string | null; year: number | null }[] | null;
       };
     };
   };
@@ -41,6 +53,14 @@ type History = {
     moved_from_term?: string | null;
     requirements?: Requirement[];
     endorsement?: { received_on: string | null; company: string | null } | null;
+    clearance_list?: {
+      kind: string;
+      label: string;
+      status: "cleared" | "pending";
+      by: string | null;
+      at: string | null;
+    }[];
+    rotation_areas?: string[];
     program_term: {
       program: { code: string };
       academic_term: { name: string; academic_year?: string };
@@ -55,6 +75,7 @@ type History = {
       supervisor_name?: string | null;
       supervisor_evaluated?: boolean;
       intern_evaluated?: boolean;
+      rotation_areas_done?: { areas: string[] } | null;
       host_establishment: { name: string };
       opportunity: { title: string } | null;
     }[];
@@ -115,6 +136,7 @@ export function StudentHistory({
 }) {
   const [data, setData] = useState<History | null>(null);
   const [error, setError] = useState("");
+  const [revision, setRevision] = useState(0);
   useEffect(() => {
     let active = true;
     api<History>(`/coordinator-students/${enrollment}/history`)
@@ -123,7 +145,7 @@ export function StudentHistory({
     return () => {
       active = false;
     };
-  }, [enrollment]);
+  }, [enrollment, revision]);
   const profile = data?.student.user.profile;
   return (
     <ViewModal
@@ -165,6 +187,15 @@ export function StudentHistory({
             </Line>
             <Line icon={FileCheck2} label="Skills">
               {data.student.skills?.length ? data.student.skills.join(", ") : "None recorded yet"}
+            </Line>
+            <Line icon={Award} label="Certificates">
+              {profile?.certificates?.length
+                ? profile.certificates
+                    .map((c) =>
+                      [c.name, c.issuer, c.year ? String(c.year) : null].filter(Boolean).join(", "),
+                    )
+                    .join(" · ")
+                : "None listed"}
             </Line>
           </section>
 
@@ -232,6 +263,66 @@ export function StudentHistory({
                     )}
                   </div>
 
+                  {(record.clearance_list?.length ?? 0) > 0 && (
+                    <div>
+                      <p className="mb-1 flex items-center gap-1 text-xs font-semibold text-muted-foreground">
+                        <HeartPulse size={13} aria-hidden="true" />
+                        Health checks before deployment (only Cleared or Pending is kept)
+                      </p>
+                      <ul className="grid gap-1 sm:grid-cols-2">
+                        {record.clearance_list!.map((c) => (
+                          <li
+                            key={c.kind}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/30 px-2 py-1 text-xs"
+                          >
+                            <span className="min-w-0">
+                              {c.label}
+                              {c.by && (
+                                <span className="block text-muted-foreground">
+                                  Marked by {c.by}, {day(c.at)}
+                                </span>
+                              )}
+                            </span>
+                            <span className="flex items-center gap-1.5">
+                              <Pill tone={c.status === "cleared" ? "success" : "warn"}>
+                                {c.status === "cleared" ? "Cleared" : "Pending"}
+                              </Pill>
+                              {record.status === "enrolled" && (
+                                <ConfirmButton
+                                  size="sm"
+                                  variant="outline"
+                                  title={
+                                    c.status === "cleared"
+                                      ? `Mark ${c.label} as Pending?`
+                                      : `Mark ${c.label} as Cleared?`
+                                  }
+                                  description={
+                                    c.status === "cleared"
+                                      ? "The deployment cannot start until it is Cleared again."
+                                      : "Only the result is saved, with your name and the date. No health details are stored."
+                                  }
+                                  confirmLabel={
+                                    c.status === "cleared" ? "Mark Pending" : "Mark Cleared"
+                                  }
+                                  success="Saved"
+                                  onConfirm={() =>
+                                    mutate(`/coordinator-students/${record.id}/clearances`, {
+                                      kind: c.kind,
+                                      status: c.status === "cleared" ? "pending" : "cleared",
+                                    })
+                                  }
+                                  onDone={() => setRevision((v) => v + 1)}
+                                >
+                                  {c.status === "cleared" ? "Mark Pending" : "Mark Cleared"}
+                                </ConfirmButton>
+                              )}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
                   {record.placements.length === 0 ? (
                     <p className="text-sm text-muted-foreground">
                       No internship in this semester (not placed).
@@ -276,6 +367,17 @@ export function StudentHistory({
                               />
                             </div>
                           </div>
+                          {(record.rotation_areas?.length ?? 0) > 0 && (
+                            <p className="mt-2 text-xs text-muted-foreground">
+                              Areas covered:{" "}
+                              {
+                                record.rotation_areas!.filter((area) =>
+                                  placement.rotation_areas_done?.areas.includes(area),
+                                ).length
+                              }{" "}
+                              of {record.rotation_areas!.length}
+                            </p>
+                          )}
                           <p className="mt-2 text-xs text-muted-foreground">
                             Supervisor's evaluation:{" "}
                             {placement.supervisor_evaluated ? "submitted" : "not yet"} · Intern's

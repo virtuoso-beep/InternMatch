@@ -5,7 +5,6 @@ namespace Tests\Feature;
 use App\Enums\Role;
 use App\Models\HostEstablishment;
 use App\Models\Placement;
-use App\Models\Program;
 use App\Models\ProgramTerm;
 use App\Models\StudentEnrollment;
 use App\Models\User;
@@ -78,27 +77,74 @@ class DeanApprovalTest extends TestCase
         $this->assertSame($letter, Endorsements::covering($student->id)?->id);
     }
 
-    public function test_deployment_starts_only_for_placements_in_an_approved_list(): void
+    public function test_deployment_starts_only_after_the_final_placement_list_is_approved(): void
     {
+        Storage::fake('local');
         Notification::fake();
         [$term, $program, $coordinator, $dean] = $this->people();
         $placement = Placement::factory()->create(['status' => 'approved', 'supervisor_id' => User::factory()->withRole(Role::Supervisor)->create()->id, 'starts_on' => now('Asia/Manila')->subDay()->toDateString(), 'ends_on' => now('Asia/Manila')->addMonth()->toDateString()]);
         $placement->studentEnrollment->update(['program_term_id' => $term->id]);
         $this->actingAs($coordinator)->postJson("/api/v1/placements/{$placement->id}/start")->assertUnprocessable()
-            ->assertJsonFragment(['message' => 'The Dean has not approved this placement yet. Send the placement list from Dean Approvals, then start the deployment.']);
+            ->assertJsonFragment(['message' => 'The Dean has not approved the final placement list for this batch yet. Submit it under Final Placement List, then start the deployment.']);
 
-        $options = $this->getJson('/api/v1/dean-approvals/options')->assertOk()->json('terms');
-        $this->assertSame(1, $options[0]['placements']);
-        $id = $this->postJson('/api/v1/dean-approvals', ['type' => 'placement_list', 'program_id' => $program, 'academic_term_id' => $term->academic_term_id])->assertCreated()->json('id');
-        $this->postJson('/api/v1/dean-approvals', ['type' => 'placement_list', 'program_id' => $program, 'academic_term_id' => $term->academic_term_id])->assertUnprocessable(); // already listed
-        $this->actingAs($dean)->getJson('/api/v1/dean-approvals')->assertJsonPath('data.0.record.kind', 'placement_list')->assertJsonCount(1, 'data.0.record.placements');
-        $this->postJson("/api/v1/dean-approvals/$id/decide", ['decision' => 'approved'])->assertOk();
+        $id = $this->post('/api/v1/placement-lists', ['program_id' => $program, 'academic_term_id' => $term->academic_term_id,
+            'file' => UploadedFile::fake()->create('final.pdf', 20, 'application/pdf')], ['Accept' => 'application/json'])->assertCreated()->json('data.id');
+        $this->actingAs($dean)->postJson("/api/v1/placement-lists/$id/approve")->assertOk();
         $this->actingAs($coordinator)->postJson("/api/v1/placements/{$placement->id}/start")->assertSuccessful();
+    }
 
-        // Another program's dean sees nothing; students have no access.
-        $other = User::factory()->withRole(Role::Dean)->create();
-        $other->programs()->attach(Program::factory()->create());
-        $this->actingAs($other)->getJson('/api/v1/dean-approvals?status=all')->assertOk()->assertJsonCount(0, 'data');
-        $this->actingAs(User::factory()->withRole(Role::Student)->create())->getJson('/api/v1/dean-approvals')->assertForbidden();
+    public function test_dean_signed_copy_replaces_the_file_and_a_returned_agreement_is_resent_with_a_corrected_file(): void
+    {
+        Storage::fake('local');
+        Notification::fake();
+        [, $program, $coordinator, $dean, $host] = $this->people();
+        $moa = $this->actingAs($coordinator)->post('/api/v1/moas', ['file' => UploadedFile::fake()->create('moa.pdf', 20, 'application/pdf'),
+            'host_establishment_id' => $host->id, 'reference_number' => 'UMTC-BSA-MOA-2030-002', 'status' => 'active',
+            'effective_on' => '2026-07-01', 'expires_on' => '2029-07-01', 'program_ids' => [$program]], ['Accept' => 'application/json'])->assertCreated()->json('data.id');
+        $first = DB::table('dean_approvals')->where('moa_id', $moa)->value('id');
+        $original = DB::table('moas')->where('id', $moa)->value('document_id');
+
+        // Coordinator adds a supporting file while it waits; the dean returns it.
+        $this->post("/api/v1/dean-approvals/$first/files", ['supporting' => [UploadedFile::fake()->create('id.jpg', 10, 'image/jpeg')]], ['Accept' => 'application/json'])->assertCreated();
+        $this->actingAs($dean)->postJson("/api/v1/dean-approvals/$first/decide", ['decision' => 'returned', 'note' => 'Wrong page 2'])->assertOk();
+        $this->actingAs($dean)->post("/api/v1/dean-approvals/$first/decide", ['decision' => 'returned', 'note' => 'x',
+            'signed_file' => UploadedFile::fake()->create('s.pdf', 10, 'application/pdf')], ['Accept' => 'application/json'])->assertStatus(422); // signed copy only when approving
+
+        // Coordinator re-sends with the corrected file in one step; it cannot be re-sent twice.
+        $this->actingAs($coordinator)->getJson('/api/v1/dean-approvals?status=returned')->assertJsonPath('data.0.can_resend', true);
+        $this->post("/api/v1/dean-approvals/$first/resend", [], ['Accept' => 'application/json'])->assertUnprocessable()->assertJsonValidationErrors('file');
+        $second = $this->post("/api/v1/dean-approvals/$first/resend", ['file' => UploadedFile::fake()->create('fixed.pdf', 20, 'application/pdf'), 'note' => 'Page 2 fixed'],
+            ['Accept' => 'application/json'])->assertCreated()->json('id');
+        $this->post("/api/v1/dean-approvals/$first/resend", ['file' => UploadedFile::fake()->create('again.pdf', 20, 'application/pdf')], ['Accept' => 'application/json'])->assertStatus(409);
+        $corrected = DB::table('moas')->where('id', $moa)->value('document_id');
+        $this->assertNotSame($original, $corrected);
+        $this->assertTrue(DB::table('moa_document_versions')->where('moa_id', $moa)->where('document_id', $original)->exists()); // kept, not deleted
+
+        // The dean approves with the signed copy: it becomes the agreement's file and the agreement is Active.
+        $this->actingAs($dean)->post("/api/v1/dean-approvals/$second/decide", ['decision' => 'approved',
+            'signed_file' => UploadedFile::fake()->create('signed.pdf', 20, 'application/pdf')], ['Accept' => 'application/json'])->assertOk();
+        $this->assertSame('active', DB::table('moas')->where('id', $moa)->value('status'));
+        $signed = DB::table('dean_approval_files')->where('dean_approval_id', $second)->where('kind', 'signed')->value('document_id');
+        $this->assertSame($signed, DB::table('moas')->where('id', $moa)->value('document_id'));
+        $this->assertTrue(DB::table('moa_document_versions')->where('moa_id', $moa)->where('document_id', $corrected)->exists());
+    }
+
+    public function test_coordinator_sends_a_typed_document_with_its_files(): void
+    {
+        Storage::fake('local');
+        Notification::fake();
+        [, , $coordinator, $dean] = $this->people();
+        $this->actingAs($coordinator)->post('/api/v1/dean-approvals', ['type' => 'document', 'title' => 'Final placement list'], ['Accept' => 'application/json'])
+            ->assertUnprocessable()->assertJsonValidationErrors('supporting'); // files are required
+        $id = $this->post('/api/v1/dean-approvals', ['type' => 'document', 'title' => 'Final placement list',
+            'supporting' => [UploadedFile::fake()->create('list.docx', 10, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')]],
+            ['Accept' => 'application/json'])->assertCreated()->json('id');
+        Notification::assertSentTo($dean, PortalNotification::class);
+        $this->actingAs($dean)->getJson('/api/v1/dean-approvals')->assertJsonPath('data.0.type_label', 'Document')
+            ->assertJsonPath('data.0.title', 'Final placement list')->assertJsonCount(1, 'data.0.files');
+        $this->postJson("/api/v1/dean-approvals/$id/decide", ['decision' => 'returned', 'note' => 'Add the second page'])->assertOk();
+        $again = $this->actingAs($coordinator)->post("/api/v1/dean-approvals/$id/resend", ['file' => UploadedFile::fake()->create('list2.pdf', 10, 'application/pdf')],
+            ['Accept' => 'application/json'])->assertCreated()->json('id');
+        $this->assertSame('Final placement list', DB::table('dean_approvals')->where('id', $again)->value('title'));
     }
 }

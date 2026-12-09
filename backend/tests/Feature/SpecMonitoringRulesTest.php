@@ -145,12 +145,24 @@ class SpecMonitoringRulesTest extends TestCase
     public function test_rule_7_evaluation_pending_after_window_plus_grace_and_cleared_by_submission(): void
     {
         $placement = $this->placement(240);
+        $placement->studentEnrollment->programTerm->academicTerm->update(['ends_on' => '2026-11-20']); // the semester is over by the 23rd
         $this->certify($placement, 120 * 60, '2026-11-02'); // half of 240 h reached on Mon 2 Nov: midterm opens
         $this->assertArrayNotHasKey('evaluation_pending', $this->codes($placement)); // 12 working days so far
         $this->travelTo(CarbonImmutable::parse('2026-11-23 09:00', 'Asia/Manila')); // 15 working days = 10 open + 5 grace
         $this->assertArrayHasKey('evaluation_pending', $this->codes($placement));
         Evaluation::factory()->create(['placement_id' => $placement->id, 'period' => 'midterm', 'status' => 'submitted', 'submitted_at' => now()]);
         $this->assertArrayNotHasKey('evaluation_pending', $this->codes($placement));
+    }
+
+    public function test_rule_7_evaluation_is_not_due_while_the_semester_is_running(): void
+    {
+        $placement = $this->placement(240);
+        $placement->studentEnrollment->programTerm->academicTerm->update(['ends_on' => '2026-12-18']);
+        $this->certify($placement, 240 * 60, '2026-11-02'); // all hours done on Mon 2 Nov: midterm and final open
+        $this->travelTo(CarbonImmutable::parse('2026-12-04 09:00', 'Asia/Manila')); // 24 working days later, semester still running
+        $this->assertArrayNotHasKey('evaluation_pending', $this->codes($placement));
+        $this->travelTo(CarbonImmutable::parse('2026-12-21 09:00', 'Asia/Manila')); // after the semester ended
+        $this->assertArrayHasKey('evaluation_pending', $this->codes($placement));
     }
 
     public function test_configured_holidays_are_not_working_days(): void

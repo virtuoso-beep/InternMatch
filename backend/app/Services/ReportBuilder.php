@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\DB;
 
 class ReportBuilder
 {
-    public const KINDS = ['placement', 'progress', 'hours', 'requirements', 'evaluation', 'recommendation', 'summary'];
+    public const KINDS = ['placement', 'progress', 'hours', 'requirements', 'evaluation', 'recommendation', 'summary', 'terminal'];
 
     /**
      * Synthetic test records (student_enrollments.is_synthetic) are left out unless $includeSynthetic is true.
@@ -100,6 +100,34 @@ class ReportBuilder
                 $columns = ['program', 'term', 'enrollments', 'students_with_current_or_completed_placement', 'approved', 'active', 'completed', 'required_ojt_hours'];
                 $rows[] = [$term->program->code, $term->academicTerm->name, $enrollments->count(), $placements->whereIn('status', [PlacementStatus::Approved, PlacementStatus::Active, PlacementStatus::Completed])->pluck('student_enrollment_id')->unique()->count(), $placements->where('status', PlacementStatus::Approved)->count(), $placements->where('status', PlacementStatus::Active)->count(), $placements->where('status', PlacementStatus::Completed)->count(), $term->program->required_ojt_hours];
                 $owners[] = null;
+                break;
+            case 'terminal':
+                // OJT terminal report: one line per student with where they trained, hours, outcome and the evaluations.
+                $columns = ['student_number', 'student', 'host', 'supervisor', 'starts_on', 'ends_on', 'required_hours', 'certified_hours',
+                    'outcome', 'supervisor_rating_of_5', 'supervisor_signed', 'coordinator_signed', 'company_evaluated_by_intern'];
+                $hours = $term->program->required_ojt_hours;
+                // Programs with rotation areas (Program features) also show how many the intern covered.
+                $areas = ProgramFeatures::for($term)['rotation_areas'];
+                if ($areas !== []) {
+                    $columns[] = 'areas_covered';
+                }
+                foreach ($enrollments as $e) {
+                    $p = $placements->where('student_enrollment_id', $e->id)->last();
+                    $minutes = (int) TimeLog::whereHas('placement', fn ($q) => $q->where('student_enrollment_id', $e->id))->where('status', 'verified')->sum('credited_minutes');
+                    $submitted = $p ? Evaluation::where('placement_id', $p->id)->where('status', 'submitted')->with(['evaluationRubric.criteria', 'scores'])->orderBy('id')->get() : collect();
+                    $final = $submitted->reject(fn ($ev) => EvaluationRubric::isHtePeriod($ev->period))->last();
+                    $percentage = $final ? app(EvaluationScoring::class)->percentage($final) : null;
+                    $rows[] = [$e->student?->student_number, $names[$e->id], $p?->hostEstablishment?->name, $p?->supervisor?->name,
+                        $p?->starts_on?->toDateString(), $p?->ends_on?->toDateString(), $hours, round($minutes / 60, 2),
+                        $p ? $p->status->value : 'not placed', $percentage === null ? null : round($percentage / 100 * 5, 2),
+                        $final ? (isset($final->form_details['supervisor_signed_by']) ? 'yes' : 'no') : null,
+                        $final ? (isset($final->form_details['coordinator_signed_by']) ? 'yes' : 'no') : null,
+                        $p ? ($submitted->contains(fn ($ev) => EvaluationRubric::isHtePeriod($ev->period)) ? 'yes' : 'no') : null];
+                    if ($areas !== []) {
+                        $rows[array_key_last($rows)][] = $p ? count(array_intersect($areas, $p->rotation_areas_done['areas'] ?? [])).' of '.count($areas) : null;
+                    }
+                    $owners[] = $e->id;
+                }
                 break;
             default: abort(422, 'Unsupported report kind.');
         }

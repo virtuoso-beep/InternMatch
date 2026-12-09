@@ -36,6 +36,9 @@ const NotificationList = lazy(() =>
 const ChatSettings = lazy(() =>
   import("@/components/im/ChatWorkspace").then((m) => ({ default: m.ChatSettings })),
 );
+const PlacementListReview = lazy(() =>
+  import("@/components/im/PlacementListReview").then((m) => ({ default: m.PlacementListReview })),
+);
 const MoaWorkspace = lazy(() =>
   import("@/components/im/MoaWorkspace").then((m) => ({ default: m.MoaWorkspace })),
 );
@@ -95,6 +98,8 @@ function AdminSectionBody({ section }: { section: string }) {
       return <Programs />;
     case "moa":
       return <MoaWorkspace />;
+    case "placement-lists":
+      return <PlacementListReview />;
     case "audit":
       return <AuditLog />;
     case "backup":

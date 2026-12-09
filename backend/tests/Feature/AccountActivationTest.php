@@ -84,4 +84,28 @@ class AccountActivationTest extends TestCase
         $this->actingAs(User::factory()->withRole(Role::Admin)->create())->postJson('/api/v1/users/'.$disabled->id.'/activation')->assertUnprocessable();
         $this->assertSame(0, DB::table('account_activations')->where('user_id', $outsider->id)->count());
     }
+
+    public function test_ticked_students_get_links_and_the_rest_are_skipped_with_a_reason(): void
+    {
+        $coordinator = User::factory()->withRole(Role::Coordinator)->create();
+        $mine = StudentEnrollment::factory()->count(2)->create();
+        $coordinator->programs()->attach($mine->pluck('programTerm.program_id')->unique()->all());
+        $mine->each(fn ($e) => $e->student->user->forceFill(['status' => AccountStatus::Pending])->save());
+        $active = StudentEnrollment::factory()->create();
+        $coordinator->programs()->attach($active->programTerm->program_id);
+        $active->student->user->forceFill(['status' => AccountStatus::Active])->save();
+        $outsider = StudentEnrollment::factory()->create()->student->user;
+        $outsider->forceFill(['status' => AccountStatus::Pending])->save();
+        Notification::fake();
+
+        $ids = [...$mine->pluck('student.user_id')->all(), $active->student->user_id, $outsider->id];
+        $response = $this->actingAs($coordinator)->postJson('/api/v1/users/activation', ['user_ids' => $ids])->assertStatus(202)
+            ->assertJsonPath('data.sent', 2)->assertJsonCount(2, 'data.skipped');
+        $reasons = collect($response->json('data.skipped'))->pluck('reason')->sort()->values()->all();
+        $this->assertSame(['already activated', 'not in your programs'], $reasons);
+        $mine->each(fn ($e) => Notification::assertSentTo($e->student->user, AccountActivationLink::class));
+        Notification::assertNotSentTo($outsider, AccountActivationLink::class);
+        $this->assertSame(0, DB::table('account_activations')->where('user_id', $outsider->id)->count());
+        $this->actingAs(User::factory()->withRole(Role::Student)->create())->postJson('/api/v1/users/activation', ['user_ids' => $ids])->assertForbidden();
+    }
 }
