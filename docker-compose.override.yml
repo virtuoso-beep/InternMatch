@@ -13,6 +13,9 @@ services:
   backend:
     environment:
       ML_ALLOW_SYNTHETIC_MODEL: "1"
+      # Sign-in from other devices on the same Wi-Fi/LAN (http://<this PC's IP>:8080).
+      # Private network ranges only; production does not load this file.
+      SANCTUM_STATEFUL_DOMAINS: "localhost:8080,127.0.0.1:8080,192.168.*:8080,10.*:8080,172.*:8080"
   mailpit:
     image: axllent/mailpit:v1.21.8
     restart: unless-stopped
