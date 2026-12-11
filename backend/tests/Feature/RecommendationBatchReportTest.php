@@ -5,8 +5,8 @@ namespace Tests\Feature;
 use App\Enums\Role;
 use App\Models\Program;
 use App\Models\User;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class RecommendationBatchReportTest extends TestCase

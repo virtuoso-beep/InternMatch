@@ -71,14 +71,25 @@ class RecommendationLearning
     /** Training rows from real judgments (suitable / not suitable only). */
     public function realRows(): array
     {
-        return $this->realJudgments()->whereIn('judgment', ['suitable', 'unsuitable'])->map(function ($j) {
-            $snapshot = json_decode((string) $j->snapshot, true) ?: [];
+        return $this->realJudgments()->whereIn('judgment', ['suitable', 'unsuitable'])
+            ->reject(fn ($j) => in_array(strtoupper($j->program), self::rotationPrograms(), true))->map(function ($j) {
+                $snapshot = json_decode((string) $j->snapshot, true) ?: [];
 
-            return ['student' => 'S'.$j->student_id, 'program' => $j->program, 'similarity' => (float) $j->similarity_score,
-                'distance_km' => $j->distance_km === null ? null : (float) $j->distance_km,
-                'keyword_overlap' => $this->keywordOverlap($snapshot['competencies'] ?? []),
-                'label' => $j->judgment === 'suitable' ? 1 : 0, 'synthetic' => false];
-        })->values()->all();
+                return ['student' => 'S'.$j->student_id, 'program' => $j->program, 'similarity' => (float) $j->similarity_score,
+                    'distance_km' => $j->distance_km === null ? null : (float) $j->distance_km,
+                    'keyword_overlap' => $this->keywordOverlap($snapshot['competencies'] ?? []),
+                    'label' => $j->judgment === 'suitable' ? 1 : 0, 'synthetic' => false];
+            })->values()->all();
+    }
+
+    /**
+     * Rotation programs (config internmatch.rotation.programs, BSCRIM) are placed by the weekly station rotation, not
+     * by ranking. Their labels turn on rules the model cannot see (e.g. the sex-appropriate jail facility), so they
+     * are kept on record but left out of training; including them shifted the shared cut-off and lowered BSA F1.
+     */
+    public static function rotationPrograms(): array
+    {
+        return array_map('strtoupper', config('internmatch.rotation.programs', []));
     }
 
     /** Share of the opportunity's required competencies that the student lists (spec §9 baseline). */
@@ -117,7 +128,7 @@ class RecommendationLearning
     private function scoredTestLabels(?int $perProgram): array
     {
         $labels = DB::table('coordinator_labels as l')->join('programs as p', 'p.id', '=', 'l.program_id')
-            ->where('l.is_synthetic', true)->whereNotNull('l.suitable')->orderBy('l.id')
+            ->where('l.is_synthetic', true)->whereNotNull('l.suitable')->whereNotIn('p.code', self::rotationPrograms())->orderBy('l.id')
             ->get(['l.id', 'l.student_id', 'l.opportunity_id', 'l.suitable', 'p.code as program']);
         $labelled = $labels->count();
         $embeddings = app(SemanticEmbeddings::class);

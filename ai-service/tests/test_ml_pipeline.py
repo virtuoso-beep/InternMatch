@@ -83,6 +83,15 @@ def test_a_model_better_than_similarity_alone_is_installed_and_used(model_dir):
     assert [row["id"] for row in body["data"]] == [1, 2]  # same fit, the nearer one ranks first
 
 
+def test_a_program_the_model_was_not_trained_on_keeps_similarity_order(model_dir):
+    report = client.post("/ml/train", json={"rows": make_rows(students=24)}).json()
+    assert report["result"] == "updated", report
+    assert client.post("/recommendations/ml", json=payload("BSA")).json()["ranking_method"] == "logistic_regression"
+    body = client.post("/recommendations/ml", json=payload("BSCRIM")).json()
+    assert body["ranking_method"] == "cosine_fallback_untrained_program"
+    assert "ml_score" not in body["data"][0]
+
+
 def test_a_model_no_better_than_similarity_alone_is_refused(model_dir):
     rows = make_rows(students=24, rule=lambda s, d: s > 0.5)  # distance adds nothing
     report = client.post("/ml/train", json={"rows": rows}).json()
