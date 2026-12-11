@@ -54,13 +54,15 @@ export const ROLES: Record<RoleKey, RoleConfig> = {
       {
         group: "Placement",
         items: [
+          // Work order: who the students are, where they can go, then matching and approvals.
+          { label: "Student Profiles", section: "students" },
+          { label: "Host Establishments", section: "hosts" },
+          { label: "Agreements (MOA)", section: "moa" },
+          { label: "Opportunities", section: "opportunities" },
           { label: "Recommendations", section: "recommendations" },
           { label: "Pending Approvals", section: "approvals" },
           { label: "Dean Approvals", section: "dean-approvals" },
-          { label: "Student Profiles", section: "students" },
-          { label: "Host Establishments", section: "hosts" },
-          { label: "Memorandum of Agreement", section: "moa" },
-          { label: "Opportunities", section: "opportunities" },
+          { label: "Final Placement List", section: "placement-list" },
         ],
       },
       {
@@ -103,7 +105,7 @@ export const ROLES: Record<RoleKey, RoleConfig> = {
         items: [
           { label: "Company Profile", section: "company" },
           { label: "Internship Opportunities", section: "opportunities" },
-          { label: "Memorandum of Agreement", section: "moa" },
+          { label: "Agreements (MOA)", section: "moa" },
         ],
       },
     ],
@@ -121,6 +123,7 @@ export const ROLES: Record<RoleKey, RoleConfig> = {
         items: [
           { label: "Executive Dashboard", section: "" },
           { label: "Approvals", section: "approvals" },
+          { label: "Final Placement Lists", section: "placement-lists" },
         ],
       },
       {
@@ -165,7 +168,8 @@ export const ROLES: Record<RoleKey, RoleConfig> = {
         items: [
           { label: "Host Establishments", section: "hosts" },
           { label: "Opportunities", section: "opportunities" },
-          { label: "Memorandum of Agreement", section: "moa" },
+          { label: "Agreements (MOA)", section: "moa" },
+          { label: "Final Placement Lists", section: "placement-lists" },
         ],
       },
       {

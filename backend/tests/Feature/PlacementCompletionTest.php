@@ -82,6 +82,18 @@ class PlacementCompletionTest extends TestCase
         $this->actingAs($student)->postJson("/api/v1/placements/{$placement->id}/time-logs", ['time_in' => '2026-09-21T08:00:00+08:00', 'time_out' => '2026-09-21T08:59:00+08:00', 'break_minutes' => 0])->assertCreated();
     }
 
+    public function test_start_deployment_waits_for_the_health_checks_the_program_requires(): void
+    {
+        [$placement, , , $coordinator] = $this->deployment();
+        $placement->update(['status' => 'approved', 'starts_on' => '2026-09-20']);
+        $this->travelTo(now()->setDate(2026, 9, 21)->setTime(9, 0));
+        $placement->studentEnrollment->programTerm->forceFill(['program_features' => ['clearances' => ['medical']]])->save();
+        $this->actingAs($coordinator)->postJson("/api/v1/placements/{$placement->id}/start")->assertUnprocessable()
+            ->assertJsonPath('message', 'The deployment cannot start until these are marked Cleared in Student profiles: Medical exam.');
+        $this->postJson("/api/v1/coordinator-students/{$placement->student_enrollment_id}/clearances", ['kind' => 'medical', 'status' => 'cleared'])->assertOk();
+        $this->postJson("/api/v1/placements/{$placement->id}/start")->assertOk()->assertJsonPath('data.status', 'active');
+    }
+
     public function test_deployment_cannot_end_below_the_programs_required_hours(): void
     {
         [$placement, $supervisor, $student, $coordinator] = $this->deployment(400);

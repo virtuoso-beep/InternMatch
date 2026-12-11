@@ -14,6 +14,7 @@ use App\Services\Endorsements;
 use App\Services\GenerateRecommendations;
 use App\Services\Haversine;
 use App\Services\OpportunityEligibility;
+use App\Services\ProgramFeatures;
 use App\Services\RecommendationFreshness;
 use App\Services\StudentAccess;
 use App\Support\AcademicCalendar;
@@ -53,6 +54,11 @@ class StudentPortalController extends Controller
             $enrollment->setAttribute('endorsement', $letter ? ['received_on' => $letter->received_on?->toDateString(), 'company' => $letter->hostEstablishment?->name] : null);
             $enrollment->setAttribute('moved_to_term', $enrollment->moved_to_enrollment_id ? $labels($enrollment->moved_to_enrollment_id) : null);
             $enrollment->setAttribute('moved_from_term', $enrollment->moved_from_enrollment_id ? $labels($enrollment->moved_from_enrollment_id) : null);
+            // Health checks this program requires before deployment: only Cleared or Pending is kept.
+            $features = ProgramFeatures::for($enrollment->programTerm);
+            $enrollment->setAttribute('clearance_list', collect($features['clearances'])->map(fn ($kind) => ['kind' => $kind, 'label' => ProgramFeatures::CLEARANCES[$kind],
+                'status' => $enrollment->clearances[$kind]['status'] ?? 'pending', 'by' => $enrollment->clearances[$kind]['by'] ?? null, 'at' => $enrollment->clearances[$kind]['at'] ?? null])->values());
+            $enrollment->setAttribute('rotation_areas', $features['rotation_areas']);
             foreach ($enrollment->placements as $placement) {
                 $minutes = $placement->certified_minutes ?? (int) DB::table('time_logs')->where('placement_id', $placement->id)->where('status', 'verified')->sum('credited_minutes');
                 $evaluations = DB::table('evaluations')->where('placement_id', $placement->id)->where('status', 'submitted')->pluck('period');

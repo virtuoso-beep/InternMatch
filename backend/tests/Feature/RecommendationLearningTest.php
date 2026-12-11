@@ -7,6 +7,7 @@ use App\Models\Competency;
 use App\Models\Moa;
 use App\Models\Opportunity;
 use App\Models\Program;
+use App\Models\ProgramTerm;
 use App\Models\StudentCompetency;
 use App\Models\StudentEnrollment;
 use App\Models\User;
@@ -206,6 +207,24 @@ class RecommendationLearningTest extends TestCase
         $this->assertSame(0.5, $row['keyword_overlap']);
         $this->assertEqualsWithDelta(1.0, $row['similarity'], 1e-12);
         $this->assertEqualsWithDelta(0.0, $row['distance_km'], 1e-9);
+    }
+
+    public function test_rotation_program_labels_are_kept_but_left_out_of_training(): void
+    {
+        config(['internmatch.rotation.programs' => ['BSCRIM']]);
+        $crim = Program::where('code', 'BSCRIM')->first() ?? Program::factory()->create(['code' => 'BSCRIM']);
+        $rotation = StudentEnrollment::factory()->create(['is_synthetic' => true, 'program_term_id' => ProgramTerm::factory()->create(['program_id' => $crim->id])->id]);
+        $ranked = StudentEnrollment::factory()->create(['is_synthetic' => true]);
+        foreach ([$rotation, $ranked] as $enrollment) {
+            $this->scorableStudent($enrollment);
+        }
+        $opportunity = $this->scorableOpportunity([1, 0], self::STUDENT_AT);
+        DB::table('coordinator_labels')->insert([$this->syntheticLabel($rotation, $opportunity, false, 'ROT-1'), $this->syntheticLabel($ranked, $opportunity, true, 'RANK-1')]);
+
+        $rows = app(RecommendationLearning::class)->testRows();
+        $this->assertCount(1, $rows);
+        $this->assertSame('T'.$ranked->student_id, $rows[0]['student']);
+        $this->assertDatabaseHas('coordinator_labels', ['source_id' => 'ROT-1']);
     }
 
     public function test_cosine_matches_the_ai_service(): void

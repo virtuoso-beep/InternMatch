@@ -12,6 +12,7 @@ use App\Notifications\PortalNotification;
 use App\Services\Audit;
 use App\Services\EvaluationScoring;
 use App\Services\PlacementAccess;
+use App\Services\Signatures;
 use Dompdf\Dompdf;
 use Dompdf\Options;
 use Illuminate\Http\Request;
@@ -106,14 +107,46 @@ class EvaluationController extends Controller
             if ($data['status'] === 'submitted' && count($data['scores']) !== $criteria->count()) {
                 throw ValidationException::withMessages(['scores' => 'Score every rubric criterion before submitting.']);
             }
-            $evaluation->fill(['status' => $data['status'], 'comments' => $data['comments'] ?? null, 'form_details' => $data['details'], 'submitted_at' => $data['status'] === 'submitted' ? now() : null])->save();
+            $details = $data['details'] ?? [];
+            $before = $evaluation->form_details ?? [];
+            // Signatures are never taken from the request: they come from the signer's saved signature.
+            foreach (self::SIGNATURE_KEYS as $key) {
+                unset($details[$key]);
+                if (isset($before[$key])) {
+                    $details[$key] = $before[$key];
+                }
+            }
+            // A correction note stays while the form is a draft and goes away once it is submitted again.
+            if ($data['status'] === 'submitted') {
+                unset($details['returned_reason'], $details['returned_by'], $details['returned_at']);
+            }
+            // The HTE supervisor's saved signature goes on F-13050-010 when they submit it.
+            $saved = ! $hte && $data['status'] === 'submitted' && $request->user()->role === Role::Supervisor
+                ? Signatures::current($request->user()) : null;
+            if ($saved) {
+                $details['supervisor_signature_id'] = $saved->id;
+                $details['supervisor_signed_by'] = $request->user()->name;
+                $details['supervisor_signed_at'] = now()->toIso8601String();
+            }
+            $evaluation->fill(['status' => $data['status'], 'comments' => $data['comments'] ?? null, 'form_details' => $details === [] ? null : $details, 'submitted_at' => $data['status'] === 'submitted' ? now() : null])->save();
             $evaluation->scores()->delete();
             foreach ($data['scores'] as $score) {
                 $evaluation->scores()->create(['evaluation_rubric_id' => $evaluation->evaluation_rubric_id, 'evaluation_criterion_id' => $score['criterion_id'], 'score' => $score['score'], 'comments' => $score['comments'] ?? null]);
             }
             Audit::record($request->user(), 'evaluation.saved', $evaluation, ['status' => $data['status'], 'rubric_id' => $evaluation->evaluation_rubric_id], $record->studentEnrollment->programTerm->program_id);
             if ($data['status'] === 'submitted' && ! $hte) {
-                $record->studentEnrollment->student->user->notify(new PortalNotification('Supervisor evaluation submitted', 'Your '.$data['period'].' evaluation has been submitted.'));
+                $record->studentEnrollment->student->user?->notify(new PortalNotification('Supervisor evaluation submitted', 'Your '.$data['period'].' evaluation has been submitted.'));
+            }
+            if ($data['status'] === 'submitted') {
+                // The submitted form goes to the program's practicum coordinators for review and countersigning.
+                $student = $record->studentEnrollment->student->user?->name ?? 'an intern';
+                foreach ($record->studentEnrollment->programTerm->program->coordinators()->where('users.status', 'active')->get() as $coordinator) {
+                    $coordinator->notify(new PortalNotification(
+                        $hte ? 'Company evaluation submitted' : 'Intern evaluation submitted',
+                        $request->user()->name.' submitted the '.($hte ? 'company evaluation (F-13050-026)' : $data['period'].' evaluation (F-13050-010)').' for '.$student.'.',
+                        ['placement_id' => $record->id, 'evaluation_id' => $evaluation->id],
+                    ));
+                }
             }
 
             return $evaluation->load(['scores', 'evaluationRubric.criteria']);
@@ -122,6 +155,79 @@ class EvaluationController extends Controller
 
         return response()->json(['data' => $evaluation]);
     }
+
+    /**
+     * The UM OJT Coordinator countersigns a submitted F-13050-010 with their saved signature.
+     * Signing again (after replacing the saved signature) puts the new one on the form.
+     */
+    public function sign(Request $request, int $placement, int $evaluation)
+    {
+        $role = $request->user()->role;
+        abort_unless(in_array($role, [Role::Coordinator, Role::Supervisor], true), 403, 'Only the HTE supervisor and the practicum coordinator sign the evaluation.');
+        $record = PlacementAccess::query($request->user())->findOrFail($placement);
+        $item = $record->evaluations()->with('evaluationRubric')->findOrFail($evaluation);
+        abort_unless($item->status->value === 'submitted', 422, 'Only a submitted evaluation can be signed.');
+        abort_unless($item->evaluationRubric->code === EvaluationRubric::STUDENT_FORM, 422, 'Only the Individual Practicum Evaluation (F-13050-010) has a coordinator signature line.');
+        // A supervisor signs only the evaluation they wrote themselves.
+        abort_if($role === Role::Supervisor && $item->evaluator_id !== $request->user()->id, 403, 'You can only sign an evaluation you filled in.');
+        $saved = Signatures::current($request->user());
+        abort_unless($saved, 422, 'Save your signature first in My profile, then sign.');
+        $who = $role === Role::Supervisor ? 'supervisor' : 'coordinator';
+        $details = $item->form_details ?? [];
+        $details[$who.'_signature_id'] = $saved->id;
+        $details[$who.'_signed_by'] = $request->user()->name;
+        $details[$who.'_signed_at'] = now()->toIso8601String();
+        $item->forceFill(['form_details' => $details])->save();
+        Audit::record($request->user(), $who === 'supervisor' ? 'evaluation.signed' : 'evaluation.countersigned', $item, ['period' => $item->period, 'signature_version' => $saved->id], $record->studentEnrollment->programTerm->program_id);
+
+        return response()->json(['data' => ['signed_as' => $who, 'signed_by' => $details[$who.'_signed_by'], 'signed_at' => $details[$who.'_signed_at']]]);
+    }
+
+    /**
+     * Opens a submitted evaluation for changes again.
+     * The person who filled it in can do this until the coordinator countersigns it.
+     * The practicum coordinator can return it for correction, with a reason, at any time before the internship is Completed.
+     * Signatures are removed, because the signed content will change; it is signed again after it is submitted.
+     */
+    public function reopen(Request $request, int $placement, int $evaluation)
+    {
+        $user = $request->user();
+        $record = PlacementAccess::query($user)->findOrFail($placement);
+        $item = $record->evaluations()->with('evaluationRubric')->findOrFail($evaluation);
+        abort_if($item->period === EvaluationRubric::HTE_COORDINATOR_PERIOD, 404);
+        abort_unless($item->status->value === 'submitted', 422, 'Only a submitted evaluation can be opened for changes.');
+        abort_if($record->status === PlacementStatus::Completed, 422, 'The internship is already Completed, so its evaluations are final.');
+        $details = $item->form_details ?? [];
+        if ($user->role === Role::Coordinator) {
+            $reason = trim((string) $request->validate(['reason' => ['required', 'string', 'min:3', 'max:1000']])['reason']);
+            $details['returned_reason'] = $reason;
+            $details['returned_by'] = $user->name;
+            $details['returned_at'] = now()->toIso8601String();
+        } else {
+            abort_unless($item->evaluator_id === $user->id, 403, 'Only the person who filled in this evaluation can edit it.');
+            $hte = $item->evaluationRubric?->code === EvaluationRubric::HTE_FORM;
+            Gate::authorize($hte ? 'evaluateHost' : 'create', [Evaluation::class, $record]);
+            abort_if(! empty($details['coordinator_signed_by']), 422, 'The coordinator has already countersigned this evaluation. Ask the coordinator to return it for correction.');
+        }
+        foreach (['supervisor_signature_id', 'supervisor_signed_by', 'supervisor_signed_at', 'coordinator_signature_id', 'coordinator_signed_by', 'coordinator_signed_at', 'supervisor_signature', 'coordinator_signature'] as $key) {
+            unset($details[$key]);
+        }
+        $item->forceFill(['status' => 'draft', 'submitted_at' => null, 'form_details' => $details === [] ? null : $details])->save();
+        $program = $record->studentEnrollment->programTerm->program_id;
+        if ($user->role === Role::Coordinator) {
+            Audit::record($user, 'evaluation.returned', $item, ['period' => $item->period, 'reason' => $details['returned_reason']], $program);
+            $item->evaluator?->notify(new PortalNotification('Evaluation returned for correction', 'The practicum coordinator returned the '.($item->period === EvaluationRubric::HTE_PERIOD ? 'company evaluation' : $item->period.' evaluation').': '.$details['returned_reason'], ['placement_id' => $record->id, 'evaluation_id' => $item->id]));
+        } else {
+            Audit::record($user, 'evaluation.reopened', $item, ['period' => $item->period], $program);
+        }
+
+        return response()->json(['data' => ['status' => 'draft']]);
+    }
+
+    /** Form keys that only the server writes. */
+    private const SIGNATURE_KEYS = ['supervisor_signature_id', 'supervisor_signed_by', 'supervisor_signed_at',
+        'coordinator_signature_id', 'coordinator_signed_by', 'coordinator_signed_at', 'supervisor_signature', 'coordinator_signature',
+        'returned_reason', 'returned_by', 'returned_at'];
 
     /**
      * The evaluation as the printed UM form (F-13050-010 or F-13050-026), as a PDF. Same access as viewing it.
@@ -137,8 +243,12 @@ class EvaluationController extends Controller
         $hte = $item->evaluationRubric->code === EvaluationRubric::HTE_FORM;
         abort_unless($hte || $item->evaluationRubric->code === EvaluationRubric::STUDENT_FORM, 422, 'Only the official UM forms can be exported as the printed form.');
         $context = $this->context($record);
+        $details = self::details($item, $context);
+        // The saved signatures are read only here, to draw them on the generated form.
+        $details['supervisor_signature'] = Signatures::dataUrl($details['supervisor_signature_id'] ?? null);
+        $details['coordinator_signature'] = Signatures::dataUrl($details['coordinator_signature_id'] ?? null);
         $html = view('evaluations.form', [
-            'hte' => $hte, 'item' => $item, 'context' => $context, 'details' => self::details($item, $context),
+            'hte' => $hte, 'item' => $item, 'context' => $context, 'details' => $details,
             'scores' => $item->scores->keyBy('evaluation_criterion_id')->map(fn ($score) => (float) $score->score),
             'seal' => 'data:image/png;base64,'.base64_encode((string) file_get_contents(public_path('admin-ui/images/brand/umtc-seal-128.png'))),
             'synthetic' => (bool) $item->is_synthetic,

@@ -147,6 +147,10 @@ def recommendations_ml(data: MLRankingInput):
 
     if model is None or scaler is None or not ranked:
         return cosine_order("cosine_fallback")
+    # The model was validated only on the programs it was trained on; any other program (all one-hot columns zero)
+    # was never evaluated, so it keeps similarity order until its own labels are trained in.
+    if data.program not in card.get("programs", []):
+        return cosine_order("cosine_fallback_untrained_program")
     try:
         x = learning.features(ranked, card.get("programs", []), float(card.get("distance_fill", 0.0)))
         probs = model.predict_proba(scaler.transform(x))[:, 1]

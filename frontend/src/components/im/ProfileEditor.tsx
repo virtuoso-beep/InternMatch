@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button, Card, CardTitle, ConfirmDialog, Modal, PageHeader } from "@/components/im/ui";
+import { MySignature } from "./MySignature";
+import { Certificates, type Certificate } from "./Certificates";
 import { displayPhone } from "@/lib/phone";
 import { PhoneInput, type PhoneStatus } from "./PhoneInput";
 import { api, mutate, upload } from "@/lib/api";
@@ -30,6 +32,8 @@ type Profile = {
   notify_email: boolean;
   notify_digest: boolean;
   student_number: string | null;
+  /** Students only: the certificates they hold. */
+  certificates?: Certificate[];
   enrollments: Array<{
     id: number;
     program: string;
@@ -312,161 +316,179 @@ export function ProfileEditor({ role }: { role: RoleKey }) {
           {message}
         </p>
       )}
-      <form
-        className="grid grid-cols-1 gap-5 lg:grid-cols-3"
-        onSubmit={async (event) => {
-          event.preventDefault();
-          if (saving || locating || photoBusy || !dirty) return;
-          if ((form.latitude === "") !== (form.longitude === "")) {
-            setError("Provide both coordinates, or clear both together.");
-            return;
-          }
-          if (numberChanged && phone.blocking) {
-            setError("Check the contact number first: the message under it says what to fix.");
-            return;
-          }
-          if (numberChanged && profile.contact_number && phone.number !== profile.contact_number) {
-            setConfirmNumber(true);
-            return;
-          }
-          await save();
-        }}
-      >
-        {/* ── Left column: Account details ── */}
-        <Card className="lg:col-span-2">
-          <CardTitle>Account details</CardTitle>
-          <fieldset disabled={saving} className="mt-4 grid gap-5 sm:grid-cols-2">
-            {field("name", "Full name")}
-            {readOnlyField("Email", profile.email || "Not provided")}
-            {field("contact_number", "Contact number")}
-            {role === "student" && programAndYear
-              ? readOnlyField("Program & year", programAndYear)
-              : null}
-            {(role === "coordinator" || role === "supervisor") &&
-              field("address", "Unit / organization")}
-            {role === "student" && field("address", "Location")}
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-3">
+        <div className="space-y-5 lg:col-span-2">
+          <form
+            onSubmit={async (event) => {
+              event.preventDefault();
+              if (saving || locating || photoBusy || !dirty) return;
+              if ((form.latitude === "") !== (form.longitude === "")) {
+                setError("Provide both coordinates, or clear both together.");
+                return;
+              }
+              if (numberChanged && phone.blocking) {
+                setError("Check the contact number first: the message under it says what to fix.");
+                return;
+              }
+              if (
+                numberChanged &&
+                profile.contact_number &&
+                phone.number !== profile.contact_number
+              ) {
+                setConfirmNumber(true);
+                return;
+              }
+              await save();
+            }}
+          >
+            {/* ── Left column: Account details ── */}
+            <Card>
+              <CardTitle>Account details</CardTitle>
+              <fieldset disabled={saving} className="mt-4 grid gap-5 sm:grid-cols-2">
+                {field("name", "Full name")}
+                {readOnlyField("Email", profile.email || "Not provided")}
+                {field("contact_number", "Contact number")}
+                {role === "student" && programAndYear
+                  ? readOnlyField("Program & year", programAndYear)
+                  : null}
+                {(role === "coordinator" || role === "supervisor") &&
+                  field("address", "Unit / organization")}
+                {role === "student" && field("address", "Location")}
 
-            {role === "student" && (
-              <LocationPreferences
-                form={form}
-                options={profile.location_options ?? []}
-                hasHome={!!form.latitude && !!form.longitude}
-                onDistance={(km) => set("preferred_distance_km", km)}
-                onCities={(cities) => set("preferred_cities", cities)}
-              />
-            )}
+                {role === "student" && (
+                  <LocationPreferences
+                    form={form}
+                    options={profile.location_options ?? []}
+                    hasHome={!!form.latitude && !!form.longitude}
+                    onDistance={(km) => set("preferred_distance_km", km)}
+                    onCities={(cities) => set("preferred_cities", cities)}
+                  />
+                )}
 
-            <label className="block sm:col-span-2">
-              <span className={labelClass}>About</span>
-              <textarea
-                aria-label="About"
-                className={inputClass}
-                rows={4}
-                maxLength={2000}
-                value={form.bio}
-                onChange={(event) => set("bio", event.target.value)}
-              />
-            </label>
+                <label className="block sm:col-span-2">
+                  <span className={labelClass}>About</span>
+                  <textarea
+                    aria-label="About"
+                    className={inputClass}
+                    rows={4}
+                    maxLength={2000}
+                    value={form.bio}
+                    onChange={(event) => set("bio", event.target.value)}
+                  />
+                </label>
 
-            {role === "student" && (
-              <label className="block sm:col-span-2">
-                <span className={labelClass}>Knowledge / areas of expertise</span>
-                <textarea
-                  aria-label="Knowledge / areas of expertise"
-                  className={inputClass}
-                  rows={3}
-                  maxLength={2000}
-                  value={form.knowledge_areas}
-                  onChange={(event) => set("knowledge_areas", event.target.value)}
-                />
-              </label>
-            )}
+                {role === "student" && (
+                  <label className="block sm:col-span-2">
+                    <span className={labelClass}>Knowledge / areas of expertise</span>
+                    <textarea
+                      aria-label="Knowledge / areas of expertise"
+                      className={inputClass}
+                      rows={3}
+                      maxLength={2000}
+                      value={form.knowledge_areas}
+                      onChange={(event) => set("knowledge_areas", event.target.value)}
+                    />
+                  </label>
+                )}
 
-            {/* Coordinates – collapsed under a summary for cleaner look */}
-            <details className="sm:col-span-2">
-              <summary className="cursor-pointer text-sm font-medium text-brand hover:underline">
-                Location coordinates (optional)
-              </summary>
-              <div className="mt-3 grid gap-4 sm:grid-cols-2">
-                {field("latitude", "Latitude")}
-                {field("longitude", "Longitude")}
-              </div>
-              <div className="mt-3 flex flex-wrap gap-3">
-                <Button
-                  variant="outline"
-                  disabled={locating}
-                  onClick={() => {
-                    if (!navigator.geolocation) {
-                      setError(
-                        "This browser does not support location. Enter both coordinates manually.",
-                      );
-                      return;
-                    }
-                    setLocating(true);
-                    setError(null);
-                    navigator.geolocation.getCurrentPosition(
-                      (position) => {
+                {/* Coordinates – collapsed under a summary for cleaner look */}
+                <details className="sm:col-span-2">
+                  <summary className="cursor-pointer text-sm font-medium text-brand hover:underline">
+                    Location coordinates (optional)
+                  </summary>
+                  <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                    {field("latitude", "Latitude")}
+                    {field("longitude", "Longitude")}
+                  </div>
+                  <div className="mt-3 flex flex-wrap gap-3">
+                    <Button
+                      variant="outline"
+                      disabled={locating}
+                      onClick={() => {
+                        if (!navigator.geolocation) {
+                          setError(
+                            "This browser does not support location. Enter both coordinates manually.",
+                          );
+                          return;
+                        }
+                        setLocating(true);
+                        setError(null);
+                        navigator.geolocation.getCurrentPosition(
+                          (position) => {
+                            setForm(
+                              (current) =>
+                                current && {
+                                  ...current,
+                                  latitude: position.coords.latitude.toFixed(7),
+                                  longitude: position.coords.longitude.toFixed(7),
+                                },
+                            );
+                            setMessage("Location filled in. Review it, then save your changes.");
+                            setLocating(false);
+                          },
+                          () => {
+                            setError(
+                              "Location was unavailable or permission was denied. You can enter both coordinates manually.",
+                            );
+                            setLocating(false);
+                          },
+                          { timeout: 10000, maximumAge: 0 },
+                        );
+                      }}
+                    >
+                      {locating ? "Locating…" : "Use my current location"}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      disabled={!form.latitude && !form.longitude}
+                      onClick={() => {
                         setForm(
-                          (current) =>
-                            current && {
-                              ...current,
-                              latitude: position.coords.latitude.toFixed(7),
-                              longitude: position.coords.longitude.toFixed(7),
-                            },
+                          (current) => current && { ...current, latitude: "", longitude: "" },
                         );
-                        setMessage("Location filled in. Review it, then save your changes.");
-                        setLocating(false);
-                      },
-                      () => {
-                        setError(
-                          "Location was unavailable or permission was denied. You can enter both coordinates manually.",
-                        );
-                        setLocating(false);
-                      },
-                      { timeout: 10000, maximumAge: 0 },
-                    );
-                  }}
+                        setMessage(null);
+                      }}
+                    >
+                      Clear coordinates
+                    </Button>
+                  </div>
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    Coordinates support straight-line distance calculations, not continuous
+                    tracking.
+                  </p>
+                </details>
+              </fieldset>
+              <div className="mt-5 flex gap-3 border-t border-border pt-5">
+                <button
+                  type="submit"
+                  disabled={!dirty || saving || locating || photoBusy}
+                  className="rounded-lg bg-brand px-5 py-2.5 text-sm font-semibold text-brand-foreground shadow-sm transition-opacity disabled:opacity-50"
                 >
-                  {locating ? "Locating…" : "Use my current location"}
-                </Button>
-                <Button
-                  variant="outline"
-                  disabled={!form.latitude && !form.longitude}
+                  {saving ? "Saving…" : "Save changes"}
+                </button>
+                <button
+                  type="button"
+                  disabled={!dirty || saving || locating || photoBusy}
+                  className="rounded-lg border border-border px-5 py-2.5 text-sm font-medium transition-opacity disabled:opacity-50"
                   onClick={() => {
-                    setForm((current) => current && { ...current, latitude: "", longitude: "" });
+                    setForm(toForm(profile));
+                    setError(null);
                     setMessage(null);
                   }}
                 >
-                  Clear coordinates
-                </Button>
+                  Cancel
+                </button>
               </div>
-              <p className="mt-2 text-xs text-muted-foreground">
-                Coordinates support straight-line distance calculations, not continuous tracking.
-              </p>
-            </details>
-          </fieldset>
-          <div className="mt-5 flex gap-3 border-t border-border pt-5">
-            <button
-              type="submit"
-              disabled={!dirty || saving || locating || photoBusy}
-              className="rounded-lg bg-brand px-5 py-2.5 text-sm font-semibold text-brand-foreground shadow-sm transition-opacity disabled:opacity-50"
-            >
-              {saving ? "Saving…" : "Save changes"}
-            </button>
-            <button
-              type="button"
-              disabled={!dirty || saving || locating || photoBusy}
-              className="rounded-lg border border-border px-5 py-2.5 text-sm font-medium transition-opacity disabled:opacity-50"
-              onClick={() => {
-                setForm(toForm(profile));
-                setError(null);
-                setMessage(null);
-              }}
-            >
-              Cancel
-            </button>
-          </div>
-        </Card>
+            </Card>
+          </form>
+          {/* Documents for this role: the student's certificates; the signer's saved signature. */}
+          {role === "student" && profile && (
+            <Certificates
+              certificates={profile.certificates ?? []}
+              onChanged={(change) => setProfile((current) => current && { ...current, ...change })}
+            />
+          )}
+          <MySignature role={role} name={session.name} />
+        </div>
 
         {/* ── Right column: Photo, Role, Notifications ── */}
         <div className="space-y-5">
@@ -663,7 +685,7 @@ export function ProfileEditor({ role }: { role: RoleKey }) {
             </p>
           </Card>
         </div>
-      </form>
+      </div>
       <ConfirmDialog
         open={confirmNumber}
         tone="primary"

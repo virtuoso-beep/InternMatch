@@ -194,11 +194,30 @@ class EndorsementTest extends TestCase
         DB::table('host_program_capacity')->insert(['host_establishment_id' => $test->id, 'program_id' => $this->term->program_id, 'academic_term_id' => $this->term->academic_term_id, 'capacity' => 1]);
         $this->actingAs($this->coordinator)->getJson("/api/v1/hosts/{$test->id}/endorsement-options")
             ->assertUnprocessable()->assertJsonPath('message', 'This company is test data. Turn the Test data switch on to practise endorsement letters with it.');
-        // With the Test data switch on, a test company can be practised with; it offers test terms only.
+        // With the Test data switch on, a test company can be practised with.
         $this->getJson("/api/v1/hosts/{$test->id}/endorsement-options?include_synthetic=1")->assertOk();
         // A record that does not exist never shows "No query results for model [...]".
         $this->deleteJson('/api/v1/endorsements/999999')->assertNotFound()
             ->assertJsonPath('message', 'This record was not found. It may have been removed, or it is not available to you.');
+    }
+
+    public function test_a_test_company_takes_test_students_of_a_real_term_but_never_real_students(): void
+    {
+        // Batch 3: test students enrolled in the real semester. A test company offers that term, test students only.
+        $test = HostEstablishment::factory()->create(['is_synthetic' => true]);
+        DB::table('host_program_capacity')->insert(['host_establishment_id' => $test->id, 'program_id' => $this->term->program_id, 'academic_term_id' => $this->term->academic_term_id, 'capacity' => 5]);
+        $real = StudentEnrollment::factory()->create(['program_term_id' => $this->term->id]);
+        $practice = StudentEnrollment::factory()->create(['program_term_id' => $this->term->id, 'is_synthetic' => true]);
+        $options = $this->actingAs($this->coordinator)->getJson("/api/v1/hosts/{$test->id}/endorsement-options?include_synthetic=1&program_id={$this->term->program_id}&academic_term_id={$this->term->academic_term_id}")->assertOk();
+        $this->assertContains($this->term->academic_term_id, array_column($options->json('terms'), 'id'));
+        $this->assertSame([$practice->id], array_column($options->json('students'), 'id'));
+        $post = fn (array $ids) => $this->actingAs($this->coordinator)->post("/api/v1/hosts/{$test->id}/endorsements?include_synthetic=1", [
+            'program_id' => $this->term->program_id, 'academic_term_id' => $this->term->academic_term_id,
+            'file' => UploadedFile::fake()->create('endorsement.pdf', 80, 'application/pdf'),
+            'received_by' => 'Andre Sumalpong', 'received_on' => '2026-11-16', 'student_enrollment_ids' => $ids,
+        ], ['Accept' => 'application/json']);
+        $post([$real->id])->assertUnprocessable();
+        $post([$practice->id])->assertCreated()->assertJsonCount(1, 'data.students');
     }
 
     public function test_students_placed_at_another_company_cannot_be_endorsed_here(): void

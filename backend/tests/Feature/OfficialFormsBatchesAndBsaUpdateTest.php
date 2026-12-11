@@ -137,6 +137,9 @@ class OfficialFormsBatchesAndBsaUpdateTest extends TestCase
         $this->assertSame('AY 2026–2027 · 2nd Semester', collect($all)->firstWhere('id', $next->id)['label']);
         $this->assertSame([$past->id], array_column($this->getJson('/api/v1/batches?closed=1&include_synthetic=1')->json('data'), 'id'));
         $this->assertSame('AY 2025–2026 · 1st Semester · Nov 2025 – Mar 27, 2026', AcademicCalendar::label(new AcademicTerm(['academic_year' => '2025-2026', 'name' => 'First semester', 'starts_on' => '2025-11-27', 'ends_on' => '2026-03-27']), true));
+        // A bracket tag keeps two terms of the same semester apart; an unknown name is shown as it is.
+        $this->assertSame('AY 2025–2026 · 1st Semester (Real history)', AcademicCalendar::label(new AcademicTerm(['academic_year' => '2025-2026', 'name' => 'First Semester (Real history)'])));
+        $this->assertSame('AY 2025–2026 · Bridging (A)', AcademicCalendar::label(new AcademicTerm(['academic_year' => '2025-2026', 'name' => 'Bridging (A)'])));
     }
 
     public function test_dashboard_figures_follow_the_chosen_batch(): void

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Enums\Role;
+use App\Jobs\RefreshSemanticEmbedding;
 use App\Models\AcademicTerm;
 use App\Models\Opportunity;
 use App\Services\Audit;
@@ -77,6 +78,8 @@ class OpportunityController extends Controller
                 $copy->programs()->sync($source->programs->modelKeys());
                 $copy->competencies()->sync($source->competencies->mapWithKeys(fn ($c) => [$c->id => ['minimum_level' => $c->pivot->minimum_level, 'is_required' => $c->pivot->is_required]])->all());
                 Audit::record($request->user(), 'opportunity.copied_from_term', $copy, ['from_opportunity_id' => $source->id]);
+                // The copy needs its own matching profile, as a saved opportunity gets one (OpportunityManagement::save).
+                RefreshSemanticEmbedding::dispatch('opportunity', $copy->id)->afterCommit();
                 $copied++;
             }
         });

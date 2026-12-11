@@ -21,6 +21,7 @@ class ProgramTerm extends Model
         return [
             'required_minutes' => 'integer',
             'monitoring_rules' => 'array',
+            'program_features' => 'array',
         ];
     }
 

@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Enums\Role;
+use App\Jobs\RefreshSemanticEmbedding;
 use App\Models\AcademicTerm;
 use App\Models\Evaluation;
 use App\Models\EvaluationRubric;
@@ -20,6 +21,7 @@ use App\Models\User;
 use App\Support\AcademicCalendar;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
 /**
@@ -187,9 +189,12 @@ class HistoryTermMoveTest extends TestCase
         $this->assertNotContains($old->id, $ids(''));
         $this->assertContains($old->id, $ids('?period=history'));
 
+        Queue::fake();
         $this->postJson('/api/v1/opportunities/copy-from-term', ['from_term_id' => $this->past->id, 'to_term_id' => $this->current->id])->assertOk()
             ->assertJsonPath('copied', 1)->assertJsonPath('skipped', 0);
         $copy = Opportunity::where('academic_term_id', $this->current->id)->sole();
+        // The copy gets its own matching profile, so recommendations do not wait on it.
+        Queue::assertPushed(RefreshSemanticEmbedding::class, fn ($job) => $job->kind === 'opportunity' && $job->id === $copy->id);
         $this->assertSame(['draft', 'Accounting Internship'], [$copy->status->value, $copy->title]);
         $this->assertSame([$this->program->id], $copy->programs()->pluck('programs.id')->all());
         $this->assertContains($copy->id, $ids(''));

@@ -58,6 +58,10 @@ final class AcademicCalendar
             (bool) preg_match('/\bsummer\b/i', $name) => 'Summer',
             default => $name,
         };
+        // A tag in brackets tells two terms of the same semester apart, e.g. "First Semester (Real history)".
+        if ($semester !== $name && preg_match('/\(([^)]+)\)\s*$/', $name, $tag)) {
+            $semester .= ' ('.trim($tag[1]).')';
+        }
         $year = str_replace('-', '–', (string) $term->academic_year);
         $label = ($year !== '' ? 'AY '.$year.' · ' : '').$semester;
         if (! $withDates || ! $term->starts_on || ! $term->ends_on) {

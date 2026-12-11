@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Enums\Role;
 use App\Models\Endorsement;
 use App\Models\Moa;
+use App\Models\PlacementListSubmission;
 use App\Models\User;
 use App\Notifications\PortalNotification;
 use App\Support\SyntheticData;
@@ -24,6 +25,7 @@ class DeanApprovals
         'moa' => 'Memorandum of Agreement',
         'endorsement' => 'Endorsement letter',
         'placement_list' => 'Placement list',
+        'document' => 'Document',
     ];
 
     /** @return Collection<int, User> the active deans of a program */
@@ -72,11 +74,22 @@ class DeanApprovals
         return DB::table('dean_approvals')->where('moa_id', $moaId)->where('status', 'approved')->exists();
     }
 
-    /** True when the placement may start: its program has no dean, or it is in a placement list the dean approved. */
+    /**
+     * True when the placement may start: its program has no dean, the dean approved the final placement list of its
+     * program and batch, or (requests made before final lists existed) it is in a placement list the dean approved.
+     */
     public static function placementCleared(int $placementId, int $programId): bool
     {
-        return ! self::hasDean($programId) || DB::table('dean_approvals')->where('type', 'placement_list')->where('status', 'approved')
-            ->whereRaw('JSON_CONTAINS(placement_ids, ?)', [json_encode($placementId)])->exists();
+        if (! self::hasDean($programId)) {
+            return true;
+        }
+        $termId = DB::table('placements')->where('placements.id', $placementId)
+            ->join('student_enrollments as e', 'e.id', '=', 'placements.student_enrollment_id')
+            ->join('program_terms as pt', 'pt.id', '=', 'e.program_term_id')->value('pt.academic_term_id');
+
+        return ($termId && PlacementListSubmission::approvedFor($programId, (int) $termId))
+            || DB::table('dean_approvals')->where('type', 'placement_list')->where('status', 'approved')
+                ->whereRaw('JSON_CONTAINS(placement_ids, ?)', [json_encode($placementId)])->exists();
     }
 
     /** An agreement recorded as active waits for the dean: saved as "pending signature" and sent. */

@@ -35,7 +35,7 @@ class PlacementCompletion
             abort_unless($placement->status === PlacementStatus::Approved, 409, 'Only an approved placement can be started.');
             abort_unless($placement->supervisor_id, 422, 'Assign a supervisor to this placement before starting the deployment.');
             abort_unless(DeanApprovals::placementCleared($placement->id, (int) $placement->studentEnrollment->programTerm->program_id), 422,
-                'The Dean has not approved this placement yet. Send the placement list from Dean Approvals, then start the deployment.');
+                'The Dean has not approved the final placement list for this batch yet. Submit it under Final Placement List, then start the deployment.');
             $today = now(config('internmatch.timezone'))->toDateString();
             abort_if($placement->starts_on === null || $placement->starts_on->toDateString() > $today, 422, 'The deployment cannot start before its start date ('.$placement->starts_on?->toDateString().').');
             abort_if($placement->ends_on !== null && $placement->ends_on->toDateString() < $today, 422, 'The placement period has already ended.');
@@ -45,6 +45,9 @@ class PlacementCompletion
             $readiness = app(PlacementReadiness::class);
             $unmet = $readiness->unmetRequirements($enrollment);
             abort_if($unmet !== [], 422, 'The deployment cannot start until these requirements are approved: '.implode(', ', $unmet).'.');
+            // Health checks this program requires (switched on in Monitoring settings → Program features).
+            $clearances = ProgramFeatures::pendingClearances($enrollment);
+            abort_if($clearances !== [], 422, 'The deployment cannot start until these are marked Cleared in Student profiles: '.implode(', ', $clearances).'.');
             $required = (int) $enrollment->programTerm->program->required_ojt_hours;
             $done = PlacementReadiness::certifiedMinutes([$enrollment->id])[$enrollment->id] ?? 0;
             abort_if($required > 0 && $done >= $required * 60, 422, 'This student has already completed the required '.$required.' internship hours.');

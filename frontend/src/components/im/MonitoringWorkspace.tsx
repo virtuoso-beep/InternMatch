@@ -1,4 +1,5 @@
 import { Select } from "./Select";
+import { PlanSummary, ThisWeekLine, type HoursPlan, type ThisWeek } from "./HoursPlan";
 import { useEffect, useState } from "react";
 import { api, mutate } from "@/lib/api";
 import {
@@ -30,6 +31,8 @@ import { VisitLog } from "./VisitLog";
 import { AttendanceTable, InternProgress } from "./SupervisorMonitoring";
 import { TimeLogTable } from "./TimeLogTable";
 import { Paged } from "./Paged";
+import { RotationAreasCard, type AreasDone } from "./RotationAreasCard";
+import { FormationNote, type FormationInfo } from "./FormationAttendance";
 
 export type Placement = {
   id: number;
@@ -76,8 +79,13 @@ export type Monitoring = {
     closure_reason?: string | null;
     hours_certified_at?: string | null;
     certified_minutes?: number | null;
+    rotation_areas_done?: AreasDone;
   };
   time_logs: Log[];
+  /** Program features: one report every 1 or 2 weeks, and the areas the intern must cover. */
+  features?: { report_every_weeks: number; rotation_areas: string[] };
+  /** Monday formation at UMTC (BSCRIM only). */
+  formation?: FormationInfo | null;
   journals: Journal[];
   progress: {
     required_hours: number | null;
@@ -87,6 +95,10 @@ export type Monitoring = {
     hours_rule_configured: boolean;
     flags: { code: string; description: string }[];
     method: string;
+    /** Hours plan with the batch's settings (every program). */
+    plan?: HoursPlan;
+    /** This week's station (programs with station rotation). */
+    this_week?: ThisWeek | null;
   };
 };
 const localInput = (value: string) => {
@@ -123,7 +135,15 @@ export function MonitoringWorkspace({
       .then((value) => {
         if (active) {
           setResult(value);
-          setSelected(view === "interns" ? null : (value.data[0]?.id ?? null));
+          // A student opens the placement they are on now (rotations have one per week), else the latest one.
+          const current =
+            user.role === "student"
+              ? (value.data.find((item) => item.status === "active") ??
+                [...value.data].sort((a, b) =>
+                  (b.starts_on ?? "").localeCompare(a.starts_on ?? ""),
+                )[0])
+              : value.data[0];
+          setSelected(view === "interns" ? null : (current?.id ?? null));
         }
       })
       .catch((cause: Error) => {
@@ -132,7 +152,7 @@ export function MonitoringWorkspace({
     return () => {
       active = false;
     };
-  }, [page, revision, view, termQuery]);
+  }, [page, revision, view, termQuery, user.role]);
   const placement = result?.data.find((item) => item.id === selected);
   return (
     <>
@@ -491,6 +511,13 @@ function StudentInternshipSummary({
       </div>
       <Card>
         <CardTitle>Internship progress</CardTitle>
+        <div className="mb-3 space-y-3">
+          <ThisWeekLine week={progress.this_week} />
+          <PlanSummary
+            plan={progress.plan}
+            hideWarning={progress.flags.some((f) => f.code === "cannot_finish")}
+          />
+        </div>
         <p className="mb-3 text-sm text-muted-foreground">
           {(progress.completed_minutes / 60).toFixed(1)} of{" "}
           {progress.required_hours ?? "unconfirmed"} required hours certified
@@ -591,6 +618,8 @@ export function PlacementMonitoring({
   const canClose =
     (user.role === "coordinator" || user.role === "admin") && current.status === "active";
   const progress = data?.progress;
+  const every = data?.features?.report_every_weeks === 2 ? 2 : 1;
+  const areas = data?.features?.rotation_areas ?? [];
   return (
     <div className="space-y-5">
       {user.role === "student" && (
@@ -757,7 +786,9 @@ export function PlacementMonitoring({
               </Button>
             </div>
           )}
-          {data?.time_logs.length === 0 && <p>No time logs recorded.</p>}
+          {data?.time_logs.length === 0 && user.role === "supervisor" && (
+            <p>No time logs recorded.</p>
+          )}
           {user.role === "supervisor" && data ? (
             <AttendanceTable
               data={data}
@@ -769,31 +800,13 @@ export function PlacementMonitoring({
           ) : user.role !== "student" && data ? (
             data.time_logs.length > 0 && <TimeLogTable logs={data.time_logs} />
           ) : (
-            <div className="divide-y">
-              {data?.time_logs.map((log) => (
-                <section key={log.id} className="space-y-2 py-3 text-sm">
-                  <p className="font-semibold">
-                    {new Date(log.time_in).toLocaleString()} —{" "}
-                    {new Date(log.time_out).toLocaleString()}
-                  </p>
-                  <p>
-                    {log.status} · Break: {log.break_minutes} minutes · Certified:{" "}
-                    {log.credited_minutes === null
-                      ? "Awaiting verification"
-                      : `${(log.credited_minutes / 60).toFixed(2)} hours`}
-                  </p>
-                  {log.status === "flagged" && log.notes ? (
-                    <p className="rounded-lg border border-warn/40 bg-warn-soft p-3">
-                      Returned for correction: {log.notes}
-                    </p>
-                  ) : (
-                    <p>{log.notes}</p>
-                  )}
-                  {canSubmit && log.status !== "verified" && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() =>
+            data && (
+              <TimeLogTable
+                logs={data.time_logs}
+                viewer="student"
+                onEdit={
+                  canSubmit
+                    ? (log) =>
                         setTimeEditor({
                           id: log.id,
                           time_in: localInput(log.time_in),
@@ -802,14 +815,10 @@ export function PlacementMonitoring({
                           notes: log.status === "flagged" ? "" : (log.notes ?? ""),
                           ...(log.status === "flagged" && log.notes ? { reason: log.notes } : {}),
                         })
-                      }
-                    >
-                      {log.status === "flagged" ? "Correct and resubmit" : "Edit time log"}
-                    </Button>
-                  )}
-                </section>
-              ))}
-            </div>
+                    : undefined
+                }
+              />
+            )
           )}
         </Card>
       )}
@@ -817,7 +826,7 @@ export function PlacementMonitoring({
         ? tab === "Weekly journals"
         : section === "all" || section === "Weekly journals") && (
         <Card>
-          <CardTitle>Weekly journals</CardTitle>
+          <CardTitle>{every === 2 ? "Reports (one every two weeks)" : "Weekly journals"}</CardTitle>
           {canSubmit && (
             <div className="mb-4">
               <Button
@@ -827,7 +836,7 @@ export function PlacementMonitoring({
                 }
               >
                 <Plus size={16} aria-hidden="true" />
-                Add journal
+                {every === 2 ? "Add report" : "Add journal"}
               </Button>
             </div>
           )}
@@ -844,7 +853,7 @@ export function PlacementMonitoring({
                 {journals.map((entry) => (
                   <section key={entry.id} className="space-y-2 py-3 text-sm">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="font-semibold">{weekLabel(entry.week_starts_on)}</p>
+                      <p className="font-semibold">{weekLabel(entry.week_starts_on, every)}</p>
                       <Pill tone={JOURNAL_STATE[entry.status]?.tone ?? "muted"}>
                         {entry.status === "submitted" && user.role === "coordinator"
                           ? "Waiting for your review"
@@ -941,6 +950,22 @@ export function PlacementMonitoring({
           </Paged>
         </Card>
       )}
+      {data?.formation && (user.role === "student" ? tab === "Overview" : section === "all") && (
+        <FormationNote info={data.formation} role={user.role} />
+      )}
+      {areas.length > 0 &&
+        ["active", "completed", "incomplete"].includes(current.status) &&
+        (user.role === "student"
+          ? tab === "Overview"
+          : section === "all" || section === "Evaluations") && (
+          <RotationAreasCard
+            placementId={placement.id}
+            areas={areas}
+            done={data?.placement?.rotation_areas_done}
+            canEdit={user.role === "supervisor" || user.role === "coordinator"}
+            onSaved={refresh}
+          />
+        )}
       {(user.role === "student"
         ? tab === "Evaluations"
         : section === "all" || section === "Evaluations") && (
@@ -964,6 +989,9 @@ export function PlacementMonitoring({
         <JournalModal
           placementId={placement.id}
           initial={journalEditor}
+          every={every}
+          startsOn={placement.starts_on}
+          endsOn={placement.ends_on}
           onClose={() => setJournalEditor(null)}
           onSaved={() => {
             setJournalEditor(null);
@@ -1000,15 +1028,35 @@ const JOURNAL_STATE: Record<string, { label: string; tone: Tone }> = {
   approved: { label: "Approved", tone: "success" },
   rejected: { label: "Returned for correction", tone: "warn" },
 };
-/** "Week of Aug 10 – 16, 2026" from the Monday the journal covers. */
-function weekLabel(start: string) {
+/** "Week of Aug 10 – 16, 2026" (or "Weeks of Aug 10 – 23, 2026" for a 2-week report) from the Monday it starts. */
+function weekLabel(start: string, weeks = 1) {
   const from = new Date(`${start.slice(0, 10)}T00:00:00`);
   const to = new Date(from);
-  to.setDate(from.getDate() + 6);
+  to.setDate(from.getDate() + 7 * weeks - 1);
   const month = (d: Date) => d.toLocaleDateString("en-PH", { month: "short" });
+  const word = weeks === 2 ? "Weeks" : "Week";
   return from.getMonth() === to.getMonth()
-    ? `Week of ${month(from)} ${from.getDate()} – ${to.getDate()}, ${to.getFullYear()}`
-    : `Week of ${month(from)} ${from.getDate()} – ${month(to)} ${to.getDate()}, ${to.getFullYear()}`;
+    ? `${word} of ${month(from)} ${from.getDate()} – ${to.getDate()}, ${to.getFullYear()}`
+    : `${word} of ${month(from)} ${from.getDate()} – ${month(to)} ${to.getDate()}, ${to.getFullYear()}`;
+}
+
+/** The first Monday of each 2-week report period, from the deployment's first week up to today. */
+function reportPeriods(startsOn: string | null, endsOn: string | null): string[] {
+  if (!startsOn) return [];
+  const first = new Date(`${startsOn.slice(0, 10)}T00:00:00`);
+  first.setDate(first.getDate() - ((first.getDay() + 6) % 7));
+  const last = new Date();
+  if (endsOn) {
+    const end = new Date(`${endsOn.slice(0, 10)}T00:00:00`);
+    if (end < last) last.setTime(end.getTime());
+  }
+  const out: string[] = [];
+  for (const d = new Date(first); d <= last && out.length < 60; d.setDate(d.getDate() + 14)) {
+    out.push(
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`,
+    );
+  }
+  return out.reverse();
 }
 
 type JournalDraft = { week_starts_on: string; content: string; status: string; reason?: string };
@@ -1124,14 +1172,21 @@ function TimeLogModal({
 function JournalModal({
   placementId,
   initial,
+  every,
+  startsOn,
+  endsOn,
   onClose,
   onSaved,
 }: {
   placementId: number;
   initial: JournalDraft;
+  every: number;
+  startsOn: string | null;
+  endsOn: string | null;
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const periods = every === 2 ? reportPeriods(startsOn, endsOn) : [];
   const [value, setValue] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FormError | null>(null);
@@ -1175,17 +1230,43 @@ function JournalModal({
           Returned for correction: {initial.reason}
         </p>
       )}
-      <FormField label="Week beginning (Monday)" required>
-        <input
-          type="date"
-          name="week_starts_on"
+      {every === 2 && !editing ? (
+        <FormField
+          label="Report period (two weeks)"
           required
-          disabled={editing}
-          className={inputClass}
-          value={value.week_starts_on}
-          onChange={(event) => setValue((v) => ({ ...v, week_starts_on: event.target.value }))}
-        />
-      </FormField>
+          helper="This program has one report every two weeks."
+        >
+          <Select
+            name="week_starts_on"
+            required
+            className={inputClass}
+            value={value.week_starts_on}
+            onChange={(event) => setValue((v) => ({ ...v, week_starts_on: event.target.value }))}
+          >
+            <option value="">Choose a period</option>
+            {periods.map((monday) => (
+              <option key={monday} value={monday}>
+                {weekLabel(monday, 2)}
+              </option>
+            ))}
+          </Select>
+        </FormField>
+      ) : (
+        <FormField
+          label={every === 2 ? "Report period starts (Monday)" : "Week beginning (Monday)"}
+          required
+        >
+          <input
+            type="date"
+            name="week_starts_on"
+            required
+            disabled={editing}
+            className={inputClass}
+            value={value.week_starts_on}
+            onChange={(event) => setValue((v) => ({ ...v, week_starts_on: event.target.value }))}
+          />
+        </FormField>
+      )}
       <FormField label="Journal content" required>
         <textarea
           name="content"

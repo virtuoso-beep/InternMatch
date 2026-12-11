@@ -2,6 +2,36 @@
 
 return [
     'timezone' => env('INTERNSHIP_TIMEZONE', 'Asia/Manila'),
+    // Daily reminders in the notification bell (internmatch:send-reminders). Bell only, never e-mail.
+    'reminders_enabled' => (bool) env('INTERNMATCH_REMINDERS', true),
+    // Programs whose recommendations also read the student's certificates (for example TESDA NC II for BSIT).
+    // Monday formation: interns of these programs (BSCRIM only) attend formation at UMTC every Monday at 6:00 AM before
+    // going to their company. No other program is affected. A Monday that is a holiday has no formation.
+    'formation' => [
+        'programs' => array_values(array_filter(array_map('trim', explode(',', (string) env('INTERNMATCH_FORMATION_PROGRAMS', 'BSCRIM'))))),
+        'time' => env('INTERNMATCH_FORMATION_TIME', '06:00'),
+        'place' => env('INTERNMATCH_FORMATION_PLACE', 'UM Tagum College (UMTC)'),
+    ],
+    // Station rotation (platoons move to the next station each week), UM Training phase and class info: these programs only.
+    // `station_names` only pre-fills a full name when the coordinator types a known code; every name stays editable per batch.
+    'rotation' => [
+        'programs' => array_values(array_filter(array_map('trim', explode(',', (string) env('INTERNMATCH_ROTATION_PROGRAMS', 'BSCRIM'))))),
+        'station_names' => [
+            'TCJ' => 'Tagum City Jail (BJMP)',
+            'NBI' => 'National Bureau of Investigation – Tagum District Office',
+            'OPFM' => 'Bureau of Fire Protection – Office of the Provincial Fire Marshal, Region XI',
+            'DNPRC' => 'Davao Norte Provincial Rehabilitation Center',
+            'DNPPO' => 'Davao del Norte Police Provincial Office',
+            'TCCFS' => 'Tagum City Central Fire Station',
+            'UM' => 'University of Mindanao – Tagum College',
+            'TCPS' => 'Tagum City Police Station',
+        ],
+        // Stations split by sex: male trainees go to the Male Dormitory, female trainees to the Female Dormitory.
+        'station_locations' => [
+            'TCJ' => ['male' => 'Tagum City Jail - Male Dormitory', 'female' => 'Tagum City Jail - Female Dormitory'],
+        ],
+    ],
+    'certificate_matching_programs' => array_values(array_filter(array_map('trim', explode(',', (string) env('INTERNMATCH_CERTIFICATE_MATCHING_PROGRAMS', 'BSIT'))))),
     // Non-working days (Y-m-d) excluded from working-day counts (spec §13); no time can be logged on them.
     // Confirmed holidays are listed here; more can be added with INTERNSHIP_HOLIDAYS (comma-separated).
     'holidays' => array_values(array_unique(array_merge(

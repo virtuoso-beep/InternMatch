@@ -32,6 +32,7 @@ class Administration extends Page
         'programs' => 'Programs & Curriculum',
         'monitoring-settings' => 'Monitoring Settings',
         'moa' => 'Memorandum of Agreement',
+        'placement-lists' => 'Final Placement Lists',
         'audit' => 'Audit Trail',
         'backup' => 'Backup & Recovery',
         'notifications' => 'Notifications',

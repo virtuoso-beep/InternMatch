@@ -72,7 +72,14 @@ type Submission = {
 type Enrollment = {
   id: number;
   student_id: number;
-  program_term: { program: { code: string }; academic_term: { name: string } };
+  program_term: {
+    program: { code: string };
+    academic_term: { name: string; starts_on?: string | null };
+  };
+  term_label?: string | null;
+  term_ended?: boolean;
+  moved_to_term?: string | null;
+  moved_from_term?: string | null;
   student?: { student_number: string; user: { name: string } };
 };
 export function RequirementWorkspace() {
@@ -122,11 +129,7 @@ export function RequirementWorkspace() {
           {error && <p role="alert">{error}</p>}
           {!enrollments && !error && <p role="status">Loading enrollments…</p>}
           {enrollments?.length === 0 && <Card>No enrollment records are available.</Card>}
-          <div className="space-y-5">
-            {enrollments?.map((item) => (
-              <StudentRequirements key={item.id} enrollment={item} />
-            ))}
-          </div>
+          {enrollments && enrollments.length > 0 && <StudentSemesters enrollments={enrollments} />}
         </>
       ) : (
         <RequirementTracking period={period} historyTerm={historyTerm} />
@@ -138,12 +141,138 @@ export function RequirementWorkspace() {
 const reloadRequirements = () =>
   window.dispatchEvent(new Event("internmatch:requirements-changed"));
 
-function StudentRequirements({ enrollment }: { enrollment: Enrollment }) {
+const STATUS_FILTERS = ["All", "Approved", "Pending", "Missing", "Returned"];
+/** A semester is over when it ended or the student was extended (moved) to another semester. */
+const semesterOver = (e: Enrollment) => !!e.term_ended || !!e.moved_to_term;
+const semesterName = (e: Enrollment) => e.term_label ?? e.program_term.academic_term.name;
+const semesterStart = (e: Enrollment) => e.program_term.academic_term.starts_on ?? "";
+
+/**
+ * Student: requirements per semester. A student who was extended has one enrollment per semester; the current one
+ * shows first, the others can be picked (or all shown, newest or oldest first), each labelled with its school year.
+ */
+function StudentSemesters({ enrollments }: { enrollments: Enrollment[] }) {
+  const current =
+    [...enrollments]
+      .filter((e) => !semesterOver(e))
+      .sort((a, b) => semesterStart(b).localeCompare(semesterStart(a)))[0] ??
+    [...enrollments].sort((a, b) => semesterStart(b).localeCompare(semesterStart(a)))[0];
+  const [semester, setSemester] = useState(String(current?.id ?? "all"));
+  const [order, setOrder] = useState<"newest" | "oldest">("newest");
+  const [filter, setFilter] = useState("All");
+  const [search, setSearch] = useState("");
+  const sorted = [...enrollments].sort((a, b) =>
+    order === "newest"
+      ? semesterStart(b).localeCompare(semesterStart(a))
+      : semesterStart(a).localeCompare(semesterStart(b)),
+  );
+  const shown = semester === "all" ? sorted : sorted.filter((e) => String(e.id) === semester);
+  const many = enrollments.length > 1;
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Requirements"
+        subtitle="Upload and track the documents required before and during deployment."
+      />
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="flex flex-wrap items-end gap-3">
+          {many && (
+            <label className="text-sm font-medium text-foreground">
+              Semester
+              <select
+                value={semester}
+                onChange={(event) => setSemester(event.target.value)}
+                className="mt-1 block rounded-lg border border-border bg-card px-3 py-1.5 text-sm"
+              >
+                {sorted.map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {semesterName(e)}
+                    {e.moved_to_term ? " (extended)" : semesterOver(e) ? " (ended)" : " (current)"}
+                  </option>
+                ))}
+                <option value="all">All semesters</option>
+              </select>
+            </label>
+          )}
+          {many && semester === "all" && (
+            <label className="text-sm font-medium text-foreground">
+              Sort
+              <select
+                value={order}
+                onChange={(event) => setOrder(event.target.value as "newest" | "oldest")}
+                className="mt-1 block rounded-lg border border-border bg-card px-3 py-1.5 text-sm"
+              >
+                <option value="newest">Newest semester first</option>
+                <option value="oldest">Oldest semester first</option>
+              </select>
+            </label>
+          )}
+          <div className="flex items-center gap-2 pb-1">
+            <span className="text-sm font-medium text-foreground">Status:</span>
+            <div className="flex flex-wrap gap-1.5">
+              {STATUS_FILTERS.map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={filter === value}
+                  onClick={() => setFilter(value)}
+                  className={cx(
+                    "rounded-full px-3 py-1 text-xs font-medium transition-colors",
+                    filter === value
+                      ? "bg-brand text-brand-foreground shadow-xs"
+                      : "bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground",
+                  )}
+                >
+                  {value}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+        <div className="w-full sm:w-72">
+          <input
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search requirements…"
+            aria-label="Search requirements"
+            className="w-full rounded-lg border border-border bg-card px-3.5 py-1.5 text-sm placeholder:text-muted-foreground focus:border-brand focus:outline-hidden"
+          />
+        </div>
+      </div>
+      <div className="space-y-8">
+        {shown.map((item) => (
+          <StudentRequirements
+            key={item.id}
+            enrollment={item}
+            filter={filter}
+            search={search}
+            onClearFilters={() => {
+              setFilter("All");
+              setSearch("");
+            }}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function StudentRequirements({
+  enrollment,
+  filter,
+  search,
+  onClearFilters,
+}: {
+  enrollment: Enrollment;
+  filter: string;
+  search: string;
+  onClearFilters: () => void;
+}) {
   const [data, setData] = useState<RequirementData | null>(null);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
-  const [filter, setFilter] = useState("All");
-  const [search, setSearch] = useState("");
+  const over = semesterOver(enrollment);
   const [letterOpen, setLetterOpen] = useState(false);
   const [modal, setModal] = useState<{ kind: "upload" | "history" | "event"; id?: number } | null>(
     null,
@@ -201,13 +330,38 @@ function StudentRequirements({ enrollment }: { enrollment: Enrollment }) {
         matches(item) &&
         item.requirement_type.name.toLowerCase().includes(search.trim().toLowerCase()),
     ) ?? [];
+  const missing = required.filter((item) =>
+    ["Missing", "Not yet submitted", "Returned"].includes(state(item)),
+  ).length;
   return (
-    <div className="space-y-6">
+    <section className="space-y-3" aria-label={`Requirements, ${semesterName(enrollment)}`}>
       {/* Each row has its own Upload action, so the page needs no separate upload button. */}
-      <PageHeader
-        title="Requirements"
-        subtitle="Upload and track the documents required before and during deployment."
-      />
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-lg font-semibold">{semesterName(enrollment)}</h2>
+        {enrollment.moved_to_term ? (
+          <Pill tone="warn">Extended to {enrollment.moved_to_term}</Pill>
+        ) : over ? (
+          <Pill tone="muted">Ended</Pill>
+        ) : (
+          <Pill tone="success">Current semester</Pill>
+        )}
+        {data && (
+          <span className="text-sm text-muted-foreground">
+            {complete} of {required.length} done{missing > 0 ? ` · ${missing} missing` : ""}
+          </span>
+        )}
+      </div>
+      {enrollment.moved_from_term && (
+        <p className="text-sm text-muted-foreground">
+          Continued from {enrollment.moved_from_term}.
+        </p>
+      )}
+      {over && (
+        <p className="text-sm text-muted-foreground">
+          This semester is over, so its requirements are view only.
+          {enrollment.moved_to_term ? ` Upload in ${enrollment.moved_to_term}.` : ""}
+        </p>
+      )}
 
       {error && (
         <p role="alert" className="rounded-lg bg-brand-soft p-4 text-sm">
@@ -220,41 +374,6 @@ function StudentRequirements({ enrollment }: { enrollment: Enrollment }) {
       {!data && !error && <p role="status">Loading requirements…</p>}
       {data && (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-medium text-foreground">Status:</span>
-              <div className="flex flex-wrap gap-1.5">
-                {["All", "Approved", "Pending", "Missing", "Returned"].map((value) => (
-                  <button
-                    key={value}
-                    type="button"
-                    aria-pressed={filter === value}
-                    onClick={() => setFilter(value)}
-                    className={cx(
-                      "rounded-full px-3 py-1 text-xs font-medium transition-colors",
-                      filter === value
-                        ? "bg-brand text-brand-foreground shadow-xs"
-                        : "bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground",
-                    )}
-                  >
-                    {value}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="w-full sm:w-72">
-              <input
-                type="search"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search requirements…"
-                aria-label="Search requirements"
-                className="w-full rounded-lg border border-border bg-card px-3.5 py-1.5 text-sm placeholder:text-muted-foreground focus:border-brand focus:outline-hidden"
-              />
-            </div>
-          </div>
-
           <Card className="p-0 overflow-hidden border border-border/80 bg-card rounded-xl shadow-xs">
             {!data.requirements.length ? (
               <p className="p-8 text-center text-sm text-muted-foreground">
@@ -265,13 +384,7 @@ function StudentRequirements({ enrollment }: { enrollment: Enrollment }) {
                 <p className="mb-3 text-sm text-muted-foreground">
                   No requirements match your current search and filters.
                 </p>
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setFilter("All");
-                    setSearch("");
-                  }}
-                >
+                <Button variant="outline" onClick={onClearFilters}>
                   Clear filters
                 </Button>
               </div>
@@ -377,6 +490,8 @@ function StudentRequirements({ enrollment }: { enrollment: Enrollment }) {
                               >
                                 View
                               </button>
+                            ) : over ? (
+                              <span className="text-muted-foreground">Semester over</span>
                             ) : (
                               <button
                                 className="font-semibold text-brand hover:underline cursor-pointer"
@@ -429,7 +544,7 @@ function StudentRequirements({ enrollment }: { enrollment: Enrollment }) {
           )}
         </>
       )}
-    </div>
+    </section>
   );
 }
 
@@ -1529,17 +1644,10 @@ function EndorsementCell({ record, onChanged }: { record: TrackingRow; onChanged
         Not yet submitted. You upload the letter the school sends to the company, before placement.
         One letter can cover many students; students do not upload it.
       </p>
-      {record.is_synthetic ? (
-        <p className="rounded-lg border border-warn/40 bg-warn-soft p-3">
-          This is a test student. Endorsement letters are only for real students, so a letter cannot
-          be uploaded here.
-        </p>
-      ) : (
-        <Button onClick={() => setUploading(true)}>
-          <Upload size={16} aria-hidden="true" />
-          Upload endorsement letter
-        </Button>
-      )}
+      <Button onClick={() => setUploading(true)}>
+        <Upload size={16} aria-hidden="true" />
+        Upload endorsement letter
+      </Button>
       {uploading && (
         <LetterForm
           hostId={record.placement_host?.id}
