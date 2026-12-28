@@ -1,4 +1,5 @@
 import {
+  useContext,
   useCallback,
   useEffect,
   useId,
@@ -8,7 +9,10 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { CalendarDays, Search, X } from "lucide-react";
+import { usePhone } from "@/lib/smallScreen";
+import { ScreenPaging } from "./screenPaging";
+import { useFitRows } from "./useFitRows";
+import { LoaderCircle, ChevronDown, CalendarDays, Search, X } from "lucide-react";
 import type { FormError } from "./formUtils";
 import { api } from "@/lib/api";
 import { statusTone as sharedStatusTone, type Tone as SharedTone } from "@/lib/status";
@@ -209,6 +213,7 @@ export function Button({
   title,
   autoFocus = false,
   "aria-label": ariaLabel,
+  "aria-pressed": ariaPressed,
   ...rest
 }: {
   children: ReactNode;
@@ -224,6 +229,8 @@ export function Button({
   /** Marks the control the modal focuses first. */
   autoFocus?: boolean;
   "aria-label"?: string;
+  /** For a button that stays chosen, such as an answer. */
+  "aria-pressed"?: boolean;
   "data-discard-keep"?: boolean;
 }) {
   const styles = {
@@ -240,6 +247,7 @@ export function Button({
       disabled={disabled}
       title={title}
       aria-label={ariaLabel}
+      aria-pressed={ariaPressed}
       {...(autoFocus ? { "data-autofocus": "" } : {})}
       {...(rest["data-discard-keep"] ? { "data-discard-keep": "" } : {})}
       className={cx(
@@ -810,7 +818,7 @@ export function FilterTabs({
 }) {
   return (
     <div
-      className="inline-flex min-h-9 flex-wrap items-center gap-0.5 rounded-lg bg-muted p-0.5"
+      className="im-hide-scrollbar inline-flex min-h-9 flex-wrap items-center gap-0.5 rounded-lg bg-muted p-0.5 max-md:max-w-full max-md:flex-nowrap max-md:overflow-x-auto"
       role="group"
       aria-label={label}
     >
@@ -826,7 +834,7 @@ export function FilterTabs({
             title={empty ? "Nothing here" : undefined}
             onClick={() => onChange(key)}
             className={cx(
-              "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+              "rounded-md px-2.5 py-1 text-xs font-medium transition-colors max-md:min-h-9 max-md:shrink-0 max-md:px-3 max-md:whitespace-nowrap",
               value === key
                 ? "bg-card text-foreground shadow-sm"
                 : empty
@@ -926,7 +934,7 @@ export function CurrentTerm() {
   const current = useCurrentTerm();
   if (!current) return null;
   return (
-    <p className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+    <p className="inline-flex max-w-full flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
       <CalendarDays size={14} aria-hidden="true" />
       <span className="font-medium text-foreground">{current.label}</span>
       {current.dates && <span>· {current.dates}</span>}
@@ -962,6 +970,147 @@ function useCurrentTerm(): { label: string; dates: string } | null {
   return term;
 }
 
+function MoreButton({ onClick, busy }: { onClick: () => void; busy?: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={busy}
+      className="inline-flex h-11 items-center gap-2 rounded-full border bg-card px-5 text-sm font-medium shadow-sm active:bg-muted"
+    >
+      {busy ? (
+        <LoaderCircle size={16} aria-hidden="true" className="animate-spin" />
+      ) : (
+        <ChevronDown size={16} aria-hidden="true" />
+      )}
+      {busy ? "Loading" : "Show more"}
+    </button>
+  );
+}
+
+/**
+ * The end of a list on a phone: the next records load by themselves just before the reader gets there. A list with
+ * something under it grows only when asked, so what follows can still be reached.
+ */
+function GrowingList({
+  page,
+  lastPage,
+  total,
+  perPage,
+  noun,
+  onPage,
+}: {
+  page: number;
+  lastPage: number;
+  total?: number | undefined;
+  perPage?: number | undefined;
+  noun: string;
+  onPage: (page: number) => void;
+}) {
+  const end = useRef<HTMLDivElement>(null);
+  const [busy, setBusy] = useState(false);
+  const latest = useRef(() => {});
+  latest.current = () => {
+    if (busy || page >= lastPage) return;
+    setBusy(true);
+    onPage(page + 1);
+  };
+  // The new records are there once the page has grown. If they do not come, the button is offered again.
+  useEffect(() => {
+    if (!busy) return;
+    const content = end.current?.closest<HTMLElement>("[data-screen-content]");
+    const timer = setTimeout(() => setBusy(false), content ? 8000 : 400);
+    if (!content) return () => clearTimeout(timer);
+    const before = content.offsetHeight;
+    const observer = new ResizeObserver(() => {
+      if (content.offsetHeight > before + 24) setBusy(false);
+    });
+    observer.observe(content);
+    return () => {
+      clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, [busy]);
+  useEffect(() => {
+    const mark = end.current;
+    const view = mark?.closest<HTMLElement>("[data-screen]");
+    if (!mark || !view || busy || page >= lastPage) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        const content = mark.closest("[data-screen-content]")!.getBoundingClientRect();
+        if (entry?.isIntersecting && content.bottom - mark.getBoundingClientRect().bottom < 320)
+          latest.current();
+      },
+      { root: view, rootMargin: "0px 0px 500px 0px" },
+    );
+    observer.observe(mark);
+    return () => observer.disconnect();
+  }, [busy, page, lastPage]);
+  if (lastPage <= 1) return null;
+  return (
+    <div ref={end} className="mt-4 flex flex-col items-center gap-3 text-sm text-muted-foreground">
+      {page < lastPage && <MoreButton busy={busy} onClick={() => latest.current()} />}
+      {total !== undefined && perPage && (
+        <p role="status">
+          {page < lastPage ? `${page * perPage} of ${total} ${noun}` : `All ${total} ${noun}`}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** How every pager in the system looks: what is shown on the left; Previous, page number and Next on the right. */
+export function PagerRow({
+  label,
+  text = "",
+  page,
+  lastPage,
+  onPage,
+  className,
+}: {
+  label: string;
+  text?: string;
+  page: number;
+  lastPage: number;
+  onPage: (page: number) => void;
+  className?: string;
+}) {
+  const phone = usePhone();
+  if (phone)
+    return page < lastPage ? (
+      <div className={cx("flex justify-center", className)}>
+        <MoreButton onClick={() => onPage(page + 1)} />
+      </div>
+    ) : null;
+  return (
+    <nav
+      aria-label={label}
+      className={cx(
+        "flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-sm",
+        className,
+      )}
+    >
+      <p className="text-muted-foreground">{text}</p>
+      <div className="flex items-center gap-2">
+        <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => onPage(page - 1)}>
+          Previous
+        </Button>
+        <span aria-live="polite" className="whitespace-nowrap tabular-nums">
+          Page {page} of {lastPage}
+        </span>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={page >= lastPage}
+          onClick={() => onPage(page + 1)}
+        >
+          Next
+        </Button>
+      </div>
+    </nav>
+  );
+}
+
 /** The one pager for lists: "Showing 1-20 of 101 students", then Previous, page number, Next. */
 export function ListPager({
   page,
@@ -978,34 +1127,50 @@ export function ListPager({
   noun: string;
   onPage: (page: number) => void;
 }) {
-  if (lastPage <= 1) return null;
+  // As many rows as the window has room for: one page of records can take several screens.
+  const phone = usePhone();
+  const fit = useFitRows({ page, total, perPage: phone ? undefined : perPage });
+  if (fit.split) {
+    lastPage = fit.lastPage;
+    page = fit.page;
+  }
+  const open = (next: number) => (fit.split ? fit.open(next, onPage) : onPage(next));
+  const text =
+    total !== undefined && perPage ? `Showing ${fit.from}–${fit.to} of ${total} ${noun}` : "";
+  // The last list of a page that takes several screens is paged by the pager at the bottom of the window.
+  const id = useId();
+  const { joined, register } = useContext(ScreenPaging);
+  const latest = useRef(open);
+  latest.current = open;
+  useEffect(() => {
+    const anchor = fit.anchor.current;
+    if (!anchor || anchor.closest("[role=dialog]")) return;
+    register(id, { anchor, page, lastPage, text, open: (next) => latest.current(next) });
+  }, [id, register, page, lastPage, text, fit.anchor]);
+  useEffect(() => () => register(id, null), [id, register]);
+  if (phone)
+    return (
+      <GrowingList
+        page={page}
+        lastPage={lastPage}
+        total={total}
+        perPage={perPage}
+        noun={noun}
+        onPage={onPage}
+      />
+    );
   return (
-    <nav
-      aria-label={`${noun} pages`}
-      className="mt-3 flex flex-wrap items-center justify-between gap-3 text-sm"
-    >
-      <p className="text-muted-foreground">
-        {total !== undefined && perPage
-          ? `Showing ${(page - 1) * perPage + 1}–${Math.min(total, page * perPage)} of ${total} ${noun}`
-          : ""}
-      </p>
-      <div className="flex items-center gap-2">
-        <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => onPage(page - 1)}>
-          Previous
-        </Button>
-        <span aria-live="polite">
-          Page {page} of {lastPage}
-        </span>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={page >= lastPage}
-          onClick={() => onPage(page + 1)}
-        >
-          Next
-        </Button>
-      </div>
-    </nav>
+    <div ref={fit.anchor} className={lastPage > 1 && joined !== id ? "mt-3" : undefined}>
+      {lastPage > 1 && joined !== id && (
+        <PagerRow
+          label={`${noun} pages`}
+          text={text}
+          page={page}
+          lastPage={lastPage}
+          onPage={open}
+        />
+      )}
+    </div>
   );
 }
 

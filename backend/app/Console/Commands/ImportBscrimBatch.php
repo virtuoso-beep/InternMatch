@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Enums\AccountStatus;
 use App\Models\User;
 use App\Services\Audit;
+use App\Services\CoordinatorWorkbook;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -126,7 +127,7 @@ class ImportBscrimBatch extends Command
         foreach (IOFactory::load($path)->getAllSheets() as $sheet) {
             $rows = array_values(array_filter($sheet->toArray(null, true, true, false), fn ($r) => array_filter($r, fn ($c) => $c !== null && $c !== '')));
             $header = array_map(fn ($h) => trim((string) $h), $rows[0] ?? []);
-            $out[$sheet->getTitle()] = array_map(fn ($r) => array_combine($header, array_map(fn ($c) => trim((string) $c), array_slice(array_pad($r, count($header), ''), 0, count($header)))), array_slice($rows, 1));
+            $out[$sheet->getTitle()] = array_map(fn ($r) => array_combine($header, array_map(fn ($c) => CoordinatorWorkbook::text($c), array_slice(array_pad($r, count($header), ''), 0, count($header)))), array_slice($rows, 1));
         }
 
         return $out;

@@ -142,9 +142,21 @@ function Roles() {
     ["Manage assigned host", "Only assigned host establishments.", ["Supervisor"]],
     ["Monitor assigned interns", "Only assigned placements.", ["Supervisor"]],
     ["Submit evaluations", "Assigned internships and configured rubrics.", ["Supervisor"]],
-    ["Manage accounts", "Account administration does not grant placement approval.", ["Admin"]],
-    ["Manage academic records", "Program and curriculum configuration.", ["Admin"]],
-    ["Manage system", "System configuration; no access to conversation content.", ["Admin"]],
+    [
+      "Manage accounts",
+      "Account administration does not grant placement approval; only an administrator can create or change administrator accounts.",
+      ["Coordinator", "Admin"],
+    ],
+    [
+      "Manage academic records",
+      "Programs and terms; coordinators are limited to their assigned programs for program records.",
+      ["Coordinator", "Admin"],
+    ],
+    [
+      "Manage system",
+      "System configuration and backups; no access to conversation content.",
+      ["Coordinator", "Admin"],
+    ],
   ];
   const visible = permissions.filter(([name, scope]) =>
     `${name} ${scope}`.toLowerCase().includes(search.trim().toLowerCase()),
@@ -212,85 +224,29 @@ This checklist is guidance, not a backup or verification record.
 5. Restore into an isolated environment first. Check account sign-in, program assignments, placements, hours, evaluations, reports and private document downloads.
 6. Record recovery duration and verification results before accepting the restore point.
 
-Local backup history is connected to this screen. Scheduling runs through Windows Task Scheduler. Restoring the live database requires a separate operator procedure and will overwrite data.
+Local backup history is connected to this screen. Scheduling runs through Windows Task Scheduler. Administrators restore a tested backup from this page; the restore can be undone for 7 days.
 `;
   return (
     <>
       <PageHeader
         title="Backup & recovery"
-        subtitle="Database backups are performed by the system operator."
+        subtitle="Test a backup, then restore it when needed."
       />
-      <div className="grid items-start gap-5 lg:grid-cols-[2fr_1fr]">
-        <Card>
-          <CardTitle>Restore points</CardTitle>
-          <p className="my-4 rounded border border-dashed p-5 text-sm text-muted-foreground">
-            Recorded backup results and isolated recovery verification appear below.
-          </p>
-          <p className="text-sm">
-            A restore point should include the database, public and private uploaded documents, and
-            recorded recovery verification.
-          </p>
-          <div className="my-4">
-            <Button
-              variant="outline"
-              onClick={() => downloadText("internmatch-recovery-checklist.txt", checklist)}
-            >
-              Download recovery checklist
-            </Button>
-          </div>
-          <details className="mt-4 border-t pt-4">
-            <summary className="cursor-pointer font-semibold">Recovery verification steps</summary>
-            <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm">
-              <li>Check that database and document archives belong to the same backup.</li>
-              <li>
-                Restore into a separate environment and verify account sign-in and program access.
-              </li>
-              <li>Check placements, hours, evaluations, reports and private document downloads.</li>
-              <li>Record recovery duration and results before accepting the restore point.</li>
-            </ol>
-          </details>
-        </Card>
-        <Card>
-          <CardTitle>Backup configuration</CardTitle>
-          <dl className="mt-4 space-y-4 text-sm">
-            <div>
-              <dt className="text-xs text-muted-foreground">Storage usage</dt>
-              <dd>Not connected</dd>
-            </div>
-            <div>
-              <dt className="text-xs text-muted-foreground">Scheduling</dt>
-              <dd>See local schedule in backup history below.</dd>
-            </div>
-            <div>
-              <dt className="text-xs text-muted-foreground">Retention and recovery targets</dt>
-              <dd>Local backups are retained until operator review; no automatic deletion.</dd>
-            </div>
-          </dl>
-        </Card>
-      </div>
-      <div className="mt-5">
-        <BackupHistory />
-      </div>
+      <BackupHistory />
       <div className="mt-5">
         <Card>
-          <CardTitle>Operator backup procedure</CardTitle>
-          <p className="text-sm">
-            Use the documented Docker database backup procedure and retain private uploaded
-            documents alongside the SQL backup. Verify recovery in a separate database before
-            accepting a restore point.
+          <CardTitle>Keep a copy somewhere else</CardTitle>
+          <p className="my-3 text-sm">
+            Backups are stored on the same computer as the system. Copy them to another drive
+            regularly: they do not protect against loss of this computer. The system settings (.env)
+            are not in the backups and must be kept separately.
           </p>
-          <p className="mt-3 text-sm">
-            This page displays recorded backup and verification status. The local development backup
-            and restore evidence is recorded in the implementation audit.
-          </p>
-          <p className="mt-3 text-sm">
-            Backups are stored locally outside the public web directory. A copy on this computer
-            does not protect against loss of the computer.
-          </p>
-          <p className="mt-3 text-sm">
-            The backup tool includes private and public uploads and SHA-256 checksums. Recovery
-            drills use a separate database and document folder.
-          </p>
+          <Button
+            variant="outline"
+            onClick={() => downloadText("internmatch-recovery-checklist.txt", checklist)}
+          >
+            Download recovery checklist
+          </Button>
         </Card>
       </div>
     </>

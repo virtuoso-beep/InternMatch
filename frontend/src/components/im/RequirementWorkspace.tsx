@@ -30,12 +30,15 @@ import {
 import { inputClass, toFormError, type FormError } from "./formUtils";
 import { LetterForm } from "./EndorsementWorkspace";
 
+/** Requirement also met by the approved weekly reports of a finished internship (server: WeeklyReports). */
+const WEEKLY_REPORT = "dae-req-003";
 type Requirement = {
   id: number;
   is_required: boolean;
   due_at: string | null;
   scheduled_on: string | null;
   requirement_type: {
+    code?: string;
     name: string;
     kind: "document" | "event";
     /** The endorsement letter: uploaded once by the coordinator for the group, never by the student. */
@@ -59,6 +62,10 @@ type RequirementData = {
     file_name?: string | null;
     file_mime?: string | null;
   } | null;
+  /** Received date of a letter the coordinator uploaded that is still waiting for the Dean. */
+  endorsement_waiting_on?: string | null;
+  /** Date of the last weekly report, once the internship is finished and every report is approved. */
+  weekly_reports_done_on?: string | null;
 };
 type Submission = {
   id: number;
@@ -187,7 +194,7 @@ function StudentSemesters({ enrollments }: { enrollments: Enrollment[] }) {
                 {sorted.map((e) => (
                   <option key={e.id} value={e.id}>
                     {semesterName(e)}
-                    {e.moved_to_term ? " (extended)" : semesterOver(e) ? " (ended)" : " (current)"}
+                    {e.moved_to_term ? " · extended" : ""}
                   </option>
                 ))}
                 <option value="all">All semesters</option>
@@ -297,7 +304,11 @@ function StudentRequirements({
       .sort((a, b) => b.revision - a.revision);
   function state(requirement: Requirement) {
     if (requirement.requirement_type.coordinator_provided) {
-      return data?.endorsement ? "Completed" : "Not yet submitted";
+      return data?.endorsement
+        ? "Completed"
+        : data?.endorsement_waiting_on
+          ? "Waiting for the Dean"
+          : "Not yet submitted";
     }
     if (requirement.requirement_type.kind === "event") {
       const attendance = data?.attendances.find(
@@ -306,6 +317,7 @@ function StudentRequirements({
       return attendance?.confirmed_at ? "Approved" : attendance ? "Pending" : "Missing";
     }
     const status = submissions(requirement.id)[0]?.status;
+    if (!status && reportsDone(data, requirement)) return "Completed";
     return status === "approved"
       ? "Approved"
       : status === "rejected"
@@ -323,7 +335,8 @@ function StudentRequirements({
     filter === "All" ||
     state(item) === filter ||
     (filter === "Approved" && state(item) === "Completed") ||
-    (filter === "Missing" && state(item) === "Not yet submitted");
+    (filter === "Missing" && state(item) === "Not yet submitted") ||
+    (filter === "Pending" && state(item) === "Waiting for the Dean");
   const visible =
     data?.requirements.filter(
       (item) =>
@@ -435,6 +448,11 @@ function StudentRequirements({
                           },
                         );
                         dateLabel = status === "Approved" ? formatted : `Submitted ${formatted}`;
+                      } else if (status === "Completed") {
+                        dateLabel = new Date(data.weekly_reports_done_on!).toLocaleDateString(
+                          "en-US",
+                          { month: "short", day: "numeric", year: "numeric" },
+                        );
                       } else if (item.due_at) {
                         dateLabel = `Due ${new Date(item.due_at).toLocaleDateString("en-US", {
                           month: "short",
@@ -456,6 +474,9 @@ function StudentRequirements({
                             {status === "Completed" && <Pill tone="success">Completed</Pill>}
                             {status === "Not yet submitted" && (
                               <Pill tone="muted">Not yet submitted</Pill>
+                            )}
+                            {status === "Waiting for the Dean" && (
+                              <Pill tone="info">Waiting for the Dean</Pill>
                             )}
                           </td>
                           <td className="py-4 px-6 text-muted-foreground whitespace-nowrap">
@@ -490,6 +511,10 @@ function StudentRequirements({
                               >
                                 View
                               </button>
+                            ) : status === "Completed" ? (
+                              <span className="text-muted-foreground">
+                                All weekly reports approved
+                              </span>
                             ) : over ? (
                               <span className="text-muted-foreground">Semester over</span>
                             ) : (
@@ -1223,12 +1248,28 @@ function RequirementEditor({
   );
 }
 
+function reportsDone(
+  record: { weekly_reports_done_on?: string | null } | null | undefined,
+  requirement: Requirement,
+): boolean {
+  return requirement.requirement_type.code === WEEKLY_REPORT && !!record?.weekly_reports_done_on;
+}
+
 type TrackingRow = Enrollment &
   RequirementData & {
     is_synthetic?: boolean;
     endorsement_received_on?: string | null;
+    /** The internship is finished (nothing pending or running). */
+    internship_completed?: boolean;
+    /** A letter uploaded but still waiting for the Dean. */
+    endorsement_waiting_on?: string | null;
     /** The letter covering this student, for the preview. */
-    endorsement_letter?: { id: number; file_name: string | null; file_mime: string | null } | null;
+    endorsement_letter?: {
+      id: number;
+      host_id: number;
+      file_name: string | null;
+      file_mime: string | null;
+    } | null;
     /** The company the student is placed at (approved or active), for the endorsement letter. */
     placement_host?: { id: number; name: string } | null;
   };
@@ -1245,7 +1286,7 @@ type TrackingPage = {
 const SHOW_LABEL: Record<string, string> = {
   "Needs review": "Waiting for your review",
   Missing: "Student still has to submit",
-  "No endorsement letter": "Needs endorsement letter",
+  "No endorsement letter": "Endorsement letter not done yet",
   Complete: "Complete",
 };
 const SHOW_PARAM: Record<string, string> = {
@@ -1403,12 +1444,22 @@ function RequirementTracking({
 }
 
 type CellStatus =
-  "Approved" | "To review" | "Missing" | "Returned" | "Completed" | "Not yet submitted";
+  | "Approved"
+  | "To review"
+  | "Missing"
+  | "Returned"
+  | "Completed"
+  | "Not yet submitted"
+  | "Waiting for the Dean";
 
 /** Status of one requirement for one student, in the same words students see. */
 function cellStatus(record: TrackingRow, requirement: Requirement): CellStatus {
   if (requirement.requirement_type.coordinator_provided) {
-    return record.endorsement_received_on ? "Completed" : "Not yet submitted";
+    return record.endorsement_received_on
+      ? "Completed"
+      : record.endorsement_waiting_on
+        ? "Waiting for the Dean"
+        : "Not yet submitted";
   }
   if (requirement.requirement_type.kind === "event") {
     const attendance = record.attendances.find(
@@ -1425,7 +1476,9 @@ function cellStatus(record: TrackingRow, requirement: Requirement): CellStatus {
       ? "Returned"
       : latest
         ? "To review"
-        : "Missing";
+        : reportsDone(record, requirement)
+          ? "Completed"
+          : "Missing";
 }
 
 const CELL_TONE: Record<CellStatus, "success" | "warn" | "brand" | "muted" | "info"> = {
@@ -1435,6 +1488,7 @@ const CELL_TONE: Record<CellStatus, "success" | "warn" | "brand" | "muted" | "in
   Returned: "brand",
   Missing: "muted",
   "Not yet submitted": "muted",
+  "Waiting for the Dean": "info",
 };
 const DONE: CellStatus[] = ["Approved", "Completed"];
 
@@ -1488,7 +1542,10 @@ function StudentRequirementTable({
           <table className="w-full min-w-[720px] text-left text-sm">
             <thead className="bg-muted/30 text-xs text-muted-foreground">
               <tr>
-                <th scope="col" className="sticky left-0 z-10 bg-card px-4 py-3 font-semibold">
+                <th
+                  scope="col"
+                  className="sticky left-0 z-10 min-w-48 bg-card px-4 py-3 font-semibold"
+                >
                   Student
                 </th>
                 <th scope="col" className="px-3 py-3 font-semibold">
@@ -1516,6 +1573,11 @@ function StudentRequirementTable({
                         {row.student?.student_number} · {row.program_term.program.code}
                         {row.is_synthetic ? " · Test data" : ""}
                       </span>
+                      {row.internship_completed && (
+                        <span className="block text-xs text-muted-foreground">
+                          Internship completed
+                        </span>
+                      )}
                     </th>
                     <td className="px-3 py-3 whitespace-nowrap text-muted-foreground">
                       {done} of {list.length}
@@ -1613,6 +1675,50 @@ function EndorsementButton() {
   );
 }
 
+/** Which company the letter is for and every student it covers (only students of the current data mode). */
+function LetterStudents({ hostId, letterId }: { hostId: number; letterId: number }) {
+  const [letter, setLetter] = useState<{
+    host: { name: string } | null;
+    students: { id: number; name: string; student_number: string | null }[];
+  } | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    api<{
+      data: {
+        id: number;
+        host: { name: string } | null;
+        students: { id: number; name: string; student_number: string | null }[];
+      }[];
+    }>(`/hosts/${hostId}/endorsements`)
+      .then((result) => active && setLetter(result.data.find((l) => l.id === letterId) ?? null))
+      .catch((cause: Error) => active && setError(cause.message));
+    return () => {
+      active = false;
+    };
+  }, [hostId, letterId]);
+  if (error) return <p className="mt-3 text-xs text-muted-foreground">{error}</p>;
+  if (!letter) return null;
+  return (
+    <div className="mt-3 rounded-lg border border-border p-3">
+      <p className="font-medium">
+        {letter.host?.name ? `Letter to ${letter.host.name}` : "Students in this letter"} ·{" "}
+        {letter.students.length} {letter.students.length === 1 ? "student" : "students"}
+      </p>
+      <ol className="mt-2 max-h-48 list-decimal space-y-0.5 overflow-y-auto pl-5">
+        {letter.students.map((st) => (
+          <li key={st.id}>
+            {st.name}
+            {st.student_number && (
+              <span className="text-muted-foreground"> ({st.student_number})</span>
+            )}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
 /** The endorsement letter cell: status, and the upload form (company chosen in the form if not placed). */
 function EndorsementCell({ record, onChanged }: { record: TrackingRow; onChanged: () => void }) {
   const [uploading, setUploading] = useState(false);
@@ -1626,6 +1732,12 @@ function EndorsementCell({ record, onChanged }: { record: TrackingRow; onChanged
           year: "numeric",
         })}
         . To edit it, open the company's page (Host Establishments).
+        {record.endorsement_letter && (
+          <LetterStudents
+            hostId={record.endorsement_letter.host_id}
+            letterId={record.endorsement_letter.id}
+          />
+        )}
         {record.endorsement_letter?.file_name && (
           <div className="mt-3">
             <FilePreview
@@ -1635,6 +1747,19 @@ function EndorsementCell({ record, onChanged }: { record: TrackingRow; onChanged
             />
           </div>
         )}
+      </div>
+    );
+  }
+  if (record.endorsement_waiting_on) {
+    return (
+      <div className="text-sm">
+        Uploaded. The letter covering this student (received on{" "}
+        {new Date(record.endorsement_waiting_on).toLocaleDateString("en-US", {
+          month: "short",
+          day: "numeric",
+          year: "numeric",
+        })}
+        ) is waiting for the Dean. It becomes Completed when the Dean approves it.
       </div>
     );
   }
@@ -1784,7 +1909,9 @@ function ReviewDialog({
             <DocumentPreview key={preview.id} submission={preview} />
           ) : (
             <div className="flex h-[40vh] items-center justify-center rounded-lg border border-dashed text-sm text-muted-foreground">
-              The student has not uploaded this document yet.
+              {reportsDone(record, requirement)
+                ? "No file needed: an approved weekly report covers every week worked."
+                : "The student has not uploaded this document yet."}
             </div>
           )}
         </div>

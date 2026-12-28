@@ -1,7 +1,7 @@
 import { TermSlot, TermTabs } from "./TermBar";
 import { useEffect, useState } from "react";
 import { ClipboardList } from "lucide-react";
-import { api } from "@/lib/api";
+import { listApi, api } from "@/lib/api";
 import {
   Button,
   Card,
@@ -32,6 +32,8 @@ type Assessment = {
 type RecordRow = {
   placement: Placement;
   progress?: Monitoring["progress"];
+  /** Attendance records per status that still need someone to act. */
+  attendance?: { pending: number; flagged: number; returned: number; disputed: number };
   evaluations?: Assessment[];
   error?: string;
 };
@@ -49,6 +51,7 @@ export function CoordinatorMonitoring({ mode }: { mode: "progress" | "evaluation
     all: number;
     attention: number;
     no_evaluation: number;
+    disputed?: number;
   } | null>(null);
   // Typing waits a moment before searching, so each key press does not start a request.
   const [term, setTerm] = useState("");
@@ -73,15 +76,23 @@ export function CoordinatorMonitoring({ mode }: { mode: "progress" | "evaluation
       if (filter !== "all") params.set("show", filter);
       if (period === "history") params.set("period", "history");
       if (period === "history" && historyTerm) params.set("history_term_id", historyTerm);
-      const result = await api<{
-        data: (Placement & { progress?: Monitoring["progress"]; evaluations?: Assessment[] })[];
+      const result = await listApi<{
+        data: (Placement & {
+          progress?: Monitoring["progress"];
+          attendance?: RecordRow["attendance"];
+          evaluations?: Assessment[];
+        })[];
         last_page: number;
         total?: number;
-        counts?: { all: number; attention: number; no_evaluation: number };
+        counts?: { all: number; attention: number; no_evaluation: number; disputed?: number };
       }>(`/placements?${params}`);
       const records: RecordRow[] = result.data.map((placement) =>
         mode === "progress"
-          ? { placement, ...(placement.progress ? { progress: placement.progress } : {}) }
+          ? {
+              placement,
+              ...(placement.progress ? { progress: placement.progress } : {}),
+              ...(placement.attendance ? { attendance: placement.attendance } : {}),
+            }
           : { placement, evaluations: placement.evaluations ?? [] },
       );
       if (active) {
@@ -151,9 +162,14 @@ export function CoordinatorMonitoring({ mode }: { mode: "progress" | "evaluation
                 }}
                 options={[
                   ["all", "All", counts?.all],
-                  mode === "progress"
-                    ? ["attention", "Needs attention", counts?.attention]
-                    : ["no_evaluation", "No submitted evaluation", counts?.no_evaluation],
+                  ...(mode === "progress"
+                    ? ([
+                        ["attention", "Needs attention", counts?.attention],
+                        ["disputed", "Disputed attendance", counts?.disputed],
+                      ] as const)
+                    : ([
+                        ["no_evaluation", "No submitted evaluation", counts?.no_evaluation],
+                      ] as const)),
                 ]}
               />
             }
@@ -262,6 +278,22 @@ export function CoordinatorMonitoring({ mode }: { mode: "progress" | "evaluation
                                     {f.description}
                                   </p>
                                 ))}
+                                {row.attendance && (
+                                  <p className="mt-1 flex flex-wrap gap-1 text-xs">
+                                    {row.attendance.disputed > 0 && (
+                                      <Pill tone="brand">{row.attendance.disputed} disputed</Pill>
+                                    )}
+                                    {row.attendance.pending > 0 && (
+                                      <Pill tone="info">{row.attendance.pending} pending</Pill>
+                                    )}
+                                    {row.attendance.flagged + row.attendance.returned > 0 && (
+                                      <Pill tone="warn">
+                                        {row.attendance.flagged + row.attendance.returned} need
+                                        correction
+                                      </Pill>
+                                    )}
+                                  </p>
+                                )}
                               </>
                             )}
                           </td>
@@ -323,7 +355,7 @@ export function CoordinatorMonitoring({ mode }: { mode: "progress" | "evaluation
                     value={detail}
                     onChange={setDetail}
                     options={[
-                      ["Time logs", "Daily time logs", undefined],
+                      ["Time logs", "Attendance", undefined],
                       ["Weekly journals", "Weekly journals", undefined],
                       ["Evaluations", "Evaluations", undefined],
                     ]}
@@ -346,7 +378,9 @@ export function CoordinatorMonitoring({ mode }: { mode: "progress" | "evaluation
                   ? counts.all
                   : filter === "attention"
                     ? counts.attention
-                    : counts.no_evaluation
+                    : filter === "disputed"
+                      ? counts.disputed
+                      : counts.no_evaluation
                 : undefined
             }
             perPage={30}

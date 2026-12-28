@@ -35,6 +35,12 @@ class Moa extends Model
     /** Days of remaining validity at or below which an active agreement counts as expiring (spec §5). */
     public const EXPIRING_DAYS = 60;
 
+    /**
+     * An active agreement needs an end date in the database. In-campus training is at the university itself and does
+     * not end, so its record holds this day and the screens show "No expiration" (frontend/src/lib/agreement.ts).
+     */
+    public const NO_EXPIRY = '2099-12-31';
+
     protected $appends = ['lifecycle_status'];
 
     /**

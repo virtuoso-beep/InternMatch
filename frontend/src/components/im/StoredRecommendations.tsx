@@ -1,3 +1,5 @@
+import { expiryText } from "@/lib/agreement";
+import { scheduleText, type OpportunitySchedule } from "@/lib/opportunitySchedule";
 import { Paged } from "./Paged";
 import { useEffect, useState } from "react";
 import { api, mutate } from "@/lib/api";
@@ -5,7 +7,7 @@ import { Button, Card, Field, Pill, ViewModal, formatSimilarity } from "./ui";
 import { ConfirmButton } from "./actions";
 import { SimilarityScoreLabel } from "./SimilarityScoreLabel";
 
-type Skill = { name: string; level: number | null; minimum_level: number };
+type Skill = { name: string; listed?: boolean; level: number | null; minimum_level: number };
 type Recommendation = {
   id: number;
   rank: number;
@@ -28,13 +30,16 @@ type Recommendation = {
     qualifications?: string | null;
   };
 };
-type Available = {
+type Available = OpportunitySchedule & {
   id: number;
   eligibility: { capacity_remaining: number; moa_expires_on: string };
 };
 type Sort = "Highest similarity" | "Nearest" | "Most slots";
 type Freshness = { state: "current" | "outdated" | "missing" | "no_skills"; reasons: string[] };
 type RecommendationList = { data: Recommendation[]; freshness?: Freshness; why_empty?: string[] };
+
+/** Imported skills have no level; lists saved before `listed` existed only kept the level. */
+const hasSkill = (skill: Skill) => skill.listed ?? skill.level !== null;
 
 export function StoredRecommendations({ enrollmentId }: { enrollmentId: number }) {
   const [items, setItems] = useState<Recommendation[] | null>(null);
@@ -232,15 +237,16 @@ export function StoredRecommendations({ enrollmentId }: { enrollmentId: number }
             <div className="grid gap-5 xl:grid-cols-2">
               {shown.map((item) => {
                 const skills = item.snapshot.competencies;
-                const recorded = skills?.filter((skill) => skill.level !== null) ?? [];
-                const average = recorded.length
-                  ? recorded.reduce((sum, skill) => sum + (skill.level ?? 0), 0) / recorded.length
+                const recorded = skills?.filter(hasSkill) ?? [];
+                const rated = recorded.filter((skill) => skill.level !== null);
+                const average = rated.length
+                  ? rated.reduce((sum, skill) => sum + (skill.level ?? 0), 0) / rated.length
                   : null;
                 const eligible = availability.get(item.opportunity_id)!;
                 const sent = interested.includes(item.opportunity_id);
                 return (
                   <Card key={item.id} className="flex flex-col p-6">
-                    <div className="flex items-start justify-between gap-4">
+                    <div className="flex flex-col items-start justify-between gap-4 sm:flex-row">
                       <div className="min-w-0">
                         <h3 className="text-xl font-semibold">
                           {item.snapshot.host_name ?? "Opportunity " + item.opportunity_id}
@@ -267,7 +273,7 @@ export function StoredRecommendations({ enrollmentId }: { enrollmentId: number }
                       </div>
                       <span className="shrink-0">
                         <Pill tone="muted">
-                          Rank {item.rank} · <SimilarityScoreLabel />{" "}
+                          Rank {item.rank} · <SimilarityScoreLabel align="end" />{" "}
                           {formatSimilarity(item.similarity_score)}
                         </Pill>
                       </span>
@@ -280,13 +286,10 @@ export function StoredRecommendations({ enrollmentId }: { enrollmentId: number }
                         </p>
                         <div className="mt-2 flex flex-wrap gap-2">
                           {skills.map((skill) => (
-                            <Pill
-                              key={skill.name}
-                              tone={skill.level === null ? "muted" : "success"}
-                            >
-                              {skill.level === null
-                                ? `${skill.name} · you do not have it yet`
-                                : skill.name}
+                            <Pill key={skill.name} tone={hasSkill(skill) ? "success" : "muted"}>
+                              {hasSkill(skill)
+                                ? skill.name
+                                : `${skill.name} · you do not have it yet`}
                             </Pill>
                           ))}
                         </div>
@@ -314,7 +317,7 @@ export function StoredRecommendations({ enrollmentId }: { enrollmentId: number }
                       />
                       <Field
                         label="Memorandum of Agreement valid through"
-                        value={eligible.moa_expires_on}
+                        value={expiryText(eligible.moa_expires_on)}
                       />
                       <Field
                         label="Available program slots"
@@ -366,12 +369,26 @@ export function StoredRecommendations({ enrollmentId }: { enrollmentId: number }
           )}
         </Paged>
       )}
-      {details && <RecommendationDetails item={details} onClose={() => setDetails(null)} />}
+      {details && (
+        <RecommendationDetails
+          item={details}
+          schedule={available.find((entry) => entry.id === details.opportunity_id)}
+          onClose={() => setDetails(null)}
+        />
+      )}
     </div>
   );
 }
 
-function RecommendationDetails({ item, onClose }: { item: Recommendation; onClose: () => void }) {
+function RecommendationDetails({
+  item,
+  schedule,
+  onClose,
+}: {
+  item: Recommendation;
+  schedule?: OpportunitySchedule | undefined;
+  onClose: () => void;
+}) {
   const place = `${item.snapshot.host_name ?? ""}${item.snapshot.city ? " · " + item.snapshot.city : ""}`;
   return (
     <ViewModal
@@ -388,6 +405,8 @@ function RecommendationDetails({ item, onClose }: { item: Recommendation; onClos
       <p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">
         {item.snapshot.tasks || "No tasks recorded."}
       </p>
+      <h3 className="mt-5 font-semibold">Schedule</h3>
+      <p className="mt-2 text-sm text-muted-foreground">{scheduleText(schedule ?? {})}</p>
       {item.snapshot.qualifications ? (
         <>
           <h3 className="mt-5 font-semibold">Company qualifications</h3>

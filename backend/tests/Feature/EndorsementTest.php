@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Enums\Role;
+use App\Models\AcademicTerm;
 use App\Models\HostEstablishment;
 use App\Models\Opportunity;
 use App\Models\Placement;
@@ -15,6 +16,7 @@ use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
 /** One endorsement letter, uploaded by the coordinator, completes the requirement for the students it covers. */
@@ -81,8 +83,8 @@ class EndorsementTest extends TestCase
         // "Received by" suggestions: the company contact first.
         $this->host->update(['contact_name' => 'Andre Sumalpong']);
         $this->assertSame(['name' => 'Andre Sumalpong', 'role' => 'Company contact'], $this->getJson("/api/v1/hosts/{$this->host->id}/endorsement-options")->json('people.0'));
-        // An empty or short list says why students are missing (here: one test student).
-        $this->assertSame(1, $this->getJson("/api/v1/hosts/{$this->host->id}/endorsement-options")->json('not_listed.test_students'));
+        // Real data never looks at test data: the test student is not counted or mentioned (user rule, 2026-12-15).
+        $this->assertSame(0, $this->getJson("/api/v1/hosts/{$this->host->id}/endorsement-options")->json('not_listed.test_students'));
 
         $id = $this->upload([$ana, $ben])->assertCreated()->assertJsonCount(2, 'data.students')->json('data.id'); // Carl unchecked
         // The file name and type come along so the student's page can preview the letter.
@@ -107,22 +109,37 @@ class EndorsementTest extends TestCase
         $this->assertDatabaseHas('audit_logs', ['action' => 'endorsement.deleted']);
     }
 
-    public function test_with_include_test_data_on_a_letter_can_be_uploaded_for_test_students(): void
+    /** A batch of a test semester (same program): test students live only there. */
+    private function practiceBatch(): ProgramTerm
+    {
+        return ProgramTerm::factory()->create(['program_id' => $this->term->program_id, 'academic_term_id' => AcademicTerm::factory()->create(['is_synthetic' => true])->id]);
+    }
+
+    private function postLetter(HostEstablishment $host, ProgramTerm $batch, array $ids, bool $test)
+    {
+        return $this->actingAs($this->coordinator)->post("/api/v1/hosts/{$host->id}/endorsements".($test ? '?include_synthetic=1' : ''), [
+            'program_id' => $batch->program_id, 'academic_term_id' => $batch->academic_term_id,
+            'file' => UploadedFile::fake()->create('endorsement.pdf', 80, 'application/pdf'),
+            'received_by' => 'Andre Sumalpong', 'received_on' => '2026-11-16', 'student_enrollment_ids' => $ids,
+        ], ['Accept' => 'application/json']);
+    }
+
+    public function test_with_the_switch_on_only_test_students_of_test_semesters_are_offered_and_saved(): void
     {
         $real = $this->placed();
-        $test = $this->placed('approved', ['is_synthetic' => true]);
+        $batch = $this->practiceBatch();
+        $test = StudentEnrollment::factory()->create(['program_term_id' => $batch->id, 'is_synthetic' => true]);
         // Off: test students are neither offered nor accepted.
         $this->assertSame([$real->id], array_column($this->actingAs($this->coordinator)->getJson("/api/v1/hosts/{$this->host->id}/endorsement-options")->json('students'), 'id'));
         $this->upload([$test])->assertUnprocessable();
-        // On: both are offered and the test student's letter is saved.
-        $offered = $this->getJson("/api/v1/hosts/{$this->host->id}/endorsement-options?include_synthetic=1")->assertOk()->json('students');
-        $this->assertEqualsCanonicalizing([$real->id, $test->id], array_column($offered, 'id'));
-        $this->actingAs($this->coordinator)->post("/api/v1/hosts/{$this->host->id}/endorsements?include_synthetic=1", [
-            'program_id' => $this->term->program_id, 'academic_term_id' => $this->term->academic_term_id,
-            'file' => UploadedFile::fake()->create('endorsement.pdf', 80, 'application/pdf'),
-            'received_by' => 'Andre Sumalpong', 'received_on' => '2026-11-16', 'student_enrollment_ids' => [$test->id],
-        ], ['Accept' => 'application/json'])->assertCreated()->assertJsonCount(1, 'data.students');
+        // On: only test semesters and their test students; the shared (real) company is used as it is.
+        $options = $this->getJson("/api/v1/hosts/{$this->host->id}/endorsement-options?include_synthetic=1&program_id={$batch->program_id}&academic_term_id={$batch->academic_term_id}")->assertOk();
+        $this->assertSame([$batch->academic_term_id], array_column($options->json('terms'), 'id'));
+        $this->assertSame([$test->id], array_column($options->json('students'), 'id'));
+        $this->postLetter($this->host, $this->term, [$real->id], true)->assertUnprocessable();
+        $this->postLetter($this->host, $batch, [$test->id], true)->assertCreated()->assertJsonCount(1, 'data.students');
         $this->assertSame('2026-11-16', $this->endorsementOf($test)['received_on']);
+        $this->assertFalse((bool) $this->host->fresh()->is_synthetic);
     }
 
     public function test_the_letter_is_read_and_the_students_it_names_are_found(): void
@@ -201,23 +218,18 @@ class EndorsementTest extends TestCase
             ->assertJsonPath('message', 'This record was not found. It may have been removed, or it is not available to you.');
     }
 
-    public function test_a_test_company_takes_test_students_of_a_real_term_but_never_real_students(): void
+    public function test_a_test_company_takes_test_students_of_test_semesters_but_never_real_students(): void
     {
-        // Batch 3: test students enrolled in the real semester. A test company offers that term, test students only.
         $test = HostEstablishment::factory()->create(['is_synthetic' => true]);
-        DB::table('host_program_capacity')->insert(['host_establishment_id' => $test->id, 'program_id' => $this->term->program_id, 'academic_term_id' => $this->term->academic_term_id, 'capacity' => 5]);
+        $batch = $this->practiceBatch();
+        DB::table('host_program_capacity')->insert(['host_establishment_id' => $test->id, 'program_id' => $batch->program_id, 'academic_term_id' => $batch->academic_term_id, 'capacity' => 5]);
         $real = StudentEnrollment::factory()->create(['program_term_id' => $this->term->id]);
-        $practice = StudentEnrollment::factory()->create(['program_term_id' => $this->term->id, 'is_synthetic' => true]);
-        $options = $this->actingAs($this->coordinator)->getJson("/api/v1/hosts/{$test->id}/endorsement-options?include_synthetic=1&program_id={$this->term->program_id}&academic_term_id={$this->term->academic_term_id}")->assertOk();
-        $this->assertContains($this->term->academic_term_id, array_column($options->json('terms'), 'id'));
+        $practice = StudentEnrollment::factory()->create(['program_term_id' => $batch->id, 'is_synthetic' => true]);
+        $options = $this->actingAs($this->coordinator)->getJson("/api/v1/hosts/{$test->id}/endorsement-options?include_synthetic=1&program_id={$batch->program_id}&academic_term_id={$batch->academic_term_id}")->assertOk();
+        $this->assertNotContains($this->term->academic_term_id, array_column($options->json('terms'), 'id'));
         $this->assertSame([$practice->id], array_column($options->json('students'), 'id'));
-        $post = fn (array $ids) => $this->actingAs($this->coordinator)->post("/api/v1/hosts/{$test->id}/endorsements?include_synthetic=1", [
-            'program_id' => $this->term->program_id, 'academic_term_id' => $this->term->academic_term_id,
-            'file' => UploadedFile::fake()->create('endorsement.pdf', 80, 'application/pdf'),
-            'received_by' => 'Andre Sumalpong', 'received_on' => '2026-11-16', 'student_enrollment_ids' => $ids,
-        ], ['Accept' => 'application/json']);
-        $post([$real->id])->assertUnprocessable();
-        $post([$practice->id])->assertCreated()->assertJsonCount(1, 'data.students');
+        $this->postLetter($test, $batch, [$real->id], true)->assertUnprocessable();
+        $this->postLetter($test, $batch, [$practice->id], true)->assertCreated()->assertJsonCount(1, 'data.students');
     }
 
     public function test_students_placed_at_another_company_cannot_be_endorsed_here(): void
@@ -247,5 +259,93 @@ class EndorsementTest extends TestCase
         $this->assertEqualsCanonicalizing(['Endorsement Letter', 'Resume', 'Application Letter', 'Institutional Requirements'], $names);
         $this->assertFalse((bool) $combined->fresh()->is_active);
         $this->assertSame(3, DB::table('program_requirement_templates')->where('program_id', $this->term->program_id)->count());
+    }
+
+    public function test_rotation_students_placed_at_another_station_can_still_be_endorsed(): void
+    {
+        $this->term->program->update(['code' => 'BSCRIM']);
+        $rotating = StudentEnrollment::factory()->create(['program_term_id' => $this->term->id]);
+        $station = HostEstablishment::factory()->create();
+        $opportunity = Opportunity::factory()->create(['host_establishment_id' => $station->id, 'academic_term_id' => $this->term->academic_term_id]);
+        Placement::factory()->create(['student_enrollment_id' => $rotating->id, 'opportunity_id' => $opportunity->id, 'host_establishment_id' => $station->id, 'status' => 'approved']);
+        $this->upload([$rotating])->assertCreated()->assertJsonCount(1, 'data.students');
+    }
+
+    public function test_real_data_never_reads_test_students(): void
+    {
+        $testTerm = AcademicTerm::factory()->create(['is_synthetic' => true]);
+        $testBatch = ProgramTerm::factory()->create(['program_id' => $this->term->program_id, 'academic_term_id' => $testTerm->id]);
+        $tester = StudentEnrollment::factory()->create(['program_term_id' => $testBatch->id]);
+        $tester->forceFill(['is_synthetic' => true])->save();
+        $pdf = new Dompdf;
+        $pdf->loadHtml('<p>We endorse:</p><p>Student No. '.$tester->student->student_number.'</p>');
+        $pdf->render();
+        $path = tempnam(sys_get_temp_dir(), 'letter').'.pdf';
+        file_put_contents($path, $pdf->output());
+        $result = $this->actingAs($this->coordinator)->post("/api/v1/hosts/{$this->host->id}/endorsements/scan", [
+            'file' => new UploadedFile($path, 'letter.pdf', 'application/pdf', null, true),
+            'program_id' => $this->term->program_id, 'academic_term_id' => $this->term->academic_term_id,
+        ], ['Accept' => 'application/json'])->assertOk();
+        // Real data does not look at test data at all: the test student is not found, not ticked, not mentioned.
+        $this->assertSame([], $result->json('student_ids'));
+        $this->assertSame([], $result->json('found'));
+        $this->assertNull($result->json('test_students_named'));
+        @unlink($path);
+    }
+
+    public function test_a_stored_number_with_letters_is_found_by_its_digits(): void
+    {
+        $student = $this->placed();
+        $student->student->update(['student_number' => 'T-146140']);
+        $student->student->user->update(['name' => 'Zed Unmatched Name']);
+        $pdf = new Dompdf;
+        $pdf->loadHtml('<p>We endorse:</p><table><tr><td>1</td><td>Someone Else</td><td>146140</td></tr></table>');
+        $pdf->render();
+        $path = tempnam(sys_get_temp_dir(), 'letter').'.pdf';
+        file_put_contents($path, $pdf->output());
+        $result = $this->actingAs($this->coordinator)->post("/api/v1/hosts/{$this->host->id}/endorsements/scan", [
+            'file' => new UploadedFile($path, 'letter.pdf', 'application/pdf', null, true),
+            'program_id' => $this->term->program_id, 'academic_term_id' => $this->term->academic_term_id,
+        ], ['Accept' => 'application/json'])->assertOk();
+        $this->assertSame([$student->id], $result->json('student_ids'));
+        $this->assertSame([], $result->json('unknown_student_ids'));
+        @unlink($path);
+    }
+
+    private function scanFile(string $path, string $name, string $mime): TestResponse
+    {
+        return $this->actingAs($this->coordinator)->post("/api/v1/hosts/{$this->host->id}/endorsements/scan", [
+            'file' => new UploadedFile($path, $name, $mime, null, true),
+            'program_id' => $this->term->program_id, 'academic_term_id' => $this->term->academic_term_id,
+        ], ['Accept' => 'application/json'])->assertOk();
+    }
+
+    public function test_a_word_letter_is_read(): void
+    {
+        $student = $this->placed();
+        $student->student->user->update(['name' => 'Marites E Sample']);
+        $path = tempnam(sys_get_temp_dir(), 'letter').'.docx';
+        $zip = new \ZipArchive;
+        $zip->open($path, \ZipArchive::CREATE);
+        $zip->addFromString('word/document.xml', '<w:document xmlns:w="w"><w:body><w:p><w:r><w:t>Endorsed students:</w:t></w:r></w:p>'
+            .'<w:tbl><w:tr><w:tc><w:p><w:r><w:t>1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>SAMPLE, MARITES E.</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>');
+        $zip->close();
+        $this->assertSame([$student->id], $this->scanFile($path, 'letter.docx', 'application/zip')->json('student_ids'));
+        @unlink($path);
+    }
+
+    public function test_a_glued_initial_still_matches_but_a_different_initial_does_not(): void
+    {
+        [$nena, $rico] = [$this->placed(), $this->placed()];
+        $nena->student->user->update(['name' => 'Nena T Example']);
+        $rico->student->user->update(['name' => 'Rico Paul C. Specimen']);
+        $pdf = new Dompdf;
+        // As a scan reads it: the initial glued to the first name; and a namesake with another middle initial.
+        $pdf->loadHtml('<p>We endorse:</p><p>1. EXAMPLE, NENAT.</p><p>2. SPECIMEN, RICO PAUL G.</p>');
+        $pdf->render();
+        $path = tempnam(sys_get_temp_dir(), 'letter').'.pdf';
+        file_put_contents($path, $pdf->output());
+        $this->assertSame([$nena->id], $this->scanFile($path, 'letter.pdf', 'application/pdf')->json('student_ids'));
+        @unlink($path);
     }
 }

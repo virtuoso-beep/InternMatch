@@ -7,6 +7,7 @@ use App\Enums\Role;
 use App\Models\GeneratedReport;
 use App\Models\ProgramTerm;
 use App\Models\User;
+use App\Support\SyntheticData;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
@@ -16,7 +17,9 @@ class ReportManagement
     {
         abort_unless($actor->hasPermission(Permission::ViewReports), 403);
 
-        return ProgramTerm::whereIn('program_id', $actor->programs()->select('programs.id'));
+        // Only the batches of the environment being worked in (Test data switch).
+        return ProgramTerm::whereIn('program_id', $actor->programs()->select('programs.id'))
+            ->where('program_terms.is_synthetic', SyntheticData::testView(request()));
     }
 
     public static function query(User $actor): Builder

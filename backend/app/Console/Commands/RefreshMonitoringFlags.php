@@ -49,7 +49,7 @@ class RefreshMonitoringFlags extends Command
                         $recipients = collect($condition['notify'] ?? array_keys($byRole))->flatMap(fn ($role) => $byRole[$role] ?? collect());
                         foreach ($recipients->unique('id') as $user) {
                             if ($user->status->value === 'active') {
-                                $user->notify(new PortalNotification('Internship progress needs attention', 'Placement #'.$placement->id.': '.$condition['description']));
+                                $user->notify(new PortalNotification('Internship progress needs attention', 'Placement #'.$placement->id.': '.$condition['description'], [], (bool) $placement->is_synthetic));
                             }
                         }
                         $count++;

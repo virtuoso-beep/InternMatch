@@ -2,7 +2,7 @@ import { capitalizeName } from "@/lib/personName";
 import { Select } from "./Select";
 import { RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { api, mutate } from "@/lib/api";
+import { listApi, api, mutate } from "@/lib/api";
 import type { PlacementReference } from "@/lib/placement";
 import { useSessionUser } from "./SessionGuard";
 import { Plus } from "lucide-react";
@@ -83,7 +83,7 @@ export function AccountRegistry({ studentsOnly = false }: { studentsOnly?: boole
     // Keep what is on screen until the new results arrive, so nothing jumps.
     setLoadError("");
     Promise.all([
-      api<{
+      listApi<{
         data: Account[];
         last_page: number;
         total?: number;
@@ -420,9 +420,6 @@ export function AccountRegistry({ studentsOnly = false }: { studentsOnly?: boole
                 No accounts match these filters.
               </p>
             )}
-            <p className="mt-3 text-sm text-muted-foreground">
-              Showing {visible?.length} of {total} accounts.
-            </p>
           </>
         )}
       </Card>
@@ -443,7 +440,7 @@ export function AccountRegistry({ studentsOnly = false }: { studentsOnly?: boole
               />
             ))}
       </div>
-      {last > 1 && (
+      {!!total && (
         <ListPager
           page={page}
           lastPage={last}

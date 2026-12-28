@@ -1,3 +1,4 @@
+import { pageRows } from "@/lib/smallScreen";
 import { byProgram } from "@/lib/programOrder";
 import { AddStudentButton } from "./AddStudent";
 import { termName, termWithDates } from "@/lib/term";
@@ -7,7 +8,7 @@ import { useEffect, useState } from "react";
 import { ArrowRight, History, Search } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmButton, ReasonButton } from "./actions";
-import { api, mutate, clearApiCache } from "@/lib/api";
+import { listApi, api, mutate, clearApiCache } from "@/lib/api";
 import { activationLabel } from "@/lib/activation";
 import {
   Button,
@@ -18,6 +19,7 @@ import {
   FormField,
   FormGrid,
   FormModal,
+  ViewModal,
   FormSection,
   PageHeader,
   Row,
@@ -40,6 +42,8 @@ import { ExtendInternshipDialog, MoveToTermDialog, type MoveCandidate } from "./
 import { SimilarityScoreLabel } from "./SimilarityScoreLabel";
 import { endAfter } from "@/lib/schedule";
 
+/** Filter tab: students who have not recorded their sex in their Profile (male-only and female-only companies). */
+const NO_SEX = "Gender not confirmed";
 type Enrollment = {
   id: number;
   status: string;
@@ -48,6 +52,8 @@ type Enrollment = {
   target_completion_on?: string | null;
   student: {
     student_number: string;
+    /** As recorded by the school; decides male-only and female-only companies. */
+    sex?: string | null;
     user: {
       id: number;
       name: string;
@@ -98,15 +104,48 @@ type Review = {
   skills?: { name: string; has: boolean }[];
   distance_km?: number | null;
   available_slots?: number;
+  made_after_placement?: boolean;
   moa_status?: string;
   generation_id?: string;
   generated_at?: string | null;
   id: number;
   student_name: string;
+  student_enrollment_id: number;
+  opportunity_id: number;
+  /** Program and semester, for example "BSIT · AY 2025–2026 · 2nd Semester". */
+  batch: string;
+  placed_at?: { host_name: string; status: string } | null;
   program: string;
   explanation: string;
-  history: { id: number; judgment: string; reason: string; approved_at: string }[];
+  history: {
+    id: number;
+    judgment: string;
+    reason: string;
+    approved_at: string;
+    by?: string | null;
+  }[];
+  /** Worked out by the system for the coordinator to check; never a judgment until the coordinator saves it. */
+  suggestion?: { judgment: "suitable" | "unsuitable" | null; reason: string };
 };
+
+/** What a saved judgment leads to. A student who already has a company has nothing left to approve. */
+function afterJudgment(record: Review, judgment: string) {
+  const title = `Saved: ${record.student_name} is marked ${judgment === "suitable" ? "Suitable" : judgment === "unsuitable" ? "Not suitable" : "Unsure"}`;
+  const placed = record.placed_at;
+  if (placed && !["incomplete", "rejected", "cancelled"].includes(placed.status))
+    return {
+      title,
+      detail: `There is nothing to approve: this student already has a company (${placed.host_name}). The placement does not change.`,
+      approve: false,
+    };
+  if (judgment === "suitable")
+    return {
+      title,
+      detail: "This company is now listed first for the student in Pending Approvals.",
+      approve: true,
+    };
+  return { title, detail: "The student's placement does not change.", approve: false };
+}
 
 export function CoordinatorStudents() {
   const [rows, setRows] = useState<Enrollment[] | null>(null);
@@ -193,6 +232,8 @@ export function CoordinatorStudents() {
     "Moved",
     "Not continuing",
     "Withdrawn",
+    // Not a placement status: students who have not recorded their sex in their Profile yet.
+    NO_SEX,
   ];
   // "Not activated first": accounts that need a new link (expired, e-mail failed, never sent), then links still
   // waiting to be used, then activated accounts.
@@ -216,7 +257,7 @@ export function CoordinatorStudents() {
   const countOf = (option: string) =>
     (rows ?? []).filter(
       (r) =>
-        (option === "All" || label(r) === option) &&
+        (option === "All" || (option === NO_SEX ? !r.student.sex : label(r) === option)) &&
         (!term || r.program_term.academic_term.name === term) &&
         (!program || r.program_term.program.code === program) &&
         `${studentName(r.student.user)} ${r.student.student_number} ${r.student.user?.email ?? ""} ${r.program_term.academic_term.name} ${r.current_placement?.host_establishment.name ?? ""}`
@@ -226,7 +267,7 @@ export function CoordinatorStudents() {
   const filtered = (rows ?? [])
     .filter(
       (r) =>
-        (filter === "All" || label(r) === filter) &&
+        (filter === "All" || (filter === NO_SEX ? !r.student.sex : label(r) === filter)) &&
         (!term || r.program_term.academic_term.name === term) &&
         (!program || r.program_term.program.code === program) &&
         `${studentName(r.student.user)} ${r.student.student_number} ${r.student.user?.email ?? ""} ${r.program_term.academic_term.name} ${r.current_placement?.host_establishment.name ?? ""}`
@@ -245,7 +286,7 @@ export function CoordinatorStudents() {
               : byName(a, b),
     );
   const pages = Math.max(1, Math.ceil(filtered.length / 20));
-  const visible = filtered.slice((page - 1) * 20, page * 20);
+  const visible = pageRows(filtered, page, 20);
   // Move to next term: History → Not placed, many students at once.
   const selecting = history && filter === "Not placed";
   const movable = filtered.filter((r) => r.can_move);
@@ -621,7 +662,8 @@ export function CoordinatorStudents() {
                         </div>
                       )}
                       {(history || r.term_ended) && (
-                        // Past terms are view-only: View, and for a student never placed, Move or Not continuing.
+                        // Past terms: View and Edit (older records can be corrected), and for a student never placed,
+                        // Move or Not continuing.
                         <div className="flex flex-wrap gap-2">
                           <Button
                             size="sm"
@@ -630,6 +672,11 @@ export function CoordinatorStudents() {
                           >
                             View
                           </Button>
+                          {r.status === "enrolled" && (
+                            <Button size="sm" variant="outline" onClick={() => setEditing(r)}>
+                              Edit enrollment
+                            </Button>
+                          )}
                           {r.can_move && (
                             <>
                               <Button size="sm" onClick={() => setMoving([candidate(r)])}>
@@ -655,28 +702,49 @@ export function CoordinatorStudents() {
                           )}
                         </div>
                       )}
-                      {!history && !r.term_ended && r.status === "enrolled" && (
-                        <div className="flex flex-wrap gap-2">
-                          <Button size="sm" variant="outline" onClick={() => setEditing(r)}>
-                            Edit enrollment
-                          </Button>
-                          {!r.current_placement && (
-                            <ReasonButton
-                              size="sm"
-                              title={`Withdraw ${studentName(r.student.user)} from ${r.program_term.program.code} · ${termName(r.program_term.academic_term)}`}
-                              description="The enrollment becomes withdrawn. Its records and audit history are kept. Only students with no placement history can be withdrawn."
-                              submitLabel="Withdraw"
-                              success="Enrollment withdrawn"
-                              onSubmit={(reason) =>
-                                mutate(`/enrollments/${r.id}/withdraw`, { reason })
-                              }
-                              onDone={() => setRevision((v) => v + 1)}
-                            >
-                              Withdraw
-                            </ReasonButton>
-                          )}
-                        </div>
-                      )}
+                      {!history &&
+                        !r.term_ended &&
+                        (r.status === "enrolled" || r.status === "withdrawn") && (
+                          <div className="flex flex-wrap gap-2">
+                            {r.status === "enrolled" && (
+                              <Button size="sm" variant="outline" onClick={() => setEditing(r)}>
+                                Edit enrollment
+                              </Button>
+                            )}
+                            {r.status === "enrolled" && !r.current_placement && (
+                              <ReasonButton
+                                size="sm"
+                                title={`Withdraw ${studentName(r.student.user)} from ${r.program_term.program.code} · ${termName(r.program_term.academic_term)}`}
+                                description="The enrollment becomes withdrawn. Its records and audit history are kept. Only students with no placement history can be withdrawn."
+                                submitLabel="Withdraw"
+                                success="Enrollment withdrawn"
+                                onSubmit={(reason) =>
+                                  mutate(`/enrollments/${r.id}/withdraw`, { reason })
+                                }
+                                onDone={() => setRevision((v) => v + 1)}
+                              >
+                                Withdraw
+                              </ReasonButton>
+                            )}
+                            {!r.current_placement && (
+                              <ReasonButton
+                                size="sm"
+                                title={`Remove ${studentName(r.student.user)}? (added by mistake)`}
+                                description="Only for a student entered by mistake who has done nothing yet: the account was never activated and there are no documents, placement, time logs, endorsement or evaluations. The enrollment is deleted, and the student record and account too when this is their only enrollment, so the Student ID and e-mail can be entered again correctly. Test and real records stay separate. This cannot be undone; it is kept in the audit trail."
+                                label="Reason (for example: wrong Student ID, entered twice)"
+                                minLength={3}
+                                submitLabel="Remove student"
+                                success="Student removed"
+                                onSubmit={(reason) =>
+                                  mutate(`/enrollments/${r.id}/remove`, { reason })
+                                }
+                                onDone={() => setRevision((v) => v + 1)}
+                              >
+                                Remove
+                              </ReasonButton>
+                            )}
+                          </div>
+                        )}
                     </td>
                   </Row>
                 ))}
@@ -758,6 +826,8 @@ export function CoordinatorRecommendations() {
     [program, setProgram] = useState("");
   const [selected, setSelected] = useState<number | null>(null);
   // Quick review: the judgment chosen on the row, so the dialog opens with it (and a suggested reason) filled in.
+  // The company whose suggested answers are being checked.
+  const [checking, setChecking] = useState<Review[] | null>(null);
   const [quick, setQuick] = useState<"suitable" | "unsuitable" | "uncertain" | null>(null);
   // Typing waits a moment before searching, so each key press does not start a request.
   const [term, setTerm] = useState("");
@@ -773,13 +843,13 @@ export function CoordinatorRecommendations() {
     let active = true;
     setError("");
     setSelected(null);
-    const params = new URLSearchParams({ page: String(page) });
+    const params = new URLSearchParams({ page: String(page), by_company: "1" });
     if (reviewStatus) params.set("status", reviewStatus);
     if (reviewPeriod === "history") params.set("period", "history");
     if (reviewPeriod === "history" && reviewTerm) params.set("history_term_id", reviewTerm);
     if (term) params.set("search", term);
     if (program) params.set("program", program);
-    api<ReviewPage>(`/recommendation-reviews?${params}`)
+    listApi<ReviewPage>(`/recommendation-reviews?${params}`)
       .then((value) => {
         if (active) setData(value);
       })
@@ -793,50 +863,61 @@ export function CoordinatorRecommendations() {
   const rows = data?.data ?? [];
   const reviewed = (r: Review) => r.history.length > 0;
   const programs = data?.programs ?? [...new Set(rows.map((r) => r.program))];
-  const visible = rows;
-  // One block per student: students with something to review first, then each student's matches by score.
-  const groups = [...new Set(visible.map((r) => r.student_name))]
-    .map((name) => ({
-      name,
-      items: visible
-        .filter((r) => r.student_name === name)
-        .sort(
-          (x, y) =>
-            (x.rank ?? 999) - (y.rank ?? 999) ||
-            Number(y.similarity_score ?? 0) - Number(x.similarity_score ?? 0),
-        ),
-    }))
-    .sort(
-      (x, y) =>
-        Number(x.items.every(reviewed)) - Number(y.items.every(reviewed)) ||
-        x.name.localeCompare(y.name),
-    );
+  // One card per company, inside the batch (program and semester). The server sends whole companies in order.
+  const companies = [...new Set(rows.map((r) => `${r.batch}|${r.opportunity_id}`))].map((id) => {
+    const items = rows.filter((r) => `${r.batch}|${r.opportunity_id}` === id);
+    // Suggested: the company is one of the student's own best matches.
+    const suggested = items.filter((r) => (r.rank ?? 999) <= TOP_MATCHES);
+    return {
+      id,
+      first: items[0]!,
+      batch: items[0]!.batch,
+      suggested,
+      others: items.filter((r) => !suggested.includes(r)),
+    };
+  });
+  const batches = [...new Set(companies.map((c) => c.batch))].map((label) => ({
+    label,
+    companies: companies.filter((c) => c.batch === label),
+  }));
   const record = rows.find((r) => r.id === selected);
-  // Each student shows the top three matches; the rest open with "Show more".
   const [expanded, setExpanded] = useState<string[]>([]);
-  const shown = (group: { name: string; items: Review[] }) =>
-    expanded.includes(group.name) ? group.items : group.items.slice(0, SHOWN_MATCHES);
-  const toggle = (name: string) =>
-    setExpanded((value) =>
-      value.includes(name) ? value.filter((n) => n !== name) : [...value, name],
-    );
-  const moreButton = (group: { name: string; items: Review[] }) =>
-    group.items.length > SHOWN_MATCHES && (
-      <button
-        type="button"
-        className="text-xs font-semibold text-brand hover:underline"
-        aria-expanded={expanded.includes(group.name)}
-        onClick={() => toggle(group.name)}
-      >
-        {expanded.includes(group.name)
-          ? "Show fewer"
-          : `Show ${group.items.length - SHOWN_MATCHES} more ${group.items.length - SHOWN_MATCHES === 1 ? "match" : "matches"}`}
-      </button>
-    );
+  const toggle = (id: string) =>
+    setExpanded((value) => (value.includes(id) ? value.filter((n) => n !== id) : [...value, id]));
   const status = (r: Review) => {
-    const last = r.history[r.history.length - 1];
+    const last = r.history[0]; // newest first
     return last ? (
-      <Pill tone={JUDGMENT_TONE[last.judgment] ?? "muted"}>{formatStatus(last.judgment)}</Pill>
+      <span className="text-sm">
+        <span className="flex flex-wrap gap-3">
+          {last.judgment === "uncertain" ? (
+            <Pill tone="info">Unsure</Pill>
+          ) : (
+            (
+              [
+                ["suitable", "Suitable"],
+                ["unsuitable", "Not suitable"],
+              ] as const
+            ).map(([value, label]) => (
+              <label key={value} className="inline-flex items-center gap-1.5 font-medium">
+                <input type="checkbox" checked={last.judgment === value} readOnly disabled />
+                {label}
+              </label>
+            ))
+          )}
+        </span>
+        <span className="mt-0.5 block text-xs text-muted-foreground">
+          Confirmed by {last.by ?? "the coordinator"} ·{" "}
+          {new Date(`${last.approved_at.replace(" ", "T").slice(0, 19)}Z`).toLocaleDateString(
+            "en-PH",
+            {
+              timeZone: "Asia/Manila",
+              month: "short",
+              day: "numeric",
+              year: "numeric",
+            },
+          )}
+        </span>
+      </span>
     ) : (
       <Pill tone="warn">Needs review</Pill>
     );
@@ -856,7 +937,7 @@ export function CoordinatorRecommendations() {
       </Button>
     ) : (
       <span
-        className="inline-flex gap-1"
+        className="flex flex-wrap gap-2"
         role="group"
         aria-label={`Review recommendation #${r.id}`}
       >
@@ -886,7 +967,7 @@ export function CoordinatorRecommendations() {
     <>
       <PageHeader
         title="Recommendations"
-        subtitle="1. Students get a list of matching companies. 2. You mark each one Suitable, Not suitable or Unsure. 3. You approve placements in Pending Approvals."
+        subtitle="Each company shows the students who fit it best. Judge each student: suitable or not suitable. You approve the placement in Pending Approvals."
         aside={
           <TermSlot
             value={reviewPeriod}
@@ -910,18 +991,7 @@ export function CoordinatorRecommendations() {
           </>
         }
       />
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3">
-        <div className="min-w-0 basis-full md:basis-0 md:flex-1">
-          <RankingSummary />
-        </div>
-        <a
-          className="inline-flex items-center gap-1 text-sm font-semibold text-brand hover:underline"
-          href="/coordinator/approvals"
-        >
-          Go to pending approvals
-          <ArrowRight size={15} aria-hidden="true" />
-        </a>
-      </div>
+      <RankingSummary />
       {notice && (
         <p
           role="status"
@@ -990,159 +1060,167 @@ export function CoordinatorRecommendations() {
           <p role="status" className="py-10 text-center text-sm text-muted-foreground">
             Loading recommendations…
           </p>
-        ) : !groups.length ? (
+        ) : !companies.length ? (
           <div className="py-10 text-center">
             <p className="font-medium">
-              {data.counts?.all || reviewStatus
+              {data.counts?.all || filtered
                 ? "No recommendations match these filters."
-                : "No recommendations yet."}
+                : "No recommendations for this semester yet."}
             </p>
             <p className="mt-1 text-sm text-muted-foreground">
-              {data.counts?.all || reviewStatus
+              {data.counts?.all || filtered
                 ? "Try another tab or clear the search."
-                : "Use Regenerate batch to create recommendations for your students."}
+                : reviewPeriod === "current"
+                  ? "Click History to see earlier batches, or Update recommendations to make a list for students who are not placed yet."
+                  : "Choose another semester."}
             </p>
           </div>
         ) : (
-          <>
-            {/* Phones: one card per student. */}
-            <ul className="space-y-3 md:hidden">
-              {groups.map((group) => (
-                <li key={group.name} className="rounded-lg border">
-                  <div className="border-b bg-muted/30 px-3 py-2">
-                    <p className="font-semibold">{group.name}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {group.items[0]?.program} · {group.items.length}{" "}
-                      {group.items.length === 1 ? "match" : "matches"}
-                    </p>
-                  </div>
-                  <ul className="divide-y">
-                    {shown(group).map((r) => (
-                      <li key={r.id} className="flex items-start justify-between gap-3 px-3 py-2.5">
-                        <div className="min-w-0 text-sm">
-                          <p className="font-medium">{r.host_name ?? "Company not recorded"}</p>
-                          <p className="text-xs text-muted-foreground">{r.opportunity_title}</p>
-                          <SkillFit skills={r.skills} />
-                          <p className="mt-1 text-xs tabular-nums text-muted-foreground">
-                            Score{" "}
-                            <span className="font-semibold text-foreground">
-                              {formatSimilarity(r.similarity_score)}
-                            </span>{" "}
-                            ·{" "}
-                            {r.distance_km == null
-                              ? "distance unknown"
-                              : `${r.distance_km.toFixed(1)} km`}{" "}
-                            {r.past_results
-                              ? `· past results ${r.past_results.rating.toFixed(2)} of 5 `
-                              : ""}
-                            · {r.available_slots ?? "—"} slots · Memorandum of Agreement{" "}
-                            {r.moa_status ?? "unknown"}
-                          </p>
-                          <div className="mt-1.5">{status(r)}</div>
-                        </div>
-                        {reviewButton(r)}
-                      </li>
-                    ))}
-                  </ul>
-                  {group.items.length > SHOWN_MATCHES && (
-                    <div className="border-t px-3 py-2">{moreButton(group)}</div>
-                  )}
-                </li>
-              ))}
-            </ul>
-            <div className="hidden overflow-x-auto md:block">
-              <table className="w-full min-w-[760px] text-sm">
-                <thead>
-                  <tr className="border-b text-left text-xs font-semibold text-muted-foreground">
-                    <th scope="col" className="pr-4 pb-2.5">
-                      Student
-                    </th>
-                    <th scope="col" className="pr-4 pb-2.5">
-                      Recommended placement
-                    </th>
-                    <th scope="col" className="pr-4 pb-2.5 text-right">
-                      <SimilarityScoreLabel />
-                    </th>
-                    <th scope="col" className="pr-4 pb-2.5 text-right">
-                      Distance
-                    </th>
-                    <th scope="col" className="pr-4 pb-2.5">
-                      Slots · Agreement
-                    </th>
-                    <th scope="col" className="pr-4 pb-2.5">
-                      Status
-                    </th>
-                    <th scope="col" className="pb-2.5">
-                      <span className="sr-only">Action</span>
-                    </th>
-                  </tr>
-                </thead>
-                {groups.map((group) => (
-                  <tbody key={group.name} className="border-b last:border-0">
-                    {shown(group).map((r, index) => {
-                      return (
-                        <tr key={r.id} className="transition-colors hover:bg-muted/40">
-                          <td className="py-2 pr-4 align-top">
-                            {index === 0 && (
-                              <>
-                                <p className="font-semibold">{r.student_name}</p>
-                                <p className="text-xs text-muted-foreground">
-                                  {r.program} · {group.items.length}{" "}
-                                  {group.items.length === 1 ? "match" : "matches"}
-                                </p>
-                              </>
-                            )}
-                          </td>
-                          <td className="py-2 pr-4 align-top">
-                            <p className="font-medium">{r.host_name ?? "Company not recorded"}</p>
-                            <p className="text-xs text-muted-foreground">{r.opportunity_title}</p>
-                            <SkillFit skills={r.skills} />
-                            {r.past_results ? (
-                              <p className="text-xs text-muted-foreground">
-                                Past results {r.past_results.rating.toFixed(2)} of 5
-                              </p>
-                            ) : null}
-                          </td>
-                          <td className="py-2 pr-4 text-right align-top font-semibold tabular-nums">
-                            {formatSimilarity(r.similarity_score)}
-                          </td>
-                          <td className="py-2 pr-4 text-right align-top whitespace-nowrap tabular-nums text-muted-foreground">
-                            {r.distance_km == null ? "Unknown" : `${r.distance_km.toFixed(1)} km`}
-                          </td>
-                          <td className="py-2 pr-4 align-top whitespace-nowrap text-muted-foreground">
-                            {r.available_slots ?? "—"} slots ·{" "}
-                            {r.moa_status === "active"
+          <div className="space-y-8">
+            {batches.map((batch) => (
+              <section key={batch.label} aria-label={batch.label}>
+                <h2 className="mb-4 border-b pb-2 text-lg font-semibold">{batch.label}</h2>
+                <ul className="space-y-5">
+                  {batch.companies.map((company) => {
+                    const { first, suggested, others } = company;
+                    const open = expanded.includes(company.id);
+                    const students = open ? [...suggested, ...others] : suggested;
+                    const toCheck = [...suggested, ...others].filter((r) => !r.history.length);
+                    return (
+                      <li key={company.id} className="rounded-xl border bg-card p-4 md:p-5">
+                        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+                          <div className="min-w-0">
+                            <h3 className="text-base font-semibold">
+                              {first.host_name ?? "Company not recorded"}
+                            </h3>
+                            <p className="text-sm text-muted-foreground">
+                              {first.opportunity_title}
+                            </p>
+                          </div>
+                          <p className="text-sm">
+                            {first.available_slots ?? "Unknown"} slots ·{" "}
+                            {first.moa_status === "active"
                               ? "valid agreement"
-                              : r.moa_status
-                                ? `agreement ${r.moa_status}`
-                                : "agreement unknown"}
-                          </td>
-                          <td className="py-2 pr-4 align-top whitespace-nowrap">{status(r)}</td>
-                          <td className="py-2 text-right align-top">{reviewButton(r)}</td>
-                        </tr>
-                      );
-                    })}
-                    {group.items.length > SHOWN_MATCHES && (
-                      <tr>
-                        <td />
-                        <td colSpan={6} className="pb-2.5">
-                          {moreButton(group)}
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                ))}
-              </table>
-            </div>
-          </>
+                              : `agreement ${first.moa_status ?? "unknown"}`}
+                          </p>
+                        </div>
+                        {toCheck.length > 0 && (
+                          <Button size="sm" className="mt-3" onClick={() => setChecking(toCheck)}>
+                            Judge this batch ({toCheck.length}{" "}
+                            {toCheck.length === 1 ? "student" : "students"})
+                          </Button>
+                        )}
+                        {first.skills?.length ? (
+                          <div className="mt-3 flex flex-wrap items-center gap-1.5 text-sm">
+                            <span className="mr-1 text-muted-foreground">Skills needed:</span>
+                            {first.skills.map((skill) => (
+                              <Pill key={skill.name} tone="muted">
+                                {skill.name}
+                              </Pill>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="mt-3 text-sm text-muted-foreground">
+                            This company listed no required skills.
+                          </p>
+                        )}
+                        <h4 className="mt-4 text-sm font-semibold">
+                          Suggested students ({suggested.length})
+                        </h4>
+                        {suggested.length === 0 && (
+                          <p className="mt-1 text-sm text-muted-foreground">
+                            {`This company is not in the top ${TOP_MATCHES} of any student shown here.`}
+                          </p>
+                        )}
+                        {students.length > 0 && (
+                          <ul className="mt-2 divide-y divide-border border-y border-border">
+                            {students.map((r) => {
+                              const has = r.skills?.filter((k) => k.has) ?? [];
+                              const placedHere =
+                                !!r.placed_at && r.placed_at.host_name === r.host_name;
+                              return (
+                                <li
+                                  key={r.id}
+                                  className="flex flex-col gap-2 py-3 md:flex-row md:items-center md:justify-between md:gap-4"
+                                >
+                                  <div className="min-w-0 text-sm">
+                                    <p>
+                                      <span className="font-semibold">{r.student_name}</span>
+                                      <span className="text-muted-foreground">
+                                        {r.rank === 1
+                                          ? " · best match for this student"
+                                          : ` · no. ${r.rank} match for this student`}
+                                      </span>
+                                    </p>
+                                    <p className="text-muted-foreground">
+                                      {r.skills?.length
+                                        ? `Has ${has.length} of ${r.skills.length} skills${has.length ? `: ${has.map((k) => k.name).join(", ")}` : ""}`
+                                        : "No skills to compare"}
+                                    </p>
+                                    <p className="text-muted-foreground">
+                                      <SimilarityScoreLabel />{" "}
+                                      <span className="font-semibold text-foreground tabular-nums">
+                                        {formatSimilarity(r.similarity_score)}
+                                      </span>
+                                      {" · "}
+                                      {r.distance_km == null
+                                        ? "distance unknown"
+                                        : `${r.distance_km.toFixed(1)} km away`}
+                                      {r.past_results
+                                        ? ` · past results ${r.past_results.rating.toFixed(2)} of 5`
+                                        : ""}
+                                    </p>
+                                    {r.placed_at && (
+                                      <p
+                                        className={
+                                          placedHere ? "text-success" : "text-muted-foreground"
+                                        }
+                                      >
+                                        {r.placed_at.status === "completed" ? "Finished" : "Placed"}{" "}
+                                        {placedHere
+                                          ? "at this company"
+                                          : `at ${r.placed_at.host_name}`}
+                                        {r.made_after_placement ? " (list made afterwards)" : ""}
+                                      </p>
+                                    )}
+                                  </div>
+                                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                                    {r.history.length > 0 && status(r)}
+                                    {reviewButton(r)}
+                                  </div>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        )}
+                        {others.length > 0 && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="mt-2"
+                            aria-expanded={open}
+                            onClick={() => toggle(company.id)}
+                          >
+                            {open
+                              ? "Show suggested students only"
+                              : `Show ${others.length} other ${others.length === 1 ? "student" : "students"}`}
+                          </Button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            ))}
+          </div>
         )}
         {data && (
           <ListPager
             page={page}
             lastPage={data.last_page}
             total={data.total}
-            perPage={30}
-            noun="recommendations"
+            perPage={6}
+            noun="companies"
             onPage={setPage}
           />
         )}
@@ -1152,16 +1230,38 @@ export function CoordinatorRecommendations() {
         chance of being placed. Distance is a straight line. Slots and Memorandum of Agreement are
         as of when the list was made.
       </p>
+      {checking && (
+        <JudgeStudents
+          records={checking}
+          close={(count) => {
+            setChecking(null);
+            if (!count) return;
+            const text = `${count} ${count === 1 ? "answer" : "answers"} saved under your name. See them in the Reviewed tab.`;
+            setNotice(text);
+            toast.success(text);
+            setRevision((v) => v + 1);
+          }}
+        />
+      )}
       {record && (
         <RecommendationReview
           key={`${record.id}-${quick ?? ""}`}
           record={record}
           initial={quick}
           close={() => setSelected(null)}
-          saved={() => {
-            setNotice(
-              "Judgment saved. Placement approval remains a separate action in Pending approvals.",
-            );
+          saved={(judgment) => {
+            const next = afterJudgment(record, judgment);
+            setNotice(`${next.title}. ${next.detail}`);
+            if (next.approve)
+              toast.success(next.title, {
+                description: next.detail,
+                action: {
+                  label: "Open Pending Approvals",
+                  onClick: () => window.location.assign("/coordinator/approvals"),
+                },
+              });
+            else toast.success(next.title, { description: next.detail });
+            setSelected(null);
             setRevision((v) => v + 1);
           }}
         />
@@ -1170,7 +1270,220 @@ export function CoordinatorRecommendations() {
   );
 }
 
-const SHOWN_MATCHES = 3;
+/** Students on one page of the judging box: few enough to read without scrolling. */
+const JUDGE_PAGE = 5;
+
+/**
+ * Judging the students of one batch for one company, a short page at a time. Each switch starts at the system's
+ * suggestion; the coordinator changes the ones they disagree with, goes Next to the end and saves. Only students on
+ * pages the coordinator opened are saved, and the record says whether each suggestion was kept or changed.
+ */
+function JudgeStudents({ records, close }: { records: Review[]; close: (saved: number) => void }) {
+  const [from, setFrom] = useState(0),
+    [seen, setSeen] = useState(JUDGE_PAGE),
+    [changed, setChanged] = useState<Record<number, boolean>>({}),
+    [detail, setDetail] = useState(false),
+    [leaving, setLeaving] = useState(false),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  // Pages already saved (by their first student), so trying again after an error sends only the others.
+  const [done, setDone] = useState<number[]>([]);
+  const first = records[0];
+  if (!first) return null;
+  const page = records.slice(from, from + JUDGE_PAGE);
+  const last = from + JUDGE_PAGE >= records.length;
+  const fits = (r: Review) => changed[r.id] ?? r.suggestion?.judgment === "suitable";
+  const checked = records.slice(0, seen);
+  const go = (to: number) => {
+    setFrom(to);
+    setSeen(Math.max(seen, to + JUDGE_PAGE));
+    setError("");
+  };
+  const leave = () => {
+    if (busy) return;
+    if (done.length || seen > JUDGE_PAGE || Object.keys(changed).length) setLeaving(true);
+    else close(0);
+  };
+  const save = async () => {
+    setBusy(true);
+    setError("");
+    const saved = new Set(done);
+    const waiting = checked.map((_, i) => i).filter((i) => i % JUDGE_PAGE === 0 && !saved.has(i));
+    let failure: unknown = null;
+    // The server takes one short page at a time; three are sent together so a long batch does not take long.
+    const send = async () => {
+      while (!failure && waiting.length) {
+        const start = waiting.shift()!;
+        try {
+          await mutate("/recommendation-reviews/confirm", {
+            answers: checked
+              .slice(start, start + JUDGE_PAGE)
+              .map((r) => ({ id: r.id, judgment: fits(r) ? "suitable" : "unsuitable" })),
+            suggestion_shown: true,
+            confirm: true,
+          });
+          saved.add(start);
+        } catch (cause) {
+          failure ??= cause;
+        }
+      }
+    };
+    await Promise.all([send(), send(), send()]);
+    if (!failure) {
+      close(checked.length);
+      return;
+    }
+    const kept = checked.filter((_, i) => saved.has(i - (i % JUDGE_PAGE))).length;
+    setDone([...saved]);
+    setError(
+      `${toFormError(failure, "Could not save the answers.").message} ${kept ? `${kept} of ${checked.length} are saved. ` : ""}Click Save to try again.`,
+    );
+    setBusy(false);
+  };
+  return (
+    <ViewModal
+      open
+      size="md"
+      onClose={leave}
+      title={first.host_name ?? "Company not recorded"}
+      description={`${first.batch} · Students ${from + 1} to ${from + page.length} of ${records.length}`}
+      actions={
+        leaving ? (
+          <>
+            <p className="mr-auto self-center text-sm font-medium text-foreground">
+              Save the {checked.length} students you checked?
+            </p>
+            <Button
+              variant="ghost"
+              disabled={busy}
+              onClick={() =>
+                close(
+                  done.length
+                    ? checked.filter((_, i) => done.includes(i - (i % JUDGE_PAGE))).length
+                    : 0,
+                )
+              }
+            >
+              Don't save
+            </Button>
+            <Button disabled={busy} onClick={save}>
+              {busy ? "Saving…" : "Save"}
+            </Button>
+          </>
+        ) : (
+          <>
+            {from > 0 && (
+              <Button variant="ghost" disabled={busy} onClick={() => go(from - JUDGE_PAGE)}>
+                Back
+              </Button>
+            )}
+            {last ? (
+              <Button disabled={busy} onClick={save}>
+                {busy ? "Saving…" : "Save"}
+              </Button>
+            ) : (
+              <Button onClick={() => go(from + JUDGE_PAGE)}>Next</Button>
+            )}
+          </>
+        )
+      }
+    >
+      <div className="text-sm">
+        <div className="h-1 rounded-full bg-muted" aria-hidden="true">
+          <div
+            className="h-full rounded-full bg-brand transition-[width] duration-300"
+            style={{ width: `${(100 * (from + page.length)) / records.length}%` }}
+          />
+        </div>
+        <div className="mt-3 flex items-center justify-between gap-3 text-muted-foreground">
+          <p>Set by suggestion. Switch any you disagree with.</p>
+          <button
+            type="button"
+            aria-expanded={detail}
+            onClick={() => setDetail(!detail)}
+            className="shrink-0 font-medium text-brand hover:underline"
+          >
+            {detail ? "Hide skills" : "Show skills"}
+          </button>
+        </div>
+        <ul className="mt-1 divide-y divide-border" aria-label="Students to judge">
+          {page.map((r) => {
+            const on = fits(r);
+            const skills = r.skills ?? [];
+            const missing = skills.filter((skill) => !skill.has);
+            return (
+              <li key={r.id} className="flex items-center justify-between gap-4 py-2.5">
+                <div className="min-w-0">
+                  <p className="truncate font-semibold text-foreground">{r.student_name}</p>
+                  <div className="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground">
+                    {skills.length > 0 && (
+                      <span className="flex gap-0.5" aria-hidden="true">
+                        {skills.map((skill, i) => (
+                          <span
+                            key={skill.name}
+                            className={`h-1.5 w-3.5 rounded-full ${i < skills.length - missing.length ? "bg-success" : "bg-border"}`}
+                          />
+                        ))}
+                      </span>
+                    )}
+                    <span>
+                      {skills.length
+                        ? `${skills.length - missing.length} of ${skills.length} skills`
+                        : `No. ${r.rank ?? "?"} match for this student`}
+                      {r.distance_km != null && ` · ${r.distance_km.toFixed(1)} km`}
+                    </span>
+                  </div>
+                  {detail && missing.length > 0 && (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Not listed: {missing.map((skill) => skill.name).join(", ")}
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={on}
+                  aria-label={`${r.student_name} is suitable`}
+                  disabled={busy || done.includes(from)}
+                  onClick={() => setChanged({ ...changed, [r.id]: !on })}
+                  className="flex shrink-0 items-center gap-2.5 rounded-full py-1 pl-2 disabled:opacity-60"
+                >
+                  <span
+                    className={`text-xs font-medium ${on ? "text-success" : "text-muted-foreground"}`}
+                  >
+                    {on ? "Suitable" : "Not suitable"}
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className={`relative h-6 w-11 rounded-full transition-colors duration-200 ${on ? "bg-success" : "bg-muted-foreground/40"}`}
+                  >
+                    <span
+                      className={`absolute top-0.5 left-0.5 size-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${on ? "translate-x-5" : ""}`}
+                    />
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+        {error && (
+          <p role="alert" className="mt-2 text-destructive">
+            {error}
+          </p>
+        )}
+      </div>
+    </ViewModal>
+  );
+}
+
+const JUDGMENT_LABEL: Record<string, string> = {
+  suitable: "Suitable",
+  unsuitable: "Not suitable",
+  uncertain: "Unsure",
+};
+
+/** A student is suggested to a company that is one of the student's own best matches. */
+const TOP_MATCHES = 3;
 const JUDGMENT_TONE: Record<string, Tone> = {
   suitable: "success",
   unsuitable: "danger",
@@ -1190,7 +1503,7 @@ function RecommendationReview({
   initial = null,
 }: {
   record: Review;
-  saved: () => void;
+  saved: (judgment: string) => void;
   close: () => void;
   /** Chosen on the row (quick review): preselected, with a suggested reason you can edit. */
   initial?: "suitable" | "unsuitable" | "uncertain" | null;
@@ -1237,8 +1550,7 @@ function RecommendationReview({
             reason: reason.trim(),
             confirm,
           });
-          saved();
-          toast.success("Judgment saved");
+          saved(judgment);
         } catch (cause) {
           setError(toFormError(cause, "Unable to save judgment."));
         } finally {
@@ -1384,6 +1696,7 @@ function EnrollmentEditor({
     const enrolled = record.enrolled_on?.slice(0, 10) ?? "";
     return {
       year_level: String(record.year_level ?? ""),
+      sex: record.student.sex ?? "",
       enrolled_on: enrolled,
       target_completion_on: record.target_completion_on?.slice(0, 10) || planned(enrolled),
     };
@@ -1413,6 +1726,7 @@ function EnrollmentEditor({
             `/enrollments/${record.id}`,
             {
               year_level: Number(value.year_level),
+              sex: value.sex || null,
               enrolled_on: value.enrolled_on,
               target_completion_on: value.target_completion_on || null,
             },
@@ -1433,12 +1747,25 @@ function EnrollmentEditor({
             type="number"
             name="year_level"
             min="1"
-            max="10"
             required
             className={inputClass}
             value={value.year_level}
             onChange={(event) => setValue((v) => ({ ...v, year_level: event.target.value }))}
           />
+        </FormField>
+        <FormField
+          label="Gender"
+          helper="As recorded by the school. Male-only and female-only companies accept only students with this filled in."
+        >
+          <Select
+            aria-label="Gender"
+            value={value.sex}
+            onChange={(event) => setValue((v) => ({ ...v, sex: event.target.value }))}
+          >
+            <option value="">Not recorded</option>
+            <option value="male">Male</option>
+            <option value="female">Female</option>
+          </Select>
         </FormField>
         <FormField label="Enrolled on" required>
           <input
@@ -1494,13 +1821,3 @@ function EnrollmentEditor({
 }
 
 /** Required versus available skills for one recommendation: how many the student has, and which are missing. */
-function SkillFit({ skills }: { skills?: { name: string; has: boolean }[] | undefined }) {
-  if (!skills?.length) return null;
-  const missing = skills.filter((skill) => !skill.has).map((skill) => skill.name);
-  return (
-    <p className="text-xs text-muted-foreground">
-      Has {skills.length - missing.length} of {skills.length} skills
-      {missing.length ? ` · missing: ${missing.join(", ")}` : ""}
-    </p>
-  );
-}

@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Models\Opportunity;
 use App\Models\Student;
+use App\Services\AutoRecommendations;
 use App\Services\SemanticEmbeddings;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -32,6 +33,11 @@ class RefreshSemanticEmbedding implements ShouldQueue
         };
         if ($owner) {
             $embeddings->refresh($owner);
+        }
+        // A student's new skills give a fresh recommendation list right away (no "Generate" needed).
+        if ($owner instanceof Student) {
+            $owner->enrollments()->where('status', 'enrolled')->whereDoesntHave('currentPlacement')->get()
+                ->each(fn ($enrollment) => app(AutoRecommendations::class)->refresh($enrollment));
         }
     }
 }

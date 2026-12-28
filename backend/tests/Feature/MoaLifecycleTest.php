@@ -54,4 +54,43 @@ class MoaLifecycleTest extends TestCase
         $this->assertSame(0, $count($dean));
         $this->assertStringContainsString($moa->reference_number, json_decode(DB::table('notifications')->where('notifiable_id', $admin->id)->value('data'), true)['body']);
     }
+
+    public function test_expired_notice_is_sent_once_and_test_agreements_never_reach_real_accounts(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-16 09:00'));
+        $program = Program::factory()->create();
+        $expired = Moa::factory()->create(['effective_on' => '2024-01-01', 'expires_on' => '2026-12-10']);
+        $expired->programs()->attach($program->id);
+        Moa::factory()->create(['effective_on' => '2020-01-01', 'expires_on' => '2025-01-01'])->programs()->attach($program->id); // long ago: not announced
+        $testMoa = Moa::factory()->create(['effective_on' => '2024-01-01', 'expires_on' => '2026-12-12', 'is_synthetic' => true]);
+        $testMoa->programs()->attach($program->id);
+        $coordinator = User::factory()->withRole(Role::Coordinator)->create();
+        $coordinator->programs()->attach($program->id);
+
+        $this->artisan('internmatch:notify-expiring-moas')->assertSuccessful();
+        $this->artisan('internmatch:notify-expiring-moas')->assertSuccessful(); // re-run sends nothing new
+
+        $notices = DB::table('notifications')->where('notifiable_id', $coordinator->id)->pluck('data')->map(fn ($d) => json_decode($d, true));
+        $this->assertCount(1, $notices);
+        $this->assertSame('Agreement expired', $notices[0]['title']);
+        $this->assertStringContainsString($expired->reference_number, $notices[0]['body']);
+    }
+
+    public function test_an_in_campus_site_record_never_sends_an_agreement_alert(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-16 09:00'));
+        $program = Program::factory()->create();
+        $expiring = Moa::factory()->create(['effective_on' => '2025-10-27', 'expires_on' => '2026-12-19']);
+        $expiring->programs()->attach($program->id);
+        $expiring->hostEstablishment->update(['in_campus' => true]); // no MOA is needed in-campus
+        $coordinator = User::factory()->withRole(Role::Coordinator)->create();
+        $coordinator->programs()->attach($program->id);
+
+        $this->artisan('internmatch:notify-expiring-moas')->assertSuccessful();
+        $this->assertSame(0, DB::table('notifications')->where('notifiable_id', $coordinator->id)->count());
+
+        $expiring->hostEstablishment->update(['in_campus' => false]);
+        $this->artisan('internmatch:notify-expiring-moas')->assertSuccessful();
+        $this->assertSame(1, DB::table('notifications')->where('notifiable_id', $coordinator->id)->count());
+    }
 }

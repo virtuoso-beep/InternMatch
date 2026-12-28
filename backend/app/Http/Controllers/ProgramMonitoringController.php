@@ -12,6 +12,7 @@ use App\Services\Audit;
 use App\Services\EvaluationRubricConfiguration;
 use App\Services\HoursPlan;
 use App\Services\Rotation;
+use App\Support\SyntheticData;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -20,7 +21,7 @@ class ProgramMonitoringController extends Controller
     private function authorizeProgram(Request $request, int $program): void
     {
         $user = $request->user();
-        abort_unless($user->hasPermission(Permission::ManageAcademicRecords)
+        abort_unless(($user->role === Role::Admin && $user->hasPermission(Permission::ManageAcademicRecords))
             || ($user->role === Role::Coordinator && $user->programs()->where('programs.id', $program)->exists()), 403);
     }
 
@@ -29,7 +30,7 @@ class ProgramMonitoringController extends Controller
         $user = $request->user();
         abort_unless($user->hasPermission(Permission::ManageAcademicRecords) || $user->role === Role::Coordinator, 403);
         $programs = Program::query()->where('is_active', true)->when($user->role === Role::Coordinator, fn ($query) => $query->whereIn('id', $user->programs()->select('programs.id')))
-            ->with(['programTerms' => fn ($q) => $q->whereHas('academicTerm', fn ($t) => $t->whereNull('archived_at'))
+            ->with(['programTerms' => fn ($q) => $q->whereHas('academicTerm', fn ($t) => $t->whereNull('archived_at')->where('is_synthetic', SyntheticData::testView($request)))
                 // Newest semester first, so the first tab (and the Program features card) is the current one.
                 ->orderByDesc(AcademicTerm::select('starts_on')->whereColumn('academic_terms.id', 'program_terms.academic_term_id'))->orderByDesc('program_terms.id'), 'programTerms.academicTerm'])->orderByRaw(Program::DISPLAY_ORDER)->get();
         $rubrics = EvaluationRubric::with('criteria')->whereIn('id', $programs->pluck('evaluation_rubric_id')->filter())->get()->keyBy('id');

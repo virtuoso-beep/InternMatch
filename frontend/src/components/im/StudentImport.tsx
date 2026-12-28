@@ -231,7 +231,7 @@ export function StudentImport() {
         </p>
         <p className="mt-1 text-sm text-muted-foreground">
           {sent > 0
-            ? `${sent} activation ${sent === 1 ? "e-mail was" : "e-mails were"} sent. Each student opens the link to set their own password.`
+            ? `${sent} activation ${sent === 1 ? "e-mail is" : "e-mails are"} being sent. Each student opens the link to set their own password.`
             : "No new accounts, so no activation e-mails were needed."}
           {result.activation_email_failed
             ? ` ${result.activation_email_failed} e-mail(s) could not be sent; re-send from the student's profile.`

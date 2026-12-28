@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Download } from "lucide-react";
 import { toast } from "sonner";
-import { api, mutate } from "@/lib/api";
+import { listApi, api, mutate } from "@/lib/api";
 import { useSessionUser } from "./SessionGuard";
 import {
   Button,
@@ -48,7 +48,7 @@ export function PlacementListReview() {
   const [open, setOpen] = useState<Page["data"][number] | null>(null);
   useEffect(() => {
     let active = true;
-    api<Page>(`/placement-lists?tab=${tab}&page=${page}`)
+    listApi<Page>(`/placement-lists?tab=${tab}&page=${page}`)
       .then((r) => active && setData(r))
       .catch((e: Error) => active && setError(e.message));
     return () => {

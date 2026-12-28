@@ -10,7 +10,15 @@ import { authButtonClass } from "./authStyles";
 type Field = "password" | "confirmation";
 
 /** Choose a new password from an emailed reset link (token and email come from the link). */
-export function ResetPasswordForm({ token, email }: { token: string; email: string }) {
+export function ResetPasswordForm({
+  token,
+  email,
+  test = false,
+}: {
+  token: string;
+  email: string;
+  test?: boolean;
+}) {
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({});
@@ -59,6 +67,7 @@ export function ResetPasswordForm({ token, email }: { token: string; email: stri
       await mutate("/reset-password", {
         token,
         email,
+        test,
         password,
         password_confirmation: confirmation,
       });

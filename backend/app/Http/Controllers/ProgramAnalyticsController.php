@@ -30,7 +30,7 @@ class ProgramAnalyticsController extends Controller
         $hideSynthetic = SyntheticData::excluded($request);
         // The dashboard's Batch selector: one academic term, or every term when none is given.
         $term = $request->validate(['academic_term_id' => ['nullable', 'integer', 'exists:academic_terms,id']])['academic_term_id'] ?? null;
-        $enrollments = StudentAccess::enrollments($user)->when($hideSynthetic, fn ($q) => $q->where('student_enrollments.is_synthetic', false))
+        $enrollments = StudentAccess::enrollments($user)->where('student_enrollments.is_synthetic', ! $hideSynthetic)
             ->when($term, fn ($q, $id) => $q->whereHas('programTerm', fn ($q) => $q->where('academic_term_id', $id)))
             ->with('programTerm.academicTerm')->get();
         $placements = Placement::whereIn('student_enrollment_id', $enrollments->pluck('id'))
@@ -83,10 +83,13 @@ class ProgramAnalyticsController extends Controller
         }
         // Raw cosine similarity scores (spec: never shown as a percentage).
         $similarityBands = ['0.90 to 1.00' => 0, '0.80 to under 0.90' => 0, '0.70 to under 0.80' => 0, 'Below 0.70' => 0];
-        foreach (Recommendation::whereIn('student_enrollment_id', $enrollments->pluck('id'))->pluck('similarity_score') as $score) {
+        // Only each student's newest list: lists saved before it would count the same company again.
+        $newest = DB::table('recommendation_generations')->whereIn('student_enrollment_id', $enrollments->pluck('id'))
+            ->selectRaw('MAX(id) as id')->groupBy('student_enrollment_id')->pluck('id');
+        foreach (Recommendation::whereIn('generation_id', DB::table('recommendation_generations')->whereIn('id', $newest)->select('generation_id'))->pluck('similarity_score') as $score) {
             $similarityBands[$score >= .9 ? '0.90 to 1.00' : ($score >= .8 ? '0.80 to under 0.90' : ($score >= .7 ? '0.70 to under 0.80' : 'Below 0.70'))]++;
         }
-        $demand = Opportunity::where('status', 'published')->when($hideSynthetic, fn ($q) => $q->where('is_synthetic', false))->whereHas('programs', fn ($q) => $q->whereIn('programs.id', $programIds))->with('competencies')->get()
+        $demand = Opportunity::where('status', 'published')->where('is_synthetic', ! $hideSynthetic)->whereHas('programs', fn ($q) => $q->whereIn('programs.id', $programIds))->with('competencies')->get()
             ->flatMap(fn ($o) => $o->competencies->pluck('name'))->countBy()->sortDesc();
         $bands = fn ($values) => collect($values)->map(fn ($value, $label) => ['label' => $label, 'value' => $value])->values();
 

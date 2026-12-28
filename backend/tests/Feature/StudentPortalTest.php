@@ -56,6 +56,14 @@ class StudentPortalTest extends TestCase
         $this->assertNull($service->inspect($student, $opportunity));
     }
 
+    public function test_a_student_sees_the_schedule_of_an_opportunity(): void
+    {
+        [$student, $opportunity] = $this->eligible();
+        $opportunity->update(['work_days' => ['mon', 'fri'], 'daily_start' => '08:00', 'daily_end' => '17:00']);
+        $this->actingAs($student->student->user)->getJson('/api/v1/enrollments/'.$student->id.'/opportunities')->assertOk()
+            ->assertJsonPath('data.0.work_days', ['mon', 'fri'])->assertJsonPath('data.0.daily_start', '08:00:00')->assertJsonPath('data.0.daily_end', '17:00:00');
+    }
+
     public function test_moa_start_and_expiry_are_inclusive(): void
     {
         [$student, $opportunity, $moa] = $this->eligible();

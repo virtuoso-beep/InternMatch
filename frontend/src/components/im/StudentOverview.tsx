@@ -1,3 +1,5 @@
+import { expiryText } from "@/lib/agreement";
+import { scheduleText, type OpportunitySchedule } from "@/lib/opportunitySchedule";
 import { Select } from "./Select";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
@@ -19,7 +21,9 @@ type Enrollment = {
     opportunity: { title: string };
   };
 };
-type Opportunity = {
+type Opportunity = OpportunitySchedule & {
+  starts_on?: string | null;
+  ends_on?: string | null;
   distance_km: number | null;
   id: number;
   title: string;
@@ -142,6 +146,8 @@ export function StudentOverview({
   );
 }
 
+type RequiredTraining = { id: number; title: string; host_name: string; city: string | null };
+
 function EligibleOpportunities({ enrollmentId }: { enrollmentId: number }) {
   const [items, setItems] = useState<Opportunity[] | null>(null);
   const [error, setError] = useState("");
@@ -150,6 +156,8 @@ function EligibleOpportunities({ enrollmentId }: { enrollmentId: number }) {
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [details, setDetails] = useState<Opportunity | null>(null);
+  // In-campus training every student must attend (not a choice, so not in the list below).
+  const [required, setRequired] = useState<RequiredTraining[]>([]);
   // Location filters, preset from the student's profile preferences and changeable here.
   const [preferred, setPreferred] = useState<string[]>([]);
   const [maxKm, setMaxKm] = useState("");
@@ -178,9 +186,14 @@ function EligibleOpportunities({ enrollmentId }: { enrollmentId: number }) {
     setLoading(true);
     setError("");
     setDetails(null);
-    api<{ data: Opportunity[] }>("/enrollments/" + enrollmentId + "/opportunities")
-      .then(({ data }) => {
-        if (active) setItems(data);
+    api<{ data: Opportunity[]; required?: RequiredTraining[] }>(
+      "/enrollments/" + enrollmentId + "/opportunities",
+    )
+      .then(({ data, required }) => {
+        if (active) {
+          setItems(data);
+          setRequired(required ?? []);
+        }
       })
       .catch((cause: Error) => {
         if (active) {
@@ -229,6 +242,18 @@ function EligibleOpportunities({ enrollmentId }: { enrollmentId: number }) {
     );
   return (
     <div className="space-y-5">
+      {required.map((training) => (
+        <div
+          key={training.id}
+          className="rounded-xl border border-info/40 bg-info-soft px-4 py-3 text-sm text-info"
+        >
+          <p className="font-semibold">Required for all students: {training.host_name}</p>
+          <p className="mt-1">
+            Every student of your program trains here. You do not need to choose it, and it is not
+            part of your recommendations.
+          </p>
+        </div>
+      ))}
       <div className="flex flex-wrap items-end gap-3">
         <label className="min-w-0 flex-1 basis-64 text-sm font-medium">
           Search opportunities
@@ -364,9 +389,12 @@ function EligibleOpportunities({ enrollmentId }: { enrollmentId: number }) {
                   />
                   <Field
                     label="Memorandum of Agreement valid through"
-                    value={item.eligibility.moa_expires_on}
+                    value={expiryText(item.eligibility.moa_expires_on)}
                   />
                 </div>
+                <p className="mt-4 text-sm">
+                  <span className="font-medium">Schedule:</span> {scheduleText(item)}
+                </p>
                 <div className="mt-auto flex flex-wrap items-center gap-4 pt-6">
                   <Button variant="outline" onClick={() => setDetails(item)}>
                     View details
@@ -410,10 +438,17 @@ function OpportunityDetails({ item, onClose }: { item: Opportunity; onClose: () 
       <p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">
         {item.tasks || "No tasks recorded."}
       </p>
+      <h3 className="mt-5 font-semibold">Schedule</h3>
+      <p className="mt-2 text-sm text-muted-foreground">
+        {scheduleText(item)}
+        {item.starts_on || item.ends_on
+          ? ` · ${item.starts_on ? `from ${item.starts_on}` : ""}${item.starts_on && item.ends_on ? " " : ""}${item.ends_on ? `until ${item.ends_on}` : ""}`
+          : ""}
+      </p>
       <p className="mt-5 rounded-lg bg-muted p-4 text-sm">
         {item.eligibility.capacity_remaining} program slots available · Memorandum of Agreement
-        valid through {item.eligibility.moa_expires_on}. Placement remains subject to coordinator
-        approval.
+        valid through: {expiryText(item.eligibility.moa_expires_on)}. Placement remains subject to
+        coordinator approval.
       </p>
     </ViewModal>
   );

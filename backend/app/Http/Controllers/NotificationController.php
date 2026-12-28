@@ -25,7 +25,7 @@ class NotificationController extends Controller
         if (($data['status'] ?? 'all') === 'read') {
             $query->whereNotNull('read_at');
         }
-        $page = $query->paginate(30)->toArray();
+        $page = $query->orderByDesc('id')->paginate(30)->toArray();
         $page['unread_count'] = $request->user()->unreadNotifications()->when($hideTest, fn ($q) => $q->where('is_synthetic', false))->count();
         $page['counts'] = ['all' => $base()->count(), 'unread' => $base()->whereNull('read_at')->count(), 'read' => $base()->whereNotNull('read_at')->count()];
 
@@ -41,7 +41,8 @@ class NotificationController extends Controller
 
     public function readAll(Request $request)
     {
-        $request->user()->unreadNotifications()->update(['read_at' => now()]);
+        // Only what this view shows: in real mode, test notifications stay as they are.
+        $request->user()->unreadNotifications()->when(SyntheticData::excluded($request), fn ($q) => $q->where('is_synthetic', false))->update(['read_at' => now()]);
 
         return response()->noContent();
     }

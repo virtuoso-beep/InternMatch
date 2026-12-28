@@ -4,6 +4,9 @@ $projectPath = Split-Path $PSScriptRoot -Parent
 $scriptPath = Join-Path $PSScriptRoot 'recovery.py'
 $taskName = 'InternMatch Local Daily Backup'
 if (-not (Test-Path -LiteralPath $PythonPath -PathType Leaf)) { throw 'Python executable not found.' }
+# pythonw.exe has no console window, so nobody can stop the backup by closing one. Messages go to backups/backup.log.
+$windowless = Join-Path (Split-Path $PythonPath -Parent) 'pythonw.exe'
+if (Test-Path -LiteralPath $windowless -PathType Leaf) { $PythonPath = $windowless }
 $action = New-ScheduledTaskAction -Execute $PythonPath -Argument ('"' + $scriptPath + '" backup') -WorkingDirectory $projectPath
 $trigger = New-ScheduledTaskTrigger -Daily -At '18:00'
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 2) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries

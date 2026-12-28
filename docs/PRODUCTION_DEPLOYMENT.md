@@ -45,7 +45,6 @@ needs Docker, Git, Python 3 and certbot.
    | `MAIL_FROM_NAME` | default `InternMatch` |
    | `LOG_LEVEL` | default `info` |
    | `AI_MODEL_REVISION` | optional; default is the pinned E5 revision |
-   | `VITE_PREVIEW_NOTICE` | optional; `1` only on a staging copy for UAT (shows the "Development preview" banner); leave unset on the live site |
 
    Generate `APP_KEY` (prints a value; copy it into `.env` as `APP_KEY=base64:...`):
 
@@ -128,7 +127,8 @@ rate limits are per address), and generates `https://` links (`FORCE_HTTPS`).
 `ML_ALLOW_SYNTHETIC_MODEL` is on in production, so the administrator's "Update recommendations" action can use
 the flagged synthetic labels ("Use practice data") once they are imported with
 `php artisan internmatch:import-synthetic`. While such a model ranks, screens say "Test mode: rankings use
-practice data, not real coordinator judgments." Real coordinator judgments always take over once there are
+practice data, not real coordinator judgments." Such a model ranks test students only; real students are ordered
+by similarity, then distance. Real coordinator judgments always take over once there are
 30 suitable and 30 not suitable. See `ai-service/ml/README.md`.
 
 ## 6. Monitoring and maintenance

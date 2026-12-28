@@ -71,6 +71,13 @@ export function VersionHistory({ versions }: { versions: ListVersion[] }) {
   );
 }
 
+const HEADLINE: Record<BatchState["status"], string> = {
+  not_submitted: "No list sent yet",
+  pending: "Waiting for the Dean to approve",
+  approved: "Approved by the Dean",
+  returned: "Returned by the Dean",
+};
+
 /**
  * Coordinator: the final placement list of the program for a batch. Upload and submit it to the Dean; when the
  * Dean returns it, the remarks show at the top and a new version can be submitted; once approved it is locked.
@@ -97,11 +104,12 @@ export function FinalPlacementList() {
   }, [batch.selected, program, revision]);
   const latest = state?.versions[0];
   const approved = state?.versions.find((v) => v.status === "approved");
+  const shown = approved ?? latest;
   return (
     <>
       <PageHeader
         title="Final Placement List"
-        subtitle="Upload the final placement list of your program for the batch. The Dean approves it or returns it with remarks. Deployment starts after approval."
+        subtitle="The list of your students and their companies. The Dean must approve it before the internship starts."
         aside={<BatchSelect state={batch} />}
         action={
           state?.can_submit && (
@@ -145,55 +153,74 @@ export function FinalPlacementList() {
                 Returned for Revision by {latest.reviewed_by} on {when(latest.reviewed_at)}
               </p>
               <p className="mt-1 whitespace-pre-wrap">Dean's remarks: {latest.dean_remarks}</p>
-              <p className="mt-1">
-                Correct the list, then use Upload & Submit to send a new version.
-              </p>
             </div>
           )}
-          <Card className="space-y-3 p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="font-semibold">Status</p>
-              <Pill tone={LIST_TONE[state.status]}>{state.status_label}</Pill>
+          <Card className="space-y-4 p-5">
+            <div>
+              <p className="text-lg font-semibold">{HEADLINE[state.status]}</p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {approved
+                  ? `Approved by ${approved.reviewed_by} on ${when(approved.reviewed_at)}. Nothing more to do here.`
+                  : state.status === "pending"
+                    ? `Sent on ${when(latest?.submitted_at ?? null)}. You have nothing to do now. If the Dean returns it, you can send a corrected list here.`
+                    : state.status === "returned"
+                      ? "Correct the list, then press Upload & Submit."
+                      : state.can_submit
+                        ? "Press Upload & Submit and choose your list (PDF, Word or Excel)."
+                        : "No list was sent for this semester."}
+              </p>
             </div>
-            {approved ? (
-              <p className="text-sm">
-                Approved by {approved.reviewed_by} on {when(approved.reviewed_at)}. The list for
-                this batch is locked.
-              </p>
-            ) : state.status === "pending" ? (
-              <p className="text-sm text-muted-foreground">
-                Version {latest?.version} is waiting for the Dean. You can upload again after the
-                Dean decides.
-              </p>
-            ) : state.status === "not_submitted" ? (
-              <p className="text-sm text-muted-foreground">Nothing submitted for this batch yet.</p>
-            ) : null}
-            {latest && (
-              <div className="flex flex-wrap gap-2">
-                {latest.is_pdf && (
+            {shown && (
+              <>
+                <div className="flex flex-wrap items-center gap-2">
+                  {shown.is_pdf && (
+                    <a
+                      href={fileUrl(shown.id)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted"
+                    >
+                      <FileText size={15} aria-hidden="true" />
+                      Open full page
+                    </a>
+                  )}
                   <a
-                    href={fileUrl(latest.id)}
-                    target="_blank"
-                    rel="noreferrer"
+                    href={fileUrl(shown.id, true)}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted"
                   >
-                    <FileText size={15} aria-hidden="true" />
-                    Open version {latest.version}
+                    <Download size={15} aria-hidden="true" />
+                    Download
                   </a>
+                  {approved && (
+                    <a
+                      href={slipUrl(approved.id)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted"
+                    >
+                      <FileText size={15} aria-hidden="true" />
+                      Approval slip (PDF)
+                    </a>
+                  )}
+                </div>
+                {shown.is_pdf ? (
+                  <iframe
+                    title={`Preview of ${shown.file_name}`}
+                    src={`${fileUrl(shown.id)}#navpanes=0`}
+                    className="h-[36rem] w-full rounded-lg border border-border"
+                  />
+                ) : (
+                  <p className="rounded-lg bg-muted/40 px-3 py-2 text-sm">
+                    {shown.file_name}: download it to read it. Word and Excel files cannot be shown
+                    here.
+                  </p>
                 )}
-                <a
-                  href={fileUrl(latest.id, true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted"
-                >
-                  <Download size={15} aria-hidden="true" />
-                  Download
-                </a>
-              </div>
+              </>
             )}
           </Card>
-          {state.versions.length > 0 && (
+          {state.versions.length > 1 && (
             <Card className="space-y-3 p-5">
-              <p className="font-semibold">Version history</p>
+              <p className="font-semibold">All lists sent</p>
               <VersionHistory versions={state.versions} />
             </Card>
           )}

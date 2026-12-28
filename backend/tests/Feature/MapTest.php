@@ -48,7 +48,7 @@ class MapTest extends TestCase
         $coordinator = User::factory()->withRole(Role::Coordinator)->create();
         $coordinator->programs()->attach([$program, $finished->studentEnrollment->programTerm->program_id]);
 
-        $result = $this->actingAs($coordinator)->getJson('/api/v1/map?include_synthetic=1')->assertOk()->assertJsonPath('view', 'deployed');
+        $result = $this->actingAs($coordinator)->getJson('/api/v1/map')->assertOk()->assertJsonPath('view', 'deployed');
         $this->assertSame([$active->host_establishment_id], collect($result->json('hosts'))->pluck('id')->all());
         $this->assertSame(7.4478, $result->json('hosts.0.latitude'));
         $this->assertSame(1, $result->json('hosts.0.interns_count'));
@@ -60,11 +60,11 @@ class MapTest extends TestCase
         // The Dean sees the companies and the count, never the interns' home locations.
         $dean = User::factory()->withRole(Role::Dean)->create();
         $dean->programs()->attach($program);
-        $deanView = $this->actingAs($dean)->getJson('/api/v1/map?include_synthetic=1')->assertOk();
+        $deanView = $this->actingAs($dean)->getJson('/api/v1/map')->assertOk();
         $this->assertSame([$active->host_establishment_id], collect($deanView->json('hosts'))->pluck('id')->all());
         $this->assertNull($deanView->json('interns.0.latitude'));
 
         // "All establishments" still lists every company in scope.
-        $this->actingAs($coordinator)->getJson('/api/v1/map?view=all&include_synthetic=1')->assertOk()->assertJsonPath('view', 'all');
+        $this->actingAs($coordinator)->getJson('/api/v1/map?view=all')->assertOk()->assertJsonPath('view', 'all');
     }
 }

@@ -45,7 +45,14 @@ class AdminReferenceWorkspaceTest extends TestCase
         $this->assertDatabaseHas('academic_terms', ['id' => $term->id, 'is_active' => false]);
         $this->assertDatabaseHas('audit_logs', ['action' => 'system.preferences_updated']);
         $this->assertDatabaseHas('audit_logs', ['action' => 'academic_term.availability_updated']);
-        foreach ([Role::Student, Role::Coordinator, Role::Dean, Role::Supervisor] as $role) {
+        // Coordinators hold the administrator's system permissions, so they see the admin overview and settings.
+        $this->actingAs(User::factory()->withRole(Role::Coordinator)->create());
+        $this->getJson('/api/v1/admin/overview')->assertOk();
+        $this->putJson('/api/v1/admin/settings', $settings)->assertOk();
+        $this->patchJson('/api/v1/admin/terms/'.$term->id, ['is_active' => true])->assertOk();
+        $this->patchJson('/api/v1/admin/terms/'.$term->id, ['is_active' => false])->assertOk();
+
+        foreach ([Role::Student, Role::Dean, Role::Supervisor] as $role) {
             $this->actingAs(User::factory()->withRole($role)->create());
             $this->getJson('/api/v1/admin/overview')->assertForbidden();
             $this->putJson('/api/v1/admin/settings', $settings)->assertForbidden();

@@ -465,7 +465,10 @@ export function ProgramAnalytics({
               series={[{ key: "placements", label: "Placements", color: SERIES_COLORS[0]! }]}
             />
           </ChartCard>
-          <AccessibilityMap note="Host locations within your assigned programs. Student addresses are not exposed in this view." />
+          <AccessibilityMap
+            embedded
+            note="Companies of your programs. Student home addresses are not shown here."
+          />
         </>
       )}
 

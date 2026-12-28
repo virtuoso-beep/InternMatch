@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Enums\Role;
+use App\Models\Competency;
 use App\Models\Moa;
 use App\Models\Opportunity;
 use App\Models\StudentCompetency;
@@ -86,6 +87,26 @@ class SemanticMatchingTest extends TestCase
         $this->postJson('/api/v1/recommendations/batch', ['enrollment_ids' => range(1, 26)])->assertUnprocessable();
     }
 
+    public function test_an_imported_skill_without_a_level_counts_as_a_skill_the_student_has(): void
+    {
+        config(['matching.reranker' => 'off']);
+        [$student, $opportunity] = $this->context();
+        $student->student->studentCompetencies()->update(['level' => null]);
+        $has = $student->student->studentCompetencies()->first()->competency;
+        $missing = Competency::factory()->create();
+        $opportunity->competencies()->sync([$has->id => ['minimum_level' => 0, 'is_required' => true], $missing->id => ['minimum_level' => 0, 'is_required' => true]]);
+        $this->cache($student->student->fresh());
+        $this->cache($opportunity->fresh());
+        $coordinator = User::factory()->withRole(Role::Coordinator)->create();
+        $coordinator->programs()->attach($student->programTerm->program_id);
+        Http::fake(['*/recommendations' => Http::response(['data' => [['id' => $opportunity->id, 'similarity_score' => 0.83]], 'model_name' => config('matching.model'), 'model_version' => config('matching.revision')])]);
+
+        $this->actingAs($coordinator)->postJson('/api/v1/enrollments/'.$student->id.'/recommendations')->assertOk();
+        $skills = collect($this->getJson('/api/v1/recommendation-reviews')->assertOk()->json('data.0.skills'))->pluck('has', 'name');
+        $this->assertTrue($skills[$has->name]);
+        $this->assertFalse($skills[$missing->name]);
+    }
+
     public function test_missing_or_stale_vectors_and_cross_student_generation_are_rejected(): void
     {
         [$student, $opportunity] = $this->context();
@@ -115,6 +136,32 @@ class SemanticMatchingTest extends TestCase
         $this->assertDatabaseCount('embeddings', 1);
     }
 
+    public function test_skills_in_the_qualifications_are_matched_but_eligibility_and_documents_are_not(): void
+    {
+        $embeddings = app(SemanticEmbeddings::class);
+        $opportunity = Opportunity::factory()->create(['qualifications' => null]);
+        $without = $embeddings->source($opportunity);
+        $key = $embeddings->key($opportunity);
+
+        // Who may apply and what to bring: the text sent to the model, and so the stored vector, stay the same.
+        $opportunity->update(['qualifications' => '4th-year BS Criminology student; eligible for internship; due-diligence requirements complete; male trainees only. Other requirements: Endorsement letter; medical certificate; prescribed OJT uniform and ID.']);
+        $this->assertSame($key, $embeddings->key($opportunity));
+
+        $opportunity->update(['qualifications' => "BSIT student; basic programming knowledge; networking fundamentals; eligible for internship.\nOther requirements: Resume; ASP.NET and Node.js; female applicants with good driving skills"]);
+        $this->assertSame($without."\nbasic programming knowledge; networking fundamentals; ASP.NET and Node.js", $embeddings->source($opportunity));
+        $this->assertNotSame($key['source_text_hash'], $embeddings->key($opportunity)['source_text_hash']);
+    }
+
+    public function test_the_model_receives_the_skills_in_the_qualifications(): void
+    {
+        $opportunity = Opportunity::factory()->create(['qualifications' => 'Resume; able to read a chart of accounts']);
+        $key = app(SemanticEmbeddings::class)->key($opportunity);
+        Http::fake(['*/embeddings' => Http::response(['vector' => array_fill(0, 768, 0.1), 'source_text_hash' => $key['source_text_hash'], 'model_name' => $key['model_name'], 'model_version' => $key['model_version']])]);
+        app(SemanticEmbeddings::class)->refresh($opportunity);
+        Http::assertSent(fn ($request) => str_contains($request['text'], 'able to read a chart of accounts') && ! str_contains($request['text'], 'Resume'));
+        $this->assertNotNull(app(SemanticEmbeddings::class)->cached($opportunity));
+    }
+
     public function test_interest_is_owned_persistent_and_cannot_bypass_eligibility_or_closed_enrollment(): void
     {
         [$student, $opportunity] = $this->context();
@@ -130,5 +177,17 @@ class SemanticMatchingTest extends TestCase
         $this->postJson($url, ['interested' => false])->assertConflict();
         $this->actingAs(User::factory()->withRole(Role::Student)->create())->postJson($url, ['interested' => true])->assertNotFound();
         $this->actingAs(User::factory()->withRole(Role::Admin)->create())->postJson($url, ['interested' => true])->assertForbidden();
+    }
+
+    public function test_an_unreachable_ai_service_gives_a_plain_message_and_saves_nothing(): void
+    {
+        [$enrollment, $opportunity] = $this->context();
+        $this->cache($enrollment->student);
+        $this->cache($opportunity);
+        Http::fake(['*' => Http::failedConnection()]);
+        $this->actingAs($enrollment->student->user)->postJson("/api/v1/enrollments/{$enrollment->id}/recommendations")->assertStatus(503)
+            ->assertJsonPath('message', 'The recommendation service is not available right now. The saved recommendations were not changed. Try again in a few minutes.');
+        $this->assertDatabaseCount('recommendations', 0);
+        $this->assertDatabaseCount('recommendation_generations', 0);
     }
 }

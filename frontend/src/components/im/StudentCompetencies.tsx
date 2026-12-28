@@ -2,8 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Plus, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, mutate } from "@/lib/api";
-import { Button, Card, CardTitle, ConfirmDialog, PageHeader, cx } from "./ui";
-import { toFormError } from "./formUtils";
+import { Button, Card, CardTitle, ConfirmDialog, FormModal, PageHeader, cx } from "./ui";
+import { inputClass, toFormError, type FormError } from "./formUtils";
 
 type Item = {
   id: number;
@@ -92,6 +92,10 @@ export function StudentCompetencies() {
   const [picking, setPicking] = useState<{ id: number; name: string } | null>(null);
   const [removing, setRemoving] = useState<Item | null>(null);
   const [removeError, setRemoveError] = useState("");
+  // "Add my own skill" window: a skill that is not in the program list.
+  const [own, setOwn] = useState<{ name: string; level: number | null } | null>(null);
+  const [ownBusy, setOwnBusy] = useState(false);
+  const [ownError, setOwnError] = useState<FormError | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -110,10 +114,11 @@ export function StudentCompetencies() {
 
   const available = useMemo(() => {
     if (!records) return [];
-    const have = new Set(records.data.map((item) => item.competency_id));
+    const have = new Set(records.data.map((item) => item.competency.name.trim().toLowerCase()));
     const term = search.trim().toLowerCase();
     return records.vocabulary.filter(
-      (c) => !have.has(c.id) && (!term || c.name.toLowerCase().includes(term)),
+      (c) =>
+        !have.has(c.name.trim().toLowerCase()) && (!term || c.name.toLowerCase().includes(term)),
     );
   }, [records, search]);
 
@@ -121,13 +126,16 @@ export function StudentCompetencies() {
     if (!records) return;
     setSaving(competencyId);
     try {
-      const response = await mutate<{ data: Omit<Item, "evidence"> }>("/competencies", {
-        competency_id: competencyId,
-        level,
-      });
+      // Id 0 is a skill the student typed that is not in the list yet.
+      const response = await mutate<{ data: Omit<Item, "evidence"> }>(
+        "/competencies",
+        competencyId > 0 ? { competency_id: competencyId, level } : { name, level },
+      );
       setRecords((old) => {
         if (!old) return old;
-        const existing = old.data.find((item) => item.competency_id === competencyId);
+        const existing = old.data.find(
+          (item) => item.competency_id === response.data.competency_id,
+        );
         const saved: Item = { ...response.data, evidence: existing?.evidence ?? [] };
         return {
           ...old,
@@ -139,12 +147,21 @@ export function StudentCompetencies() {
       const label = LEVELS.find((l) => l.value === level)?.label ?? "";
       toast.success(`${name}: ${label}`);
       setPicking(null);
+      if (competencyId === 0) setSearch("");
     } catch (cause) {
       toast.error(toFormError(cause, "Could not save. Please try again.").message);
     } finally {
       setSaving(null);
     }
   }
+
+  // The typed skill can be added as the student's own when it is not in the list and not already theirs.
+  const typed = search.trim().replace(/\s+/g, " ");
+  const ownSkill =
+    !!records &&
+    typed.length >= 2 &&
+    !records.vocabulary.some((c) => c.name.toLowerCase() === typed.toLowerCase()) &&
+    !records.data.some((item) => item.competency.name.toLowerCase() === typed.toLowerCase());
 
   const unrated = records?.data.filter((item) => item.level === null).length ?? 0;
 
@@ -231,87 +248,193 @@ export function StudentCompetencies() {
           </Card>
 
           <Card className="p-6 sm:p-7">
-            <CardTitle>Add skills</CardTitle>
-            {records.vocabulary.length === 0 ? (
-              <p className="py-6 text-sm text-muted-foreground">
-                Your program does not have a skills list yet. Ask your coordinator to add one.
+            <CardTitle
+              right={
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    setOwnError(null);
+                    setOwn({ name: "", level: null });
+                  }}
+                >
+                  <Plus size={14} aria-hidden="true" />
+                  Add my own skill
+                </Button>
+              }
+            >
+              Add skills
+            </CardTitle>
+
+            <>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Click a skill, then choose how confident you are. Not in the list? Type it in the
+                search box and add it as your own.
               </p>
-            ) : (
-              <>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Click a skill, then choose how confident you are.
-                </p>
-                {picking ? (
-                  <div className="mt-4 rounded-lg border border-brand/30 bg-brand-soft/30 p-4">
-                    <p className="text-sm font-medium">How confident are you in {picking.name}?</p>
-                    <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                      {LEVELS.map((level) => (
-                        <button
-                          key={level.value}
-                          type="button"
-                          disabled={saving !== null}
-                          onClick={() => void save(picking.id, picking.name, level.value)}
-                          className="rounded-lg border border-border bg-background p-3 text-left text-sm hover:border-brand hover:bg-brand-soft/40 disabled:opacity-60"
-                        >
-                          <span className="block font-semibold">{level.label}</span>
-                          <span className="text-xs text-muted-foreground">{level.hint}</span>
-                        </button>
-                      ))}
-                    </div>
-                    <Button
-                      className="mt-3"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setPicking(null)}
-                    >
-                      Cancel
-                    </Button>
+              {picking ? (
+                <div className="mt-4 rounded-lg border border-brand/30 bg-brand-soft/30 p-4">
+                  <p className="text-sm font-medium">How confident are you in {picking.name}?</p>
+                  <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                    {LEVELS.map((level) => (
+                      <button
+                        key={level.value}
+                        type="button"
+                        disabled={saving !== null}
+                        onClick={() => void save(picking.id, picking.name, level.value)}
+                        className="rounded-lg border border-border bg-background p-3 text-left text-sm hover:border-brand hover:bg-brand-soft/40 disabled:opacity-60"
+                      >
+                        <span className="block font-semibold">{level.label}</span>
+                        <span className="text-xs text-muted-foreground">{level.hint}</span>
+                      </button>
+                    ))}
                   </div>
-                ) : (
-                  <>
-                    <label className="relative mt-4 block">
-                      <span className="sr-only">Search skills</span>
-                      <Search
-                        size={16}
-                        aria-hidden="true"
-                        className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
-                      />
-                      <input
-                        type="search"
-                        value={search}
-                        onChange={(e) => setSearch(e.target.value)}
-                        placeholder="Search skills"
-                        className="w-full rounded-lg border border-input bg-background py-2 pl-9 pr-3 text-sm"
-                      />
-                    </label>
-                    {available.length === 0 ? (
-                      <p className="py-6 text-sm text-muted-foreground">
-                        {search
-                          ? "No skills match your search."
+                  <Button
+                    className="mt-3"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setPicking(null)}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              ) : (
+                <>
+                  <label className="relative mt-4 block">
+                    <span className="sr-only">Search skills</span>
+                    <Search
+                      size={16}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+                    />
+                    <input
+                      type="search"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="Search or type a skill"
+                      className="w-full rounded-lg border border-input bg-background py-2 pl-9 pr-3 text-sm"
+                    />
+                  </label>
+                  {ownSkill && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="mt-3"
+                      onClick={() => {
+                        setOwnError(null);
+                        setOwn({ name: typed, level: null });
+                      }}
+                    >
+                      <Plus size={14} aria-hidden="true" />
+                      Add &ldquo;{typed}&rdquo; as my own skill
+                    </Button>
+                  )}
+                  {available.length === 0 ? (
+                    <p className="py-6 text-sm text-muted-foreground">
+                      {search
+                        ? "No skills in the list match your search."
+                        : records.vocabulary.length === 0
+                          ? "Your program has no skills list yet. Type a skill above to add your own."
                           : "You have added every skill in your program's list."}
-                      </p>
-                    ) : (
-                      <ul className="mt-4 flex flex-wrap gap-2" aria-label="Skills you can add">
-                        {available.map((c) => (
-                          <li key={c.id}>
-                            <button
-                              type="button"
-                              onClick={() => setPicking(c)}
-                              className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-3 py-1.5 text-sm hover:border-brand hover:bg-brand-soft/40"
-                            >
-                              <Plus size={14} aria-hidden="true" />
-                              {c.name}
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </>
-                )}
-              </>
-            )}
+                    </p>
+                  ) : (
+                    <ul className="mt-4 flex flex-wrap gap-2" aria-label="Skills you can add">
+                      {available.map((c) => (
+                        <li key={c.id}>
+                          <button
+                            type="button"
+                            onClick={() => setPicking(c)}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-3 py-1.5 text-sm hover:border-brand hover:bg-brand-soft/40"
+                          >
+                            <Plus size={14} aria-hidden="true" />
+                            {c.name}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </>
+              )}
+            </>
           </Card>
         </div>
+      )}
+      {own && (
+        <FormModal
+          open
+          onClose={() => setOwn(null)}
+          title="Add my own skill"
+          description="Type a skill you have that is not in the list, then pick how confident you are."
+          submitLabel="Add skill"
+          busyLabel="Adding…"
+          busy={ownBusy}
+          submitDisabled={own.name.trim().length < 2 || own.level === null}
+          error={ownError}
+          onSubmit={async () => {
+            if (own.level === null) return;
+            setOwnBusy(true);
+            setOwnError(null);
+            try {
+              const name = own.name.trim().replace(/\s+/g, " ");
+              const response = await mutate<{ data: Omit<Item, "evidence"> }>("/competencies", {
+                name,
+                level: own.level,
+              });
+              setRecords((old) => {
+                if (!old) return old;
+                const existing = old.data.find(
+                  (item) => item.competency_id === response.data.competency_id,
+                );
+                const saved: Item = { ...response.data, evidence: existing?.evidence ?? [] };
+                return {
+                  ...old,
+                  data: existing
+                    ? old.data.map((item) => (item.id === existing.id ? saved : item))
+                    : [...old.data, saved],
+                };
+              });
+              toast.success(`${response.data.competency.name} added`);
+              setSearch("");
+              setOwn(null);
+            } catch (cause) {
+              setOwnError(toFormError(cause, "Could not add the skill. Please try again."));
+            } finally {
+              setOwnBusy(false);
+            }
+          }}
+        >
+          <label className="block text-sm font-medium">
+            Skill
+            <input
+              className={inputClass}
+              value={own.name}
+              maxLength={80}
+              placeholder="For example: Crowd control"
+              onChange={(e) => setOwn({ ...own, name: e.target.value })}
+            />
+          </label>
+          <p className="mt-4 text-sm font-medium">How confident are you?</p>
+          <div className="mt-2 grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Level">
+            {LEVELS.map((level) => (
+              <button
+                key={level.value}
+                type="button"
+                role="radio"
+                aria-checked={own.level === level.value}
+                onClick={() => setOwn({ ...own, level: level.value })}
+                className={cx(
+                  "rounded-lg border p-3 text-left text-sm",
+                  own.level === level.value
+                    ? "border-brand bg-brand-soft/40"
+                    : "border-border bg-background hover:border-brand",
+                )}
+              >
+                <span className="block font-semibold">{level.label}</span>
+                <span className="text-xs text-muted-foreground">{level.hint}</span>
+              </button>
+            ))}
+          </div>
+        </FormModal>
       )}
       {removing && records && (
         <ConfirmDialog

@@ -104,6 +104,7 @@ class PlacementListSubmissionController extends Controller
         $term = AcademicTerm::findOrFail($data['academic_term_id']);
         abort_if($term->archived_at !== null, 422, 'This batch is archived.');
         $synthetic = SyntheticData::savingAsTest();
+        SyntheticData::ensureSameEnvironment($term, $synthetic);
         $file = $request->file('file');
         $path = $file->store('placement-lists', 'local');
         abort_unless(is_string($path), 503, 'The file could not be stored. Please try again.');

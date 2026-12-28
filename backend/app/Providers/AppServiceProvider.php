@@ -3,12 +3,16 @@
 namespace App\Providers;
 
 use App\Enums\Permission;
+use App\Models\Evaluation;
 use App\Models\HostEstablishment;
+use App\Models\JournalEntry;
 use App\Models\Moa;
+use App\Models\MonitoringVisit;
 use App\Models\Opportunity;
 use App\Models\Placement;
 use App\Models\Student;
 use App\Models\StudentEnrollment;
+use App\Models\TimeLog;
 use App\Models\User;
 use App\Services\ChatAccess;
 use App\Support\SyntheticData;
@@ -51,10 +55,26 @@ class AppServiceProvider extends ServiceProvider
                 }
             });
         }
+        // A placement is test data when its student's enrollment is; attendance, evaluations, journals and visits
+        // follow their placement. Set when created, so a test student's records can never be saved as real.
+        Placement::creating(function (Placement $placement) {
+            if ($placement->student_enrollment_id && ($enrollment = StudentEnrollment::find($placement->student_enrollment_id))) {
+                $placement->is_synthetic = (bool) $enrollment->is_synthetic;
+            }
+        });
+        foreach ([TimeLog::class, Evaluation::class, JournalEntry::class, MonitoringVisit::class] as $class) {
+            $class::creating(function ($model) {
+                if ($model->placement_id && ($placement = Placement::find($model->placement_id))) {
+                    $model->is_synthetic = (bool) $placement->is_synthetic;
+                }
+            });
+        }
+        // A notification is test data when it is about test data (a scheduled job has no Test data switch, so the
+        // notification says so itself: $test), when it was made with the switch on, or when either person is a test account.
         Event::listen(NotificationSent::class, function ($event) {
             $actor = request()->user();
             if ($event->channel === 'database' && $event->response instanceof Model
-                && (SyntheticData::savingAsTest() || ($actor && $actor->is_synthetic) || (bool) $event->notifiable->is_synthetic)) {
+                && (($event->notification->test ?? false) || SyntheticData::savingAsTest() || ($actor && $actor->is_synthetic) || (bool) $event->notifiable->is_synthetic)) {
                 DB::table('notifications')->where('id', $event->response->getKey())->update(['is_synthetic' => true]);
             }
         });

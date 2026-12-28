@@ -3,6 +3,9 @@ import { lazy, Suspense } from "react";
 import { PageHeader } from "@/components/im/ui";
 
 // Each screen's code is loaded only when that screen is opened (faster first load).
+const StudentInCampusTraining = lazy(() =>
+  import("@/components/im/InCampusTraining").then((m) => ({ default: m.StudentInCampusTraining })),
+);
 const StudentPlaceProposals = lazy(() =>
   import("@/components/im/PlaceProposals").then((m) => ({ default: m.StudentPlaceProposals })),
 );
@@ -43,6 +46,7 @@ function StudentSectionBody({ section }: { section: string }) {
     case "internship":
       return (
         <>
+          <StudentInCampusTraining />
           <StudentPlaceProposals />
           <MonitoringWorkspace />
         </>
@@ -73,10 +77,7 @@ function StudentSectionBody({ section }: { section: string }) {
     case "map":
       return (
         <>
-          <PageHeader
-            title="Accessibility map"
-            subtitle="Saved locations and straight-line student-to-host distances."
-          />
+          <PageHeader title="Accessibility map" />
           <AccessibilityMap />
         </>
       );

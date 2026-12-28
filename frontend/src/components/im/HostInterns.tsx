@@ -3,11 +3,14 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { Card, CardTitle, FilterTabs, Pill } from "./ui";
 import { useIncludeSynthetic } from "./useIncludeSynthetic";
+import { InternProfile } from "./InternProfile";
 
 type Intern = {
   id: number;
   student: string;
   student_number: string;
+  /** male, female, or null when the student has not confirmed it. */
+  sex?: string | null;
   program: string;
   term_id: number | null;
   term: string;
@@ -54,6 +57,8 @@ const hours = (value: number) => (Number.isInteger(value) ? String(value) : valu
 export function HostInterns({ hostId }: { hostId: number }) {
   const [includeSynthetic] = useIncludeSynthetic();
   const [rows, setRows] = useState<Intern[] | null>(null);
+  // The intern whose profile window is open (placement id).
+  const [profileOf, setProfileOf] = useState<number | null>(null);
   // Current term first; earlier interns only under History.
   const [period, setPeriod] = useState<"current" | "history">("current");
   const [evaluations, setEvaluations] = useState<CompanyEvaluation[]>([]);
@@ -168,9 +173,20 @@ export function HostInterns({ hostId }: { hostId: number }) {
                           return (
                             <tr key={item.id}>
                               <td className="px-3 py-2">
-                                <span className="font-medium">{item.student}</span>
+                                <button
+                                  type="button"
+                                  className="font-medium text-brand underline-offset-2 hover:underline"
+                                  onClick={() => setProfileOf(item.id)}
+                                >
+                                  {item.student}
+                                </button>
                                 <span className="block text-xs text-muted-foreground">
                                   {item.student_number} · {item.program}
+                                  {item.sex === "male"
+                                    ? " · Male"
+                                    : item.sex === "female"
+                                      ? " · Female"
+                                      : ""}
                                   {item.is_synthetic ? " · Test" : ""}
                                 </span>
                               </td>
@@ -197,6 +213,9 @@ export function HostInterns({ hostId }: { hostId: number }) {
           );
         })}
       </div>
+      {profileOf !== null && (
+        <InternProfile placementId={profileOf} onClose={() => setProfileOf(null)} />
+      )}
     </Card>
   );
 }

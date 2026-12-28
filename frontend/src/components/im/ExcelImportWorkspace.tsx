@@ -1,10 +1,11 @@
+import { isPhone, pageRows } from "@/lib/smallScreen";
 import { Paged } from "./Paged";
 import { termName, termWithDates } from "@/lib/term";
 import { Select } from "./Select";
 import { inputClass, selectClass } from "./formUtils";
 import { useEffect, useState } from "react";
 import { api, mutate, upload } from "@/lib/api";
-import { Button, Card, formatStatus } from "./ui";
+import { PagerRow, Button, Card, formatStatus } from "./ui";
 import { useSessionUser } from "./SessionGuard";
 
 import { activationLabel } from "@/lib/activation";
@@ -510,8 +511,8 @@ export function ExcelImportWorkspace({ module }: { module: ImportModule }) {
                     : "Validate after editing to see errors and duplicate warnings."}
                 </p>
                 <div className="space-y-3">
-                  {rows.slice(page * 20, page * 20 + 20).map((row, offset) => {
-                    const index = page * 20 + offset;
+                  {pageRows(rows, page + 1, 20).map((row, offset) => {
+                    const index = (isPhone() ? 0 : page * 20) + offset;
                     const report = preview?.rows[index];
                     return (
                       <details
@@ -613,25 +614,14 @@ export function ExcelImportWorkspace({ module }: { module: ImportModule }) {
                     );
                   })}
                 </div>
-                <div className="my-4 flex items-center gap-3">
-                  <Button
-                    variant="outline"
-                    disabled={page === 0}
-                    onClick={() => setPage((p) => p - 1)}
-                  >
-                    Previous rows
-                  </Button>
-                  <span>
-                    Page {page + 1} of {Math.ceil(rows.length / 20)}
-                  </span>
-                  <Button
-                    variant="outline"
-                    disabled={(page + 1) * 20 >= rows.length}
-                    onClick={() => setPage((p) => p + 1)}
-                  >
-                    Next rows
-                  </Button>
-                </div>
+                <PagerRow
+                  label="Row pages"
+                  text={`Showing ${page * 20 + 1}–${Math.min(rows.length, page * 20 + 20)} of ${rows.length} rows`}
+                  page={page + 1}
+                  lastPage={Math.max(1, Math.ceil(rows.length / 20))}
+                  onPage={(next) => setPage(next - 1)}
+                  className="my-4"
+                />
                 <Button
                   disabled={!program || (!term && module !== "agreement") || rows.length > 1000}
                   onClick={() =>

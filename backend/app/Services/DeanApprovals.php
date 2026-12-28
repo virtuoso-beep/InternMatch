@@ -129,7 +129,9 @@ class DeanApprovals
         if ($row->type === 'moa' && $row->moa_id && $decision === 'approved') {
             $moa = Moa::find($row->moa_id);
             if ($moa && in_array($moa->status->value, ['draft', 'pending_signature'], true) && $moa->document_id && $moa->effective_on && $moa->expires_on) {
+                // Only agreements of the same data mode: a test agreement never blocks a real one.
                 $clash = Moa::where('host_establishment_id', $moa->host_establishment_id)->where('status', 'active')->whereKeyNot($moa->id)
+                    ->where('is_synthetic', (bool) $moa->is_synthetic)
                     ->whereDate('effective_on', '<=', $moa->expires_on)->whereDate('expires_on', '>=', $moa->effective_on)->exists();
                 if ($clash) {
                     return 'The agreement stays pending: the company already has an active agreement for these dates.';

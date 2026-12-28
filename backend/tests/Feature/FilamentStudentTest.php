@@ -73,6 +73,11 @@ class FilamentStudentTest extends TestCase
             'student_id' => 999999, 'program_term_id' => 999999, 'required_minutes' => 1,
         ])->assertOk()->assertJsonPath('data.status', 'enrolled');
         $this->assertSame($original, $record->fresh()->only(array_keys($original)));
+        // Sex as recorded by the school (for male-only and female-only companies); anything else is refused.
+        $this->patchJson('/api/v1/enrollments/'.$record->id, ['year_level' => 3, 'enrolled_on' => '2026-08-01', 'sex' => 'other'])->assertUnprocessable();
+        $this->patchJson('/api/v1/enrollments/'.$record->id, ['year_level' => 3, 'enrolled_on' => '2026-08-01', 'sex' => 'female'])->assertOk();
+        $this->assertSame('female', $record->student->fresh()->sex);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'student.sex_updated']);
         $this->admin();
         Livewire::test(EditStudent::class, ['record' => $record->id])->assertFormSet(['year_level' => 3]);
     }

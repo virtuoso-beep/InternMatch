@@ -78,6 +78,7 @@ export const ROLES: Record<RoleKey, RoleConfig> = {
         group: "Insights",
         items: [
           { label: "Analytics", section: "analytics" },
+          { label: "AI Matching Model", section: "ai-model" },
           { label: "Accessibility Map", section: "map" },
         ],
       },

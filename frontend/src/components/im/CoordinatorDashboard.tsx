@@ -2,6 +2,7 @@ import { BatchSelect, TestDataSwitch } from "./BatchControls";
 import { forBatch, useBatch } from "./useBatch";
 import { useIncludeSynthetic } from "./useIncludeSynthetic";
 import { useState } from "react";
+import { Link } from "@tanstack/react-router";
 import {
   AlertTriangle,
   CalendarX,
@@ -41,6 +42,16 @@ type Dashboard = {
 };
 
 const BASE = "/coordinator";
+const ADMIN_TOOLS: [string, string][] = [
+  ["User accounts", "users"],
+  ["Roles & permissions", "roles"],
+  ["Student import", "student-import"],
+  ["Programs & curriculum", "programs"],
+  ["Academic terms", "terms"],
+  ["Chat availability", "chat-settings"],
+  ["Backup & recovery", "backup"],
+  ["System settings", "settings"],
+];
 
 /**
  * Practicum Coordinator dashboard. Every figure comes from the role-scoped endpoints
@@ -428,6 +439,21 @@ export function CoordinatorDashboard() {
           )}
         </Panel>
       </div>
+
+      <Panel title="Administration" description="System tools for the practicum office">
+        <div className="grid gap-2 p-5 sm:grid-cols-2 lg:grid-cols-4">
+          {ADMIN_TOOLS.map(([label, section]) => (
+            <Link
+              key={section}
+              to="/coordinator/$section"
+              params={{ section }}
+              className="rounded-md border px-3 py-2 text-sm font-medium hover:bg-muted"
+            >
+              {label}
+            </Link>
+          ))}
+        </div>
+      </Panel>
 
       <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
         <CircleCheck size={13} aria-hidden="true" />

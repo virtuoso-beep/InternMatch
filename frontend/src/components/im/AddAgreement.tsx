@@ -17,6 +17,14 @@ type Scan = {
   program_ids: number[];
   status: "active" | "draft";
   duplicate_reference: boolean;
+  /** The PDF gave only a month and year; the day was set to the 1st. */
+  dates_month_only?: boolean;
+  /** An agreement of the same company still in force. */
+  existing_agreement?: {
+    reference_number: string;
+    status: string;
+    expires_on: string | null;
+  } | null;
 };
 type Form = {
   host_establishment_id: string;
@@ -270,7 +278,27 @@ function AddAgreement({
                 {scan.company && !scan.host_establishment_id
                   ? ` The PDF names "${scan.company}", which is not in your companies list: choose the company, or add it under Host establishments first.`
                   : ""}
+                {scan.text_found && !scan.reference_number
+                  ? " The PDF has no MOA No., so type it from your records."
+                  : ""}
               </p>
+              {scan.dates_month_only && (
+                <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">
+                  The PDF gives only the month and year of the dates, so the day was set to the 1st.
+                  Change the day if your records say otherwise.
+                </p>
+              )}
+              {scan.existing_agreement && !scan.duplicate_reference && (
+                <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">
+                  This company already has agreement {scan.existing_agreement.reference_number} (
+                  {scan.existing_agreement.status}
+                  {scan.existing_agreement.expires_on
+                    ? `, until ${scan.existing_agreement.expires_on}`
+                    : ""}
+                  ). If this PDF is the same agreement, open that one and use Edit agreement to
+                  replace its file instead.
+                </p>
+              )}
               {scan.duplicate_reference && (
                 <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">
                   An agreement with the reference {scan.reference_number} is already recorded. Open

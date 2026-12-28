@@ -48,7 +48,7 @@ class MoaController extends Controller
         // (pending, active, expiring, expired), so the list is filtered here and then split into pages.
         $filters = $request->validate(['status' => ['nullable', 'in:pending,active,expiring,expired,terminated,no_document'], 'search' => ['nullable', 'string', 'max:100']]);
         $search = trim($filters['search'] ?? '');
-        $all = SyntheticData::hide($request, $this->query($request), 'moas.is_synthetic')
+        $all = SyntheticData::shared($request, $this->query($request), 'moas.is_synthetic')
             // ?archived=1: the Archive view (archived records only); otherwise archived ones are left out unless include_archived.
             ->when($request->boolean('archived'), fn ($query) => $query->whereNotNull('archived_at'))
             ->when(! $request->boolean('archived') && ! $request->boolean('include_archived'), fn ($query) => $query->whereNull('archived_at'))
@@ -64,7 +64,12 @@ class MoaController extends Controller
             default => $all,
         })->values();
         $page = max(1, (int) $request->query('page', 1));
-        $paginator = new LengthAwarePaginator($rows->forPage($page, 30)->values(), $rows->count(), 30, $page);
+        $pageRows = $rows->forPage($page, 30)->values();
+        // The Dean's latest approval of each agreement, so the coordinator can open the approval slip.
+        $slips = DB::table('dean_approvals')->where('type', 'moa')->where('status', 'approved')
+            ->whereIn('moa_id', $pageRows->pluck('id'))->orderBy('id')->pluck('id', 'moa_id');
+        $pageRows->each(fn ($moa) => $moa->setAttribute('dean_approval_id', $slips[$moa->id] ?? null));
+        $paginator = new LengthAwarePaginator($pageRows, $rows->count(), 30, $page);
 
         return response()->json([...$paginator->toArray(), 'counts' => $counts], headers: ['Cache-Control' => 'no-store']);
     }
@@ -110,7 +115,9 @@ class MoaController extends Controller
                 $record = $existing ? Moa::whereKey($existing->id)->lockForUpdate()->firstOrFail() : new Moa;
                 // Spec §5: only one MOA per establishment may be active at a time; a renewal starts after the current one ends.
                 if ($data['status'] === 'active') {
+                    // Only agreements of the same data mode: a test agreement never blocks a real one.
                     $clash = Moa::where('host_establishment_id', $host->id)->where('status', 'active')
+                        ->where('is_synthetic', $record->exists ? (bool) $record->is_synthetic : SyntheticData::savingAsTest())
                         ->when($record->exists, fn ($query) => $query->whereKeyNot($record->id))
                         ->whereDate('effective_on', '<=', $data['expires_on'])->whereDate('expires_on', '>=', $data['effective_on'])->first();
                     abort_if($clash, 422, 'This establishment already has an active agreement ('.$clash?->reference_number.') for these dates. Enter a renewal that starts after it ends.');
@@ -183,7 +190,7 @@ class MoaController extends Controller
         abort_unless(in_array($request->user()->role, [Role::Admin, Role::Coordinator], true), 403);
         $request->validate(['file' => ['required', 'file', 'mimes:pdf', 'max:10240']]);
 
-        return response()->json(['data' => AgreementPdfScan::scan($request->user(), $request->file('file')->getRealPath())]);
+        return response()->json(['data' => AgreementPdfScan::scan($request->user(), $request->file('file')->getRealPath(), SyntheticData::testView($request))]);
     }
 
     /**

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { GenderField } from "./StudentSexConfirm";
 import { toast } from "sonner";
 import { Button, Card, CardTitle, ConfirmDialog, Modal, PageHeader } from "@/components/im/ui";
 import { MySignature } from "./MySignature";
@@ -9,6 +10,7 @@ import { api, mutate, upload } from "@/lib/api";
 import { ROLES, type RoleKey } from "@/lib/internmatch";
 import { useSessionUser, useUpdateSessionUser } from "./SessionGuard";
 import { ChangePasswordModal } from "./ChangePassword";
+import { MyPlatoon } from "./MyPlatoon";
 
 type Profile = {
   id: number;
@@ -351,6 +353,7 @@ export function ProfileEditor({ role }: { role: RoleKey }) {
                 {role === "student" && programAndYear
                   ? readOnlyField("Program & year", programAndYear)
                   : null}
+                {role === "student" && <GenderField labelClass={labelClass} />}
                 {(role === "coordinator" || role === "supervisor") &&
                   field("address", "Unit / organization")}
                 {role === "student" && field("address", "Location")}
@@ -481,6 +484,9 @@ export function ProfileEditor({ role }: { role: RoleKey }) {
             </Card>
           </form>
           {/* Documents for this role: the student's certificates; the signer's saved signature. */}
+          {role === "student" && primaryEnrollment && (
+            <MyPlatoon enrollmentId={primaryEnrollment.id} />
+          )}
           {role === "student" && profile && (
             <Certificates
               certificates={profile.certificates ?? []}

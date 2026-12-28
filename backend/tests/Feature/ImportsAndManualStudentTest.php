@@ -60,7 +60,10 @@ class ImportsAndManualStudentTest extends TestCase
     {
         [, $program, $term] = $this->coordinator();
         Notification::fake();
-        $this->postJson('/api/v1/students/manual?include_synthetic=1', $this->student() + ['program_id' => $program->id, 'academic_term_id' => $term->id])->assertCreated();
+        // A test student goes into a test semester; the real semester refuses it.
+        $testTerm = AcademicTerm::factory()->create(['is_synthetic' => true]);
+        $this->postJson('/api/v1/students/manual?include_synthetic=1', $this->student() + ['program_id' => $program->id, 'academic_term_id' => $term->id])->assertStatus(422);
+        $this->postJson('/api/v1/students/manual?include_synthetic=1', $this->student() + ['program_id' => $program->id, 'academic_term_id' => $testTerm->id])->assertCreated();
         $this->postJson('/api/v1/students/manual', $this->student(['student_id' => '150124', 'email' => 'real@example.test']) + ['program_id' => $program->id, 'academic_term_id' => $term->id])->assertCreated();
         $test = StudentEnrollment::whereHas('student', fn ($q) => $q->where('student_number', '150123'))->sole();
         $real = StudentEnrollment::whereHas('student', fn ($q) => $q->where('student_number', '150124'))->sole();
@@ -233,5 +236,25 @@ class ImportsAndManualStudentTest extends TestCase
             ->assertJsonPath('enrollments.0.term_label', 'AY 2026–2027 · 1st Semester · Aug – Dec 18, 2026')->json();
         $this->assertIsArray($history['enrollments'][0]['requirements']);
         $this->assertIsArray($history['student']['skills']);
+    }
+
+    public function test_any_year_level_from_one_up_can_be_added(): void
+    {
+        [, $program, $term] = $this->coordinator();
+        Notification::fake();
+        // No 5th-year limit: a 7th-year (irregular) student is accepted; 0 is not a year level.
+        $this->postJson('/api/v1/students/manual', $this->student(['year_level' => 7]) + ['program_id' => $program->id, 'academic_term_id' => $term->id])->assertCreated();
+        $this->assertSame(7, (int) StudentEnrollment::sole()->year_level);
+        $this->postJson('/api/v1/students/manual', $this->student(['student_id' => '150124', 'email' => 'zero@example.test', 'year_level' => 0]) + ['program_id' => $program->id, 'academic_term_id' => $term->id])->assertStatus(422);
+    }
+
+    public function test_the_middle_name_is_the_middle_initial_only(): void
+    {
+        [, $program, $term] = $this->coordinator();
+        Notification::fake();
+        $this->postJson('/api/v1/students/manual', $this->student(['middle_name' => 'Larica']) + ['program_id' => $program->id, 'academic_term_id' => $term->id])
+            ->assertStatus(422)->assertJsonValidationErrors('middle_name');
+        $this->postJson('/api/v1/students/manual', $this->student(['middle_name' => 'e']) + ['program_id' => $program->id, 'academic_term_id' => $term->id])->assertCreated();
+        $this->assertStringContainsString('E.', StudentEnrollment::sole()->student->user->name);
     }
 }

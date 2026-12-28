@@ -24,10 +24,14 @@ class ManualStudentController extends Controller
         $data = $request->validate([
             'program_id' => ['required', 'integer'], 'academic_term_id' => ['required', 'integer'],
             'student_id' => ['required', 'string', 'max:20'], 'first_name' => ['required', 'string', 'max:100'],
-            'middle_name' => ['nullable', 'string', 'max:100'], 'last_name' => ['required', 'string', 'max:100'],
-            'email' => ['nullable', 'email', 'max:255'], 'year_level' => ['required', 'integer', 'between:1,10'],
+            // Middle initial only: one letter, with or without the period (saved as "E.").
+            'middle_name' => ['nullable', 'string', 'regex:/^\p{L}\.?$/u'], 'last_name' => ['required', 'string', 'max:100'],
+            'email' => ['nullable', 'email', 'max:255'], 'year_level' => ['required', 'integer', 'min:1', 'max:99'],
             'student_address' => ['nullable', 'string', 'max:255'],
-        ]);
+        ], ['middle_name.regex' => 'Type the middle initial only (one letter, for example E).']);
+        if (filled($data['middle_name'] ?? null)) {
+            $data['middle_name'] = mb_strtoupper(mb_substr($data['middle_name'], 0, 1)).'.';
+        }
         $row = ['kind' => 'student', 'source' => 'Added by hand'] + array_intersect_key($data, array_flip(['student_id', 'first_name', 'middle_name', 'last_name', 'email', 'year_level', 'student_address']));
         $toActivate = [];
         $status = DB::transaction(function () use ($request, $data, $row, &$toActivate) {

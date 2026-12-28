@@ -4,6 +4,7 @@ namespace App\Providers\Filament;
 
 use App\Enums\Role;
 use App\Filament\Pages\Administration;
+use App\Filament\Pages\Auth\Login as ManagementLogin;
 use App\Filament\Pages\Dashboard;
 use App\Filament\Resources\Students\StudentResource;
 use App\Filament\Widgets\PlacementStatistics;
@@ -31,7 +32,7 @@ class ManagementPanelProvider extends PanelProvider
 {
     public function panel(Panel $panel): Panel
     {
-        return $panel->default()->id('manage')->path('manage')->login()
+        return $panel->default()->id('manage')->path('manage')->login(ManagementLogin::class)
             ->brandName('InternMatch Administration')
             ->brandLogo(fn () => view('filament.brand'))
             ->brandLogoHeight('2.25rem')

@@ -1,7 +1,7 @@
 import { Select } from "./Select";
 import { PlanSummary, ThisWeekLine, type HoursPlan, type ThisWeek } from "./HoursPlan";
 import { useEffect, useState } from "react";
-import { api, mutate } from "@/lib/api";
+import { listApi, api, mutate } from "@/lib/api";
 import {
   Button,
   Card,
@@ -28,7 +28,8 @@ import { ConfirmButton, ReasonButton } from "./actions";
 import { inputClass, toFormError, type FormError } from "./formUtils";
 import { EvaluationPanel } from "./EvaluationPanel";
 import { VisitLog } from "./VisitLog";
-import { AttendanceTable, InternProgress } from "./SupervisorMonitoring";
+import { InternProgress } from "./SupervisorMonitoring";
+import { InternProfile } from "./InternProfile";
 import { TimeLogTable } from "./TimeLogTable";
 import { Paged } from "./Paged";
 import { RotationAreasCard, type AreasDone } from "./RotationAreasCard";
@@ -64,6 +65,7 @@ type Log = {
   credited_minutes: number | null;
   status: string;
   notes: string | null;
+  dispute_reason?: string | null;
 };
 type Journal = {
   id: number;
@@ -112,7 +114,11 @@ export function MonitoringWorkspace({
   view?: "all" | "interns" | "attendance" | "evaluations";
 }) {
   const user = useSessionUser();
-  const [result, setResult] = useState<{ data: Placement[]; last_page: number } | null>(null);
+  const [result, setResult] = useState<{
+    data: Placement[];
+    last_page: number;
+    total: number;
+  } | null>(null);
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<number | null>(null);
   const [error, setError] = useState("");
@@ -129,7 +135,7 @@ export function MonitoringWorkspace({
     let active = true;
     setError("");
     // Keep what is on screen until the new results arrive, so nothing jumps.
-    api<{ data: Placement[]; last_page: number }>(
+    listApi<{ data: Placement[]; last_page: number; total: number }>(
       `/placements?page=${page}${view === "interns" ? "&include=progress,evaluations" : ""}${termQuery}`,
     )
       .then((value) => {
@@ -301,7 +307,14 @@ export function MonitoringWorkspace({
         />
       )}
       {result && (
-        <ListPager page={page} lastPage={result.last_page} noun="placements" onPage={setPage} />
+        <ListPager
+          page={page}
+          lastPage={result.last_page}
+          total={result.total}
+          perPage={30}
+          noun="placements"
+          onPage={setPage}
+        />
       )}
     </>
   );
@@ -427,15 +440,15 @@ function StudentInternshipSummary({
           <CardTitle
             right={
               <Button variant="outline" onClick={() => onOpen("Time logs")}>
-                View time logs
+                View attendance
               </Button>
             }
           >
-            Weekly time log
+            Weekly attendance
           </CardTitle>
           {weeks.size === 0 ? (
             <p className="py-8 text-sm text-muted-foreground">
-              No time logs or journals yet. Your weekly progress will appear here after submission.
+              No attendance or journals yet. Your weekly progress will appear here after submission.
             </p>
           ) : (
             <div className="overflow-x-auto">
@@ -551,7 +564,7 @@ function StudentInternshipSummary({
         )}
         {placement.status !== "active" && (
           <p className="mt-3 text-sm text-muted-foreground">
-            Time logs and journals can be submitted only during an active placement.
+            Attendance and journals can be submitted only during an active placement.
           </p>
         )}
       </Card>
@@ -583,6 +596,8 @@ export function PlacementMonitoring({
     null,
   );
   const [journalEditor, setJournalEditor] = useState<JournalDraft | null>(null);
+  // Supervisor: the intern's profile window.
+  const [showProfile, setShowProfile] = useState(false);
   const refresh = () => setRevision((value) => value + 1);
   useEffect(() => {
     let active = true;
@@ -632,7 +647,7 @@ export function PlacementMonitoring({
               onClick={() => setTab(name)}
               className={`rounded-full border px-4 py-2 text-sm font-medium ${tab === name ? "border-brand bg-brand text-brand-foreground" : "bg-card hover:bg-muted"}`}
             >
-              {name}
+              {name === "Time logs" ? "Attendance" : name}
             </button>
           ))}
         </div>
@@ -645,9 +660,20 @@ export function PlacementMonitoring({
       )}
       {user.role !== "student" && (
         <Card>
-          <CardTitle>
+          <CardTitle
+            right={
+              user.role === "supervisor" ? (
+                <Button size="sm" variant="outline" onClick={() => setShowProfile(true)}>
+                  View intern profile
+                </Button>
+              ) : undefined
+            }
+          >
             {placement.opportunity.title} · {placement.host_establishment.name}
           </CardTitle>
+          {showProfile && (
+            <InternProfile placementId={placement.id} onClose={() => setShowProfile(false)} />
+          )}
           <p className="text-sm text-muted-foreground">
             {placement.student_enrollment.program_term.program.code} ·{" "}
             {PLACEMENT_STATE[current.status] ?? current.status} · Supervisor:{" "}
@@ -714,7 +740,7 @@ export function PlacementMonitoring({
                 <ConfirmButton
                   variant="primary"
                   title={`Start the deployment of ${studentName(placement.student_enrollment.student.user)}?`}
-                  description={`The placement at ${placement.host_establishment.name} becomes active${placement.starts_on ? ` (start date ${placement.starts_on.slice(0, 10)})` : ""}. The intern can then submit time logs and journals.`}
+                  description={`The placement at ${placement.host_establishment.name} becomes active${placement.starts_on ? ` (start date ${placement.starts_on.slice(0, 10)})` : ""}. The intern can then record attendance and submit journals.`}
                   confirmLabel="Start deployment"
                   success="Deployment started"
                   onConfirm={() => mutate(`/placements/${placement.id}/start`, {})}
@@ -729,7 +755,7 @@ export function PlacementMonitoring({
               {!certified && (
                 <ConfirmButton
                   title={`Certify hours for ${studentName(placement.student_enrollment.student.user)}?`}
-                  description={`Certify ${(progress.completed_minutes / 60).toFixed(2)} supervisor-certified hours at ${placement.host_establishment.name}. Every time log must already be certified or returned. After this, the intern cannot add or change logs.`}
+                  description={`Certify ${(progress.completed_minutes / 60).toFixed(2)} supervisor-certified hours at ${placement.host_establishment.name}. Every attendance record must already be approved or rejected, and no record may be disputed. After this, the intern cannot add or change logs.`}
                   confirmLabel="Certify hours"
                   success="Hours certified"
                   onConfirm={() => mutate(`/placements/${placement.id}/certify-hours`, {})}
@@ -742,7 +768,7 @@ export function PlacementMonitoring({
                 <ReasonButton
                   variant="outline"
                   title={`End ${studentName(placement.student_enrollment.student.user)}'s deployment as incomplete?`}
-                  description={`Use this when the student stops before the required ${progress.required_hours ?? ""} hours (stopped attending, company closed, term ended). The ${(progress.completed_minutes / 60).toFixed(1)} certified hours are kept and still count. The student can be placed again to finish the remaining hours. Time logs not yet certified by the supervisor are left out.`}
+                  description={`Use this when the student stops before the required ${progress.required_hours ?? ""} hours (stopped attending, company closed, term ended). The ${(progress.completed_minutes / 60).toFixed(1)} certified hours are kept and still count. The student can be placed again to finish the remaining hours. Attendance not yet approved is left out.`}
                   label="Why is it ending early?"
                   minLength={5}
                   submitLabel="End as incomplete"
@@ -777,48 +803,180 @@ export function PlacementMonitoring({
         ? tab === "Time logs"
         : section === "all" || section === "Time logs") && (
         <Card>
-          <CardTitle>Time logs</CardTitle>
+          <CardTitle>Attendance</CardTitle>
           {canSubmit && (
             <div className="mb-4">
               <Button variant="outline" onClick={() => setTimeEditor(emptyTime)}>
                 <Plus size={16} aria-hidden="true" />
-                Add time log
+                Record attendance
               </Button>
             </div>
           )}
-          {data?.time_logs.length === 0 && user.role === "supervisor" && (
-            <p>No time logs recorded.</p>
-          )}
-          {user.role === "supervisor" && data ? (
-            <AttendanceTable
-              data={data}
-              busy={busy}
-              review={(id, status, notes) =>
-                action(`/time-logs/${id}/verify`, { status, notes: notes || null })
+          {user.role === "supervisor" &&
+            data &&
+            (() => {
+              const pending = data.time_logs.filter((log) => log.status === "pending");
+              return (
+                pending.length > 1 && (
+                  <div className="mb-4">
+                    <ConfirmButton
+                      variant="primary"
+                      disabled={busy}
+                      title={`Approve all ${pending.length} pending records?`}
+                      description="Approve only if you checked that the intern attended on each of these days. Approved hours count toward the intern's progress and cannot be changed afterwards."
+                      confirmLabel={`Approve ${pending.length} records`}
+                      success="Attendance approved"
+                      onConfirm={async () => {
+                        for (const log of pending)
+                          await mutate(`/time-logs/${log.id}/verify`, { status: "verified" });
+                      }}
+                      onDone={refresh}
+                    >
+                      Approve all pending ({pending.length})
+                    </ConfirmButton>
+                  </div>
+                )
+              );
+            })()}
+          {data && (
+            <TimeLogTable
+              logs={data.time_logs}
+              viewer={
+                user.role === "student"
+                  ? "student"
+                  : user.role === "supervisor"
+                    ? "supervisor"
+                    : "coordinator"
               }
-            />
-          ) : user.role !== "student" && data ? (
-            data.time_logs.length > 0 && <TimeLogTable logs={data.time_logs} />
-          ) : (
-            data && (
-              <TimeLogTable
-                logs={data.time_logs}
-                viewer="student"
-                onEdit={
-                  canSubmit
-                    ? (log) =>
-                        setTimeEditor({
-                          id: log.id,
-                          time_in: localInput(log.time_in),
-                          time_out: localInput(log.time_out),
-                          break_minutes: String(log.break_minutes),
-                          notes: log.status === "flagged" ? "" : (log.notes ?? ""),
-                          ...(log.status === "flagged" && log.notes ? { reason: log.notes } : {}),
-                        })
-                    : undefined
+              actions={(log) => {
+                const when = niceDate(log.time_in);
+                if (user.role === "student") {
+                  if (!canSubmit) return null;
+                  if (log.status === "disputed")
+                    return (
+                      <span className="text-xs text-muted-foreground">With your coordinator</span>
+                    );
+                  if (log.status === "verified") return null;
+                  return (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          setTimeEditor({
+                            id: log.id,
+                            time_in: localInput(log.time_in),
+                            time_out: localInput(log.time_out),
+                            break_minutes: String(log.break_minutes),
+                            notes: log.status === "pending" ? (log.notes ?? "") : "",
+                            ...(log.status !== "pending" && log.notes ? { reason: log.notes } : {}),
+                          })
+                        }
+                      >
+                        {log.status === "pending" ? "Edit" : "Correct and resubmit"}
+                      </Button>
+                      {log.status === "flagged" && (
+                        <ReasonButton
+                          size="sm"
+                          variant="outline"
+                          title={`Dispute the rejection of ${when}?`}
+                          description="Use this only if the record is correct. Your coordinator reads your reason and decides."
+                          label="Why is the record correct?"
+                          minLength={10}
+                          field="reason"
+                          submitLabel="Send to coordinator"
+                          success="Sent to your coordinator"
+                          onSubmit={(reason) => mutate(`/time-logs/${log.id}/dispute`, { reason })}
+                          onDone={refresh}
+                        >
+                          Dispute
+                        </ReasonButton>
+                      )}
+                    </>
+                  );
                 }
-              />
-            )
+                if (user.role === "supervisor") {
+                  if (log.status !== "pending")
+                    return log.status === "disputed" || log.status === "returned" ? (
+                      <span className="text-xs text-muted-foreground">With the coordinator</span>
+                    ) : null;
+                  return (
+                    <>
+                      <ConfirmButton
+                        size="sm"
+                        disabled={busy}
+                        title={`Approve the attendance of ${when}?`}
+                        description="Approve only if the intern attended at these times. Approved hours count toward the intern's progress and cannot be changed afterwards."
+                        confirmLabel="Approve"
+                        success="Attendance approved"
+                        onConfirm={() =>
+                          mutate(`/time-logs/${log.id}/verify`, { status: "verified" })
+                        }
+                        onDone={refresh}
+                      >
+                        Approve
+                      </ConfirmButton>
+                      <ReasonButton
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        title={`Reject the attendance of ${when}?`}
+                        description="The intern sees your reason and corrects the record, or disputes it with the coordinator."
+                        label="What needs correcting?"
+                        field="notes"
+                        submitLabel="Reject"
+                        tone="danger"
+                        success="Attendance rejected"
+                        onSubmit={(notes) =>
+                          mutate(`/time-logs/${log.id}/verify`, { status: "flagged", notes })
+                        }
+                        onDone={refresh}
+                      >
+                        Reject
+                      </ReasonButton>
+                    </>
+                  );
+                }
+                if (user.role !== "coordinator" || log.status !== "disputed") return null;
+                return (
+                  <>
+                    <ReasonButton
+                      size="sm"
+                      title={`Approve the disputed attendance of ${when}?`}
+                      description="The hours count toward the intern's progress. Write why you approve it (for example: confirmed with the supervisor)."
+                      label="Reason"
+                      minLength={5}
+                      field="note"
+                      submitLabel="Approve"
+                      success="Attendance approved"
+                      onSubmit={(note) =>
+                        mutate(`/time-logs/${log.id}/resolve`, { decision: "approve", note })
+                      }
+                      onDone={refresh}
+                    >
+                      Approve
+                    </ReasonButton>
+                    <ReasonButton
+                      size="sm"
+                      variant="outline"
+                      title={`Return the attendance of ${when} to the intern?`}
+                      description="The intern reads your reason and corrects the record."
+                      label="What should the intern correct?"
+                      minLength={5}
+                      field="note"
+                      submitLabel="Return"
+                      success="Returned to the intern"
+                      onSubmit={(note) =>
+                        mutate(`/time-logs/${log.id}/resolve`, { decision: "return", note })
+                      }
+                      onDone={refresh}
+                    >
+                      Return
+                    </ReasonButton>
+                  </>
+                );
+              }}
+            />
           )}
         </Card>
       )}
@@ -1088,13 +1246,13 @@ function TimeLogModal({
       onClose={onClose}
       title={
         initial.reason
-          ? "Correct and resubmit time log"
+          ? "Correct and resubmit attendance"
           : initial.id
-            ? "Edit time log"
-            : "Add time log"
+            ? "Edit attendance"
+            : "Record attendance"
       }
-      description="Times are entered in your local time. Your supervisor certifies the hours."
-      submitLabel={initial.id ? "Resubmit time log" : "Submit time log"}
+      description="Enter your time in and time out. Your supervisor checks and approves it."
+      submitLabel={initial.id ? "Resubmit" : "Submit for approval"}
       busy={busy}
       error={error}
       onSubmit={async () => {
@@ -1109,9 +1267,11 @@ function TimeLogModal({
             notes: value.notes || null,
           });
           onSaved();
-          toast.success(initial.id ? "Time log resubmitted" : "Time log submitted");
+          toast.success(
+            initial.id ? "Attendance resubmitted" : "Attendance submitted for approval",
+          );
         } catch (cause) {
-          setError(toFormError(cause, "Unable to save the time log."));
+          setError(toFormError(cause, "Unable to save the attendance."));
         } finally {
           setBusy(false);
         }

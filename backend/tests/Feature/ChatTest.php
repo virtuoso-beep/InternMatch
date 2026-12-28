@@ -146,6 +146,22 @@ class ChatTest extends TestCase
         $this->postJson($url.'/read', ['last_message_id' => 999999])->assertUnprocessable();
     }
 
+    public function test_one_bell_notification_per_chat_naming_the_sender_cleared_when_read(): void
+    {
+        [$e, $s, $c, $h, $p, $conversation] = $this->fixture();
+        $url = '/api/v1/chat/conversations/'.$conversation->id;
+        $this->actingAs($s)->postJson($url.'/messages', ['body' => 'First', 'client_id' => (string) Str::uuid()])->assertOk();
+        $this->postJson($url.'/messages', ['body' => 'Second', 'client_id' => (string) Str::uuid()])->assertOk();
+        $this->assertSame(1, $c->unreadNotifications()->count()); // two messages, one notification
+        $this->assertSame('New message from '.$s->name, $c->unreadNotifications()->first()->data['title']);
+
+        $id = $this->actingAs($c)->getJson($url)->assertOk()->json('messages.1.id');
+        $this->postJson($url.'/read', ['last_message_id' => $id])->assertNoContent();
+        $this->assertSame(0, $c->unreadNotifications()->count());
+        $this->actingAs($s)->postJson($url.'/messages', ['body' => 'Third', 'client_id' => (string) Str::uuid()])->assertOk();
+        $this->assertSame(1, $c->fresh()->unreadNotifications()->count()); // a new one after reading
+    }
+
     public function test_completed_or_expired_placement_is_read_only_for_all_participants_including_supervisor(): void
     {
         [$e, $s, $c, $h, $p, $conversation] = $this->fixture();

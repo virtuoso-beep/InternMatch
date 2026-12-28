@@ -4,11 +4,13 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, mutate } from "@/lib/api";
 import { forgotPasswordSchema } from "@/lib/signIn";
 import { AuthField } from "./AuthField";
+import { TestAccountSwitch } from "./TestAccountSwitch";
 import { authButtonClass as buttonClass } from "./authStyles";
 
 /** Request a reset link. The answer is the same whether or not the address has an account. */
 export function ForgotPasswordForm() {
   const [email, setEmail] = useState("");
+  const [testAccount, setTestAccount] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [alert, setAlert] = useState("");
   const [sent, setSent] = useState<{ message: string; minutes: number } | null>(null);
@@ -38,9 +40,10 @@ export function ForgotPasswordForm() {
     setBusy(true);
     try {
       const result = await mutate<{ message: string; expires_in_minutes: number }>(
-        "/forgot-password",
+        `/forgot-password?include_synthetic=${testAccount ? 1 : 0}`,
         {
           email: parsed.data.email,
+          include_synthetic: testAccount,
         },
       );
       setSent({ message: result.message, minutes: result.expires_in_minutes });
@@ -100,6 +103,7 @@ export function ForgotPasswordForm() {
         onChange={(e) => setEmail(e.target.value)}
         error={error}
       />
+      <TestAccountSwitch checked={testAccount} onChange={setTestAccount} />
       <div aria-live="polite">
         {alert && (
           <p

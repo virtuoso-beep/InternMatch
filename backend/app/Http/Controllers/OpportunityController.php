@@ -25,7 +25,7 @@ class OpportunityController extends Controller
         // or one of them (?history_term_id=).
         $history = AcademicCalendar::wantsHistory($request);
         $pastTerm = (int) $request->query('history_term_id');
-        $open = AcademicTerm::query()->where('is_active', true)->select('id');
+        $open = AcademicTerm::query()->where('is_active', true)->where('is_synthetic', SyntheticData::testView($request))->select('id');
         $base = fn () => SyntheticData::hide($request, OpportunityManagement::query($request->user()), 'opportunities.is_synthetic')
             ->when(! $history, fn ($q) => $q->where(fn ($q) => $q->whereNull('opportunities.academic_term_id')->orWhereIn('opportunities.academic_term_id', $open)))
             ->when($history, fn ($q) => $q->whereNotNull('opportunities.academic_term_id')->whereNotIn('opportunities.academic_term_id', $open)
@@ -55,7 +55,7 @@ class OpportunityController extends Controller
     {
         abort_unless(in_array($request->user()->role, [Role::Coordinator, Role::Admin], true), 403);
         $data = $request->validate(['from_term_id' => ['required', 'integer', 'exists:academic_terms,id'], 'to_term_id' => ['required', 'integer', 'exists:academic_terms,id', 'different:from_term_id']]);
-        $target = AcademicTerm::query()->whereNull('archived_at')->where('is_active', true)->find($data['to_term_id']);
+        $target = AcademicTerm::query()->whereNull('archived_at')->where('is_active', true)->where('is_synthetic', SyntheticData::testView($request))->find($data['to_term_id']);
         abort_unless($target, 422, 'Opportunities can only be copied into an open term.');
         $sources = SyntheticData::hide($request, OpportunityManagement::query($request->user()), 'opportunities.is_synthetic')
             ->where('academic_term_id', $data['from_term_id'])->whereNull('opportunities.archived_at')

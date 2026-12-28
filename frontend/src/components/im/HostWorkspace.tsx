@@ -1,3 +1,4 @@
+import { pageRows } from "@/lib/smallScreen";
 import { capitalizeName } from "@/lib/personName";
 import { termName as termLabel, termWithDates } from "@/lib/term";
 import { displayPhone } from "@/lib/phone";
@@ -8,7 +9,7 @@ import { HostInterns } from "./HostInterns";
 import { HostSupervisors } from "./HostSupervisors";
 import { ArchiveTabs } from "./TermBar";
 import { useEffect, useState } from "react";
-import { api, mutate } from "@/lib/api";
+import { listApi, api, mutate } from "@/lib/api";
 import { Plus } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -47,6 +48,9 @@ type Host = {
   contact_number: string | null;
   latitude: string | null;
   longitude: string | null;
+  in_campus?: boolean;
+  /** Who the company accepts: null = all students, "male" or "female" = that sex only. */
+  accepts_sex?: string | null;
   archived_at?: string | null;
 };
 export function HostWorkspace() {
@@ -86,7 +90,7 @@ export function HostWorkspace() {
     if (term) params.set("search", term);
     if (coordinates) params.set("location", coordinates);
     Promise.all([
-      api<{
+      listApi<{
         data: Host[];
         last_page: number;
         total?: number;
@@ -583,7 +587,7 @@ function HostCapacity({
   const perPage = 8;
   const list = rows ?? [];
   const lastPage = Math.max(1, Math.ceil(list.length / perPage));
-  const shown = list.slice((page - 1) * perPage, page * perPage);
+  const shown = pageRows(list, page, perPage);
   const programCode = (row: CapacityRow) =>
     row.program_code ??
     reference.programs.find((item) => item.id === row.program_id)?.code ??
@@ -611,7 +615,8 @@ function HostCapacity({
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">
-          How many interns of each program {host.name} can take in a semester.
+          How many interns of each program {host.name} can take in a semester. Students of that
+          program see this company automatically when it has slots and a valid MOA.
         </p>
         {!readOnly && (
           <Button variant="outline" onClick={() => openForm()}>
@@ -786,6 +791,7 @@ function HostForm({ host, onChanged }: { host: Host; onChanged: () => void }) {
     ["latitude", "Latitude"],
     ["longitude", "Longitude"],
   ] as const;
+  const manages = user.role === "admin" || user.role === "coordinator";
   /** Save the edit form. An untouched contact number is not sent, so an old one never blocks other fields. */
   const save = async () => {
     const numberChanged = (value.contact_number ?? "") !== (saved.contact_number ?? "");
@@ -799,6 +805,9 @@ function HostForm({ host, onChanged }: { host: Host; onChanged: () => void }) {
       ),
       ...(numberChanged ? { contact_number: phone.number } : {}),
       description: value.description || null,
+      ...(manages
+        ? { in_campus: Boolean(value.in_campus), accepts_sex: value.accepts_sex || null }
+        : {}),
     };
     try {
       const result = await mutate<{ data: Host }>(`/hosts/${host.id}`, payload, "PATCH");
@@ -813,12 +822,15 @@ function HostForm({ host, onChanged }: { host: Host; onChanged: () => void }) {
     }
   };
   const archived = Boolean(saved.archived_at);
-  const manages = user.role === "admin" || user.role === "coordinator";
   return (
     <Card>
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <CardTitle>
-          Establishment details · {saved.code} {archived && <Pill tone="muted">Archived</Pill>}
+          Establishment details · {saved.code} {archived && <Pill tone="muted">Archived</Pill>}{" "}
+          {saved.in_campus && <Pill tone="info">In-campus training</Pill>}{" "}
+          {saved.accepts_sex && (
+            <Pill tone="warn">{saved.accepts_sex === "male" ? "Male only" : "Female only"}</Pill>
+          )}
         </CardTitle>
         <div className="flex flex-wrap gap-2">
           {!archived && (
@@ -979,6 +991,44 @@ function HostForm({ host, onChanged }: { host: Host; onChanged: () => void }) {
             }
           />
         </FormField>
+        {manages && (
+          <label className="flex items-start gap-3 rounded-lg border border-border p-3 text-sm">
+            <input
+              type="checkbox"
+              name="in_campus"
+              className="mt-1"
+              checked={Boolean(value.in_campus)}
+              onChange={(event) =>
+                setValue((current) => ({ ...current, in_campus: event.target.checked }))
+              }
+            />
+            <span>
+              <span className="font-medium">In-campus training</span>
+              <span className="block text-muted-foreground">
+                Every student must train here. Students see it as required, never as a choice in
+                recommendations or placements.
+              </span>
+            </span>
+          </label>
+        )}
+        {manages && (
+          <FormField
+            label="Students accepted"
+            helper="Male only or Female only: students of the other gender are never recommended or placed here. A student whose gender is not recorded is not placed here either."
+          >
+            <Select
+              aria-label="Students accepted"
+              value={value.accepts_sex ?? ""}
+              onChange={(event) =>
+                setValue((current) => ({ ...current, accepts_sex: event.target.value || null }))
+              }
+            >
+              <option value="">All students</option>
+              <option value="male">Male students only</option>
+              <option value="female">Female students only</option>
+            </Select>
+          </FormField>
+        )}
       </FormModal>
       <ConfirmDialog
         open={confirmNumber}

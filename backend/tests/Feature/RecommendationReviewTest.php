@@ -4,7 +4,9 @@ namespace Tests\Feature;
 
 use App\Enums\Role;
 use App\Filament\Resources\Recommendations\Pages\ListRecommendations;
+use App\Models\Competency;
 use App\Models\Opportunity;
+use App\Models\Placement;
 use App\Models\Recommendation;
 use App\Models\StudentEnrollment;
 use App\Models\User;
@@ -12,6 +14,7 @@ use App\Services\RecommendationReview;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -72,6 +75,120 @@ class RecommendationReviewTest extends TestCase
         $name = $recs[5]->studentEnrollment->student->user->name;
         $this->getJson('/api/v1/recommendation-reviews?search='.urlencode($name))->assertJsonPath('counts.all', 1);
         $this->getJson('/api/v1/recommendation-reviews?status=everything')->assertUnprocessable();
+    }
+
+    public function test_company_view_keeps_every_student_of_a_company_together(): void
+    {
+        $enrollment = StudentEnrollment::factory()->create();
+        $actor = User::factory()->withRole(Role::Coordinator)->create();
+        $actor->programs()->attach($enrollment->programTerm->program_id);
+        $students = collect(range(1, 5))->map(fn () => StudentEnrollment::factory()->create(['program_term_id' => $enrollment->program_term_id]));
+        $first = $students->map(fn ($e) => $this->recommendation($e));
+        $first->each(fn ($r, $i) => DB::table('recommendations')->where('id', $r->id)->update(['opportunity_id' => $first[0]->opportunity_id, 'rank' => 5 - $i])); // the last student has it nearest the top
+        $others = collect(range(1, 7))->map(fn () => $this->recommendation(StudentEnrollment::factory()->create(['program_term_id' => $enrollment->program_term_id])));
+        $hidden = $this->recommendation(StudentEnrollment::factory()->create()); // another program
+
+        // 8 companies: 6 on the first page, 2 on the second; no student is missing, repeated or split from the company.
+        $pages = collect([1, 2])->map(fn ($p) => $this->actingAs($actor)->getJson("/api/v1/recommendation-reviews?by_company=1&page=$p")->assertOk()
+            ->assertJsonPath('last_page', 2)->assertJsonPath('counts.all', 12)->json('data'));
+        $this->assertCount(6, collect($pages[0])->pluck('opportunity_id')->unique());
+        $this->assertCount(2, collect($pages[1])->pluck('opportunity_id')->unique());
+        $rows = $pages->flatten(1);
+        $this->assertEqualsCanonicalizing([...$first->pluck('id'), ...$others->pluck('id')], $rows->pluck('id')->all());
+        $this->assertNotContains($hidden->id, $rows->pluck('id'));
+        $together = $rows->where('opportunity_id', $first[0]->opportunity_id);
+        $this->assertSame($first->pluck('id')->reverse()->values()->all(), $together->pluck('id')->values()->all());
+        $this->assertSame(4, $together->keys()->last() - $together->keys()->first());
+    }
+
+    public function test_answers_are_saved_one_student_at_a_time_and_say_if_they_match_the_suggestion(): void
+    {
+        $enrollment = StudentEnrollment::factory()->create();
+        $actor = User::factory()->withRole(Role::Coordinator)->create(['name' => 'Real Coordinator']);
+        $actor->programs()->attach($enrollment->programTerm->program_id);
+        $with = function (array $listed) use ($enrollment) {
+            $record = $this->recommendation(StudentEnrollment::factory()->create(['program_term_id' => $enrollment->program_term_id]));
+            DB::table('recommendations')->where('id', $record->id)->update(['snapshot' => json_encode(['competencies' => array_map(fn ($has) => ['name' => 'Skill', 'listed' => $has], $listed)])]);
+
+            return $record;
+        };
+        $half = $with([true, true, false, false]);
+        $few = $with([true, false, false]);
+        $none = $with([]);
+        DB::table('recommendations')->where('id', $none->id)->update(['rank' => 3]);
+        $final = $with([false, false]);
+        Placement::factory()->create(['student_enrollment_id' => $final->student_enrollment_id, 'opportunity_id' => $final->opportunity_id, 'host_establishment_id' => $final->opportunity->host_establishment_id, 'status' => 'approved']);
+
+        $rows = collect($this->actingAs($actor)->getJson('/api/v1/recommendation-reviews?by_company=1')->assertOk()->json('data'))->keyBy('id');
+        $this->assertSame('suitable', $rows[$half->id]['suggestion']['judgment']);
+        $this->assertSame('unsuitable', $rows[$few->id]['suggestion']['judgment']);
+        $this->assertSame('suitable', $rows[$none->id]['suggestion']['judgment']); // no skills: the student's own ranking
+        $this->assertStringContainsString('3 best matches', $rows[$none->id]['suggestion']['reason']);
+        $this->assertSame('suitable', $rows[$final->id]['suggestion']['judgment']); // the final list comes first
+        $this->assertDatabaseCount('placement_judgments', 0); // a suggestion is never a judgment
+
+        $answer = fn ($record) => ['answers' => [['id' => $record->id, 'judgment' => 'suitable']], 'confirm' => true];
+        $this->postJson('/api/v1/recommendation-reviews/confirm', ['answers' => $answer($half)['answers']])->assertUnprocessable();
+        // Many at once is refused: a judgment is made for one student.
+        $this->postJson('/api/v1/recommendation-reviews/confirm', ['answers' => [$answer($half)['answers'][0], $answer($few)['answers'][0]], 'confirm' => true])->assertUnprocessable();
+        $this->postJson('/api/v1/recommendation-reviews/confirm', $answer($half))->assertCreated()->assertJsonPath('data.saved', 1);
+        $this->postJson('/api/v1/recommendation-reviews/confirm', $answer($few))->assertCreated()->assertJsonPath('data.saved', 1);
+        $this->assertStringContainsString('Same as the suggestion', DB::table('placement_judgments')->where('recommendation_id', $half->id)->value('reason'));
+        $this->assertStringContainsString('Different from the suggestion', DB::table('placement_judgments')->where('recommendation_id', $few->id)->value('reason'));
+        $this->assertDatabaseHas('placement_judgments', ['recommendation_id' => $half->id, 'coordinator_id' => $actor->id, 'approved_by' => $actor->id]);
+        $this->getJson('/api/v1/recommendation-reviews?status=reviewed')->assertJsonPath('total', 2)->assertJsonPath('data.0.history.0.by', 'Real Coordinator');
+
+        // Sent twice: nothing is saved again. Another program's student: nothing is saved at all.
+        $this->postJson('/api/v1/recommendation-reviews/confirm', $answer($half))->assertJsonPath('data.saved', 0);
+        $other = $this->recommendation(StudentEnrollment::factory()->create());
+        $this->postJson('/api/v1/recommendation-reviews/confirm', $answer($other))->assertNotFound();
+        $this->assertDatabaseCount('placement_judgments', 2);
+        $this->actingAs(User::factory()->withRole(Role::Dean)->create())->postJson('/api/v1/recommendation-reviews/confirm', $answer($half))->assertForbidden();
+    }
+
+    public function test_a_short_page_of_students_set_to_their_suggestions_is_saved_with_how_each_was_answered(): void
+    {
+        $enrollment = StudentEnrollment::factory()->create();
+        $actor = User::factory()->withRole(Role::Coordinator)->create();
+        $actor->programs()->attach($enrollment->programTerm->program_id);
+        $ids = [];
+        foreach (range(1, 6) as $n) {
+            $record = $this->recommendation(StudentEnrollment::factory()->create(['program_term_id' => $enrollment->program_term_id]));
+            DB::table('recommendations')->where('id', $record->id)->update(['snapshot' => json_encode(['competencies' => [['name' => 'Skill', 'listed' => true]]])]);
+            $ids[] = $record->id;
+        }
+        $answers = array_map(fn ($id) => ['id' => $id, 'judgment' => $id === $ids[1] ? 'unsuitable' : 'suitable'], $ids);
+        $save = fn (array $answers, array $more = []) => $this->actingAs($actor)->postJson('/api/v1/recommendation-reviews/confirm', ['answers' => $answers, 'confirm' => true] + $more);
+        $save($answers, ['suggestion_shown' => true])->assertUnprocessable(); // more than one short page
+        $save(array_slice($answers, 0, 5))->assertUnprocessable();
+        $save(array_slice($answers, 0, 5), ['suggestion_shown' => true])->assertCreated()->assertJsonPath('data.saved', 5);
+        $reason = fn (int $id) => DB::table('placement_judgments')->where('recommendation_id', $id)->value('reason');
+        $this->assertStringStartsWith('The suggestion was shown and the coordinator kept it.', $reason($ids[0]));
+        $this->assertStringStartsWith('The suggestion was shown and the coordinator changed it.', $reason($ids[1]));
+        Http::fake(['*' => Http::response([], 500)]);
+        $this->getJson('/api/v1/matching-model')->assertJsonPath('judgments.suitable', 4)->assertJsonPath('judgments.not_suitable', 1)->assertJsonPath('judgments.kept', 4);
+    }
+
+    public function test_rotation_program_suggestions_go_by_skills_and_old_lists_use_the_skills_recorded_now(): void
+    {
+        $enrollment = StudentEnrollment::factory()->create();
+        $actor = User::factory()->withRole(Role::Coordinator)->create();
+        $actor->programs()->attach($enrollment->programTerm->program_id);
+        $record = $this->recommendation($enrollment); // placed there by the rotation; the saved list has no skills
+        DB::table('recommendations')->where('id', $record->id)->update(['snapshot' => json_encode(['competencies' => []])]);
+        Placement::factory()->create(['student_enrollment_id' => $enrollment->id, 'opportunity_id' => $record->opportunity_id, 'host_establishment_id' => $record->opportunity->host_establishment_id, 'status' => 'approved']);
+        $suggestion = fn () => $this->actingAs($actor)->getJson('/api/v1/recommendation-reviews')->assertOk()->json('data.0');
+        $this->assertSame('suitable', $suggestion()['suggestion']['judgment']);
+
+        config(['internmatch.rotation.programs' => [$enrollment->programTerm->program->code]]);
+        DB::table('recommendations')->where('id', $record->id)->update(['rank' => 4]);
+        $this->assertSame('unsuitable', $suggestion()['suggestion']['judgment']); // placed there, but the rotation says nothing about fit
+        [$has, $a, $b] = Competency::factory()->count(3)->create()->all();
+        $record->opportunity->competencies()->attach([$has->id, $a->id, $b->id]);
+        $enrollment->student->studentCompetencies()->create(['competency_id' => $has->id, 'level' => 50]);
+        $row = $suggestion();
+        $this->assertSame([true, false, false], array_column($row['skills'], 'has'));
+        $this->assertSame('unsuitable', $row['suggestion']['judgment']);
     }
 
     public function test_administrator_has_no_academic_judgment_authority(): void

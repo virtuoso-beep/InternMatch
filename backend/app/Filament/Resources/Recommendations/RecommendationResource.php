@@ -55,7 +55,7 @@ class RecommendationResource extends Resource
                 ->fillForm(fn (Recommendation $record) => [
                     'facts' => RecommendationReview::explanation($record),
                     'history' => DB::table('placement_judgments')->where('recommendation_id', $record->id)->orderByDesc('id')->get()
-                        ->map(fn ($row) => $row->created_at.' | '.$row->judgment.' | '.$row->reason)->implode("\n") ?: 'No prior judgment.',
+                        ->map(fn ($row) => $row->created_at.' | '.$row->judgment.' | '.$row->reason.($row->set_aside_at ? ' | Set aside, not counted' : ''))->implode("\n") ?: 'No prior judgment.',
                 ])
                 ->schema([
                     Textarea::make('facts')->label('Frozen explanation')->rows(10)->disabled()->dehydrated(false),

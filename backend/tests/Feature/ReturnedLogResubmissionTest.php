@@ -44,6 +44,46 @@ class ReturnedLogResubmissionTest extends TestCase
         $this->actingAs($student)->postJson("/api/v1/placements/{$placement->id}/time-logs", [...$log, 'id' => $id])->assertConflict();
     }
 
+    public function test_student_disputes_a_rejection_and_the_coordinator_decides(): void
+    {
+        [$placement, $supervisor, $student, $coordinator] = $this->deployment();
+        $log = ['time_in' => '2026-09-18T08:00:00+08:00', 'time_out' => '2026-09-18T17:00:00+08:00', 'break_minutes' => 60];
+        $id = $this->actingAs($student)->postJson("/api/v1/placements/{$placement->id}/time-logs", $log)->assertCreated()->json('data.id');
+        // Only a rejected record can be disputed.
+        $this->postJson("/api/v1/time-logs/{$id}/dispute", ['reason' => 'I was there the whole day.'])->assertConflict();
+        $this->actingAs($supervisor)->postJson("/api/v1/time-logs/{$id}/verify", ['status' => 'flagged', 'notes' => 'You left at 3 PM.'])->assertOk();
+
+        $this->actingAs($student)->postJson("/api/v1/time-logs/{$id}/dispute", ['reason' => 'short'])->assertUnprocessable();
+        $this->postJson("/api/v1/time-logs/{$id}/dispute", ['reason' => 'I stayed until 5 PM; the guard log shows it.'])->assertOk()
+            ->assertJsonPath('data.status', 'disputed')->assertJsonPath('data.dispute_reason', 'I stayed until 5 PM; the guard log shows it.');
+        $this->assertDatabaseHas('audit_logs', ['action' => 'time_log.disputed']);
+        // While disputed: the student cannot edit, the supervisor cannot review, and hours cannot be certified.
+        $this->postJson("/api/v1/placements/{$placement->id}/time-logs", [...$log, 'id' => $id])->assertConflict();
+        $this->actingAs($supervisor)->postJson("/api/v1/time-logs/{$id}/verify", ['status' => 'verified'])->assertConflict();
+        $this->actingAs($coordinator)->postJson("/api/v1/placements/{$placement->id}/certify-hours")->assertConflict();
+        // The coordinator sees it in the Disputed attendance filter.
+        $this->getJson('/api/v1/placements?include=progress&show=disputed')->assertOk()->assertJsonPath('counts.disputed', 1)
+            ->assertJsonPath('data.0.attendance.disputed', 1);
+
+        // Students and supervisors cannot decide; the coordinator must give a reason.
+        $this->actingAs($student)->postJson("/api/v1/time-logs/{$id}/resolve", ['decision' => 'approve', 'note' => 'Looks fine.'])->assertForbidden();
+        $this->actingAs($supervisor)->postJson("/api/v1/time-logs/{$id}/resolve", ['decision' => 'approve', 'note' => 'Looks fine.'])->assertForbidden();
+        $this->actingAs($coordinator)->postJson("/api/v1/time-logs/{$id}/resolve", ['decision' => 'return'])->assertUnprocessable();
+        $this->postJson("/api/v1/time-logs/{$id}/resolve", ['decision' => 'return', 'note' => 'Attach the guard log in your notes.'])->assertOk()
+            ->assertJsonPath('data.status', 'returned')->assertJsonPath('data.notes', 'Attach the guard log in your notes.');
+
+        // The student corrects it: it goes back to the supervisor as new.
+        $this->actingAs($student)->postJson("/api/v1/placements/{$placement->id}/time-logs", [...$log, 'id' => $id, 'notes' => 'Guard log: out at 5:02 PM.'])->assertCreated()
+            ->assertJsonPath('data.status', 'pending')->assertJsonPath('data.dispute_reason', null);
+        $this->actingAs($supervisor)->postJson("/api/v1/time-logs/{$id}/verify", ['status' => 'flagged', 'notes' => 'Still early.'])->assertOk();
+        $this->actingAs($student)->postJson("/api/v1/time-logs/{$id}/dispute", ['reason' => 'Please check with the guard again.'])->assertOk();
+        // Approving a dispute counts the hours.
+        $this->actingAs($coordinator)->postJson("/api/v1/time-logs/{$id}/resolve", ['decision' => 'approve', 'note' => 'Confirmed with the guard log.'])->assertOk()
+            ->assertJsonPath('data.status', 'verified')->assertJsonPath('data.credited_minutes', 480);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'time_log.dispute_resolved']);
+        $this->postJson("/api/v1/time-logs/{$id}/resolve", ['decision' => 'return', 'note' => 'Again please.'])->assertConflict();
+    }
+
     public function test_returned_journal_keeps_the_reason_and_can_be_resubmitted(): void
     {
         [$placement, , $student, $coordinator] = $this->deployment();

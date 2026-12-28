@@ -32,6 +32,9 @@ class SendReminders extends Command
 
     private CarbonImmutable $today;
 
+    /** Whether the reminder being sent is about test data (set per student or placement). */
+    private bool $test = false;
+
     public function handle(): int
     {
         if (! config('internmatch.reminders_enabled', true)) {
@@ -61,10 +64,11 @@ class SendReminders extends Command
             ->whereBetween('r.due_at', [$this->today->subDays(7)->utc(), $this->today->addDays(4)->utc()])
             ->whereNotExists(fn ($q) => $q->from('requirement_submissions as x')->whereColumn('x.student_enrollment_id', 'e.id')
                 ->whereColumn('x.program_term_requirement_id', 'r.id')->whereIn('x.status', ['submitted', 'under_review', 'approved']))
-            ->select('r.id as requirement', 'r.due_at', 't.name', 'e.id as enrollment', 's.user_id')->get();
+            ->select('r.id as requirement', 'r.due_at', 't.name', 'e.id as enrollment', 'e.is_synthetic', 's.user_id')->get();
         foreach ($rows as $row) {
             $due = CarbonImmutable::parse($row->due_at, 'UTC')->setTimezone($zone);
             $late = $due->lt(CarbonImmutable::now($zone));
+            $this->test = (bool) $row->is_synthetic;
             $this->remind((int) $row->user_id, ($late ? 'req-late:' : 'req:').$row->requirement.':'.$row->enrollment,
                 $late ? 'Requirement overdue' : 'Requirement due soon',
                 sprintf('%s was due on %s. Upload it in Requirements.', $row->name, $due->format('M j, g:i A')),
@@ -74,6 +78,7 @@ class SendReminders extends Command
 
     private function placement(Placement $placement, string $zone): void
     {
+        $this->test = (bool) $placement->is_synthetic;
         $student = $placement->studentEnrollment?->student?->user;
         $term = $placement->studentEnrollment?->programTerm?->academicTerm;
         $termEnds = $term?->ends_on ? CarbonImmutable::parse($term->ends_on->toDateString(), $zone) : null;
@@ -89,10 +94,10 @@ class SendReminders extends Command
                     sprintf('No hours are logged since %s. Add your time logs in My Internship so your hours count.', $from->format('M j')),
                     '/student/internship');
             }
-            // A time log the supervisor returned for correction.
-            foreach ($placement->timeLogs()->where('status', 'flagged')->pluck('id') as $logId) {
-                $this->remind($student->id, 'log-returned:'.$logId, 'Time log returned',
-                    'Your supervisor returned a time log. Open My Internship, read why, then correct and resubmit it.', '/student/internship');
+            // Attendance rejected by the supervisor or returned by the coordinator.
+            foreach ($placement->timeLogs()->whereIn('status', ['flagged', 'returned'])->pluck('id') as $logId) {
+                $this->remind($student->id, 'log-returned:'.$logId, 'Attendance needs correction',
+                    'An attendance record was sent back. Open My Internship, read why, then correct and resubmit it.', '/student/internship');
             }
             // The last finished report period (a week, or two weeks when the program chose that), when the student worked in it.
             $every = ProgramFeatures::for($placement->studentEnrollment->programTerm)['report_every_weeks'];
@@ -164,7 +169,7 @@ class SendReminders extends Command
         }
         $this->sent++;
         if (! $this->option('dry-run')) {
-            $user->notify(new PortalNotification($title, $soonBody ?? $body, ['url' => $url, 'reminder_key' => $key]));
+            $user->notify(new PortalNotification($title, $soonBody ?? $body, ['url' => $url, 'reminder_key' => $key], $this->test));
         }
     }
 }

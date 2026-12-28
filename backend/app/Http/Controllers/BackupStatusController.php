@@ -2,14 +2,15 @@
 
 namespace App\Http\Controllers;
 
-use App\Enums\Role;
+use App\Enums\Permission;
+use App\Services\BackupOperations;
 use Illuminate\Http\Request;
 
 class BackupStatusController extends Controller
 {
-    public function __invoke(Request $request)
+    public function __invoke(Request $request, BackupOperations $operations)
     {
-        abort_unless($request->user()->role === Role::Admin, 403);
+        abort_unless($request->user()->hasPermission(Permission::ManageSystem), 403);
         $records = [];
         foreach (glob(storage_path('app/backups/*/manifest.json')) ?: [] as $file) {
             $item = json_decode(file_get_contents($file), true);
@@ -28,6 +29,6 @@ class BackupStatusController extends Controller
         $scheduleFile = storage_path('app/backups/schedule.json');
         $schedule = is_file($scheduleFile) ? json_decode(ltrim(file_get_contents($scheduleFile), "\xEF\xBB\xBF"), true) : null;
 
-        return response()->json(['data' => array_slice($records, 0, 100), 'total' => count($records), 'schedule' => $schedule], headers: ['Cache-Control' => 'no-store']);
+        return response()->json(['data' => array_slice($records, 0, 100), 'total' => count($records), 'schedule' => $schedule, 'restore' => $operations->status()], headers: ['Cache-Control' => 'no-store']);
     }
 }

@@ -1,3 +1,4 @@
+import { expiryText } from "@/lib/agreement";
 import { useEffect, useState } from "react";
 import {
   CheckCircle2,
@@ -11,7 +12,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { toast } from "sonner";
-import { api, mutate, upload } from "@/lib/api";
+import { listApi, api, mutate, upload } from "@/lib/api";
 import { useSessionUser } from "./SessionGuard";
 import { Button, Card, FilterTabs, FormField, FormModal, ListPager, PageHeader, Pill } from "./ui";
 import { ConfirmButton } from "./actions";
@@ -137,13 +138,19 @@ const STATE: { [K in Row["status"]]: { label: string; tone: "info" | "success" |
   approved: { label: "Approved", tone: "success" },
   returned: { label: "Returned", tone: "warn" },
 };
+/** Times come from the server in UTC; a plain date has no time and is read as it is. */
+const utc = (value: string) => new Date(`${value.replace(" ", "T").slice(0, 19)}Z`);
 const day = (value: string | null) =>
   value
-    ? new Date(value.replace(" ", "T").slice(0, 19)).toLocaleDateString("en-PH", {
-        month: "short",
-        day: "numeric",
-        year: "numeric",
-      })
+    ? (value.length > 10 ? utc(value) : new Date(`${value}T00:00:00Z`)).toLocaleDateString(
+        "en-PH",
+        {
+          timeZone: value.length > 10 ? "Asia/Manila" : "UTC",
+          month: "short",
+          day: "numeric",
+          year: "numeric",
+        },
+      )
     : "—";
 
 const TYPE_ICON: { [key: string]: typeof FileText } = {
@@ -158,10 +165,13 @@ const EDGE: { [K in Row["status"]]: string } = {
 };
 /** Whole days since a request was sent. */
 const waited = (value: string) =>
-  Math.max(
-    0,
-    Math.floor((Date.now() - new Date(value.replace(" ", "T").slice(0, 19)).getTime()) / 86400000),
-  );
+  Math.max(0, Math.floor((Date.now() - utc(value).getTime()) / 86400000));
+
+/** The note of a request. A letter's record already lists its students, so the generated name list is left out. */
+const noteOf = (r: Row) =>
+  r.record?.kind === "endorsement" && r.record.students.length > 0
+    ? r.details.replace(/(^|\s)\d+ students?: [\s\S]*$/, "").trim()
+    : r.details;
 
 /** What the request is about, shown in full so the Dean decides without opening other pages. */
 function RecordView({ record }: { record: Record }) {
@@ -172,7 +182,7 @@ function RecordView({ record }: { record: Record }) {
           {record.reference} · {record.company}
         </p>
         <p className="text-xs text-muted-foreground">
-          {day(record.effective_on)} – {day(record.expires_on)} · Programs:{" "}
+          {day(record.effective_on)} – {expiryText(record.expires_on, "—", day)} · Programs:{" "}
           {record.programs.join(", ")}
         </p>
       </div>
@@ -214,6 +224,56 @@ function RecordView({ record }: { record: Record }) {
   );
 }
 
+type WaitingList = {
+  id: number;
+  program: string;
+  batch: string | null;
+  submitted_by: string | null;
+  submitted_at: string | null;
+};
+
+/** Final placement lists have their own page; the ones still waiting are listed here too, so none is missed. */
+function WaitingLists({ lists, dean }: { lists: WaitingList[]; dean: boolean }) {
+  if (lists.length === 0) return null;
+  return (
+    <Card className="mb-4 space-y-3 p-5">
+      <p className="font-semibold">
+        {dean ? "Final placement lists to approve" : "Final placement lists waiting for the Dean"} (
+        {lists.length})
+      </p>
+      <ul className="divide-y divide-border border-y border-border">
+        {lists.map((l) => (
+          <li key={l.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+            <span className="min-w-0">
+              <span className="block font-medium">
+                {l.program} · {l.batch}
+              </span>
+              <span className="text-xs text-muted-foreground">
+                Sent by {l.submitted_by ?? "the coordinator"} · {day(l.submitted_at)}
+              </span>
+            </span>
+            <a
+              href={`/api/v1/placement-lists/${l.id}/file`}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-muted/60 px-2.5 py-1 text-xs font-medium hover:bg-muted"
+            >
+              <FileText size={14} aria-hidden="true" />
+              Open the list
+            </a>
+          </li>
+        ))}
+      </ul>
+      <a
+        href={dean ? "/dean/placement-lists" : "/coordinator/placement-list"}
+        className="inline-block text-sm font-semibold text-brand hover:underline"
+      >
+        {dean ? "Approve or return them in Final Placement Lists" : "Go to Final Placement List"}
+      </a>
+    </Card>
+  );
+}
+
 /**
  * Dean approvals, linked to the real record. Agreements and endorsement letters reach the Dean automatically when the
  * coordinator records them; the coordinator sends a semester's placement list here. Dean: approve, or return with a
@@ -233,9 +293,29 @@ export function DeanApprovals() {
   const [approving, setApproving] = useState<Row | null>(null);
   const [adding, setAdding] = useState<Row | null>(null);
   const [resending, setResending] = useState<Row | null>(null);
+  const [lists, setLists] = useState<WaitingList[]>([]);
   useEffect(() => {
     let active = true;
-    api<Page>(`/dean-approvals?status=${status}&page=${page}`)
+    // Ten to a page: every page is read, so the number shown is the real number.
+    const load = async () => {
+      const all: WaitingList[] = [];
+      for (let next = 1, last = 1; next <= last; next++) {
+        const result = await api<{ data: WaitingList[]; last_page: number }>(
+          `/placement-lists?tab=pending&page=${next}`,
+        );
+        all.push(...result.data);
+        last = result.last_page;
+      }
+      if (active) setLists(all);
+    };
+    load().catch((e: Error) => active && setError(e.message));
+    return () => {
+      active = false;
+    };
+  }, [revision]);
+  useEffect(() => {
+    let active = true;
+    listApi<Page>(`/dean-approvals?status=${status}&page=${page}`)
       .then((r) => active && setData(r))
       .catch((e: Error) => active && setError(e.message));
     return () => {
@@ -311,14 +391,15 @@ export function DeanApprovals() {
           ]}
         />
       </div>
+      {(status === "pending" || status === "all") && <WaitingLists lists={lists} dean={dean} />}
       {error && <p role="alert">{error}</p>}
       {!data && !error && <p role="status">Loading requests…</p>}
       {data && data.data.length === 0 && (
         <Card className="py-10 text-center text-sm text-muted-foreground">
           {status === "pending"
             ? dean
-              ? "Nothing needs your approval right now."
-              : "Nothing is waiting for the Dean."
+              ? "No agreement, letter or document needs your approval right now."
+              : "No agreement, letter or document is waiting for the Dean."
             : "No requests here."}
         </Card>
       )}
@@ -362,9 +443,9 @@ export function DeanApprovals() {
                     </div>
                   </div>
                   {r.record ? <RecordView record={r.record} /> : null}
-                  {r.details && (
+                  {noteOf(r) && (
                     <p className="text-sm whitespace-pre-wrap break-words text-muted-foreground">
-                      {r.details}
+                      {noteOf(r)}
                     </p>
                   )}
                   {r.has_file && (

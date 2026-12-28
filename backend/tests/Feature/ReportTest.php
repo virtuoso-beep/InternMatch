@@ -3,8 +3,10 @@
 namespace Tests\Feature;
 
 use App\Enums\Role;
+use App\Http\Controllers\ReportController;
 use App\Models\Evaluation;
 use App\Models\EvaluationScore;
+use App\Models\GeneratedReport;
 use App\Models\Placement;
 use App\Models\ProgramTermRequirement;
 use App\Models\StudentEnrollment;
@@ -95,5 +97,24 @@ class ReportTest extends TestCase
         $this->getJson('/api/v1/reports')->assertJsonCount(1, 'reports.data');
         $this->actingAs(User::factory()->withRole(Role::Dean)->create())->getJson('/api/v1/reports/'.$id)->assertNotFound();
         $this->actingAs($e->student->user)->getJson('/api/v1/reports')->assertForbidden();
+    }
+
+    public function test_long_reports_download_as_pdf_and_very_long_ones_ask_for_excel(): void
+    {
+        $e = StudentEnrollment::factory()->create();
+        $coordinator = User::factory()->withRole(Role::Coordinator)->create();
+        $coordinator->programs()->attach($e->programTerm->program_id);
+        $id = $this->actingAs($coordinator)->postJson('/api/v1/reports', ['program_term_id' => $e->program_term_id, 'kind' => 'progress'])->assertCreated()->json('data.id');
+        $report = GeneratedReport::findOrFail($id);
+        $resize = function (int $rows) use ($report): void {
+            $payload = $report->payload;
+            $payload['rows'] = array_fill(0, $rows, $payload['rows'][0]);
+            DB::table('generated_reports')->where('id', $report->id)->update(['payload' => json_encode($payload)]);
+        };
+        $resize(120); // drawn as three tables
+        $this->assertStringStartsWith('%PDF', $this->get("/api/v1/reports/{$id}/download?format=pdf")->assertOk()->getContent());
+        $resize(ReportController::MAX_PDF_ROWS + 1);
+        $this->getJson("/api/v1/reports/{$id}/download?format=pdf")->assertUnprocessable();
+        $this->get("/api/v1/reports/{$id}/download?format=csv")->assertOk();
     }
 }

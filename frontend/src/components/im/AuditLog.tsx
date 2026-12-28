@@ -1,6 +1,6 @@
 import { Select } from "./Select";
 import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { listApi, api } from "@/lib/api";
 import { Button, Card, ListToolbar, PageHeader, downloadText, formatAction, ListPager } from "./ui";
 import { useSessionUser } from "./SessionGuard";
 import { inputClass, selectClass } from "./formUtils";
@@ -46,7 +46,7 @@ export function AuditLog() {
     let active = true;
     // Keep what is on screen until the new results arrive, so nothing jumps.
     setError("");
-    api<AuditPage>(query({ page: String(page) }))
+    listApi<AuditPage>(query({ page: String(page) }))
       .then((result) => {
         if (active) setData(result);
       })

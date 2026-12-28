@@ -29,7 +29,7 @@ export function SimilarityScoreLabel({
       <span
         id={id}
         role="tooltip"
-        className={`pointer-events-none invisible absolute bottom-full ${align === "end" ? "right-0" : "left-0"} z-30 mb-2 w-64 rounded-md bg-foreground px-3 py-2 text-xs leading-relaxed font-normal text-background opacity-0 shadow-lg transition-opacity duration-150 group-focus-within:visible group-focus-within:opacity-100 group-hover:visible group-hover:opacity-100`}
+        className={`pointer-events-none invisible absolute bottom-full ${align === "end" ? "right-0" : "left-0"} z-30 mb-2 w-64 rounded-md whitespace-normal bg-foreground px-3 py-2 text-xs leading-relaxed font-normal text-background opacity-0 shadow-lg transition-opacity duration-150 group-focus-within:visible group-focus-within:opacity-100 group-hover:visible group-hover:opacity-100`}
       >
         {SIMILARITY_HELP}
       </span>

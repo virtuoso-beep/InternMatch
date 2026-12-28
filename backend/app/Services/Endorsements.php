@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Enums\AccountStatus;
 use App\Enums\Role;
 use App\Models\Endorsement;
+use App\Models\Program;
 use App\Models\StudentEnrollment;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
@@ -58,16 +59,21 @@ class Endorsements
         $endorsedHere = DB::table('endorsement_student as s')->join('endorsements as e', 'e.id', '=', 's.endorsement_id')
             ->where('e.host_establishment_id', $hostId)->pluck('s.student_enrollment_id')->flip();
 
+        // Station rotation (BSCRIM): interns move to another company every week, so being placed at another
+        // station does not stop a letter to this one.
+        $rotation = Rotation::appliesTo(Program::find($programId));
+
         return StudentEnrollment::query()
-            ->when(! ($withTest && ! $test), fn ($q) => $q->where('student_enrollments.is_synthetic', $test))
+            // Strictly one environment: test students of test semesters, or real students of real semesters.
+            ->where('student_enrollments.is_synthetic', $test)
             ->where('student_enrollments.status', 'enrolled')
             ->whereHas('programTerm', fn ($q) => $q->where('program_id', $programId)->where('academic_term_id', $termId))
-            ->when(! $test && ! $withTest, fn ($q) => $q->whereHas('programTerm.academicTerm', fn ($t) => $t->where('is_synthetic', false)))
-            ->whereDoesntHave('placements', fn ($q) => $q->whereIn('status', $current)->where('host_establishment_id', '<>', $hostId))
+            ->whereHas('programTerm.academicTerm', fn ($t) => $t->where('is_synthetic', $test))
+            ->when(! $rotation, fn ($q) => $q->whereDoesntHave('placements', fn ($p) => $p->whereIn('status', $current)->where('host_establishment_id', '<>', $hostId)))
             ->with(['student.user' => fn ($q) => $q->withTrashed(), 'placements' => fn ($q) => $q->whereIn('status', $current)])
             ->get()
             ->map(fn (StudentEnrollment $e) => ['id' => $e->id, 'name' => $e->student->user?->name ?? 'Archived student account',
-                'student_number' => $e->student->student_number, 'placed_here' => $e->placements->isNotEmpty(),
+                'student_number' => $e->student->student_number, 'placed_here' => $e->placements->where('host_establishment_id', $hostId)->isNotEmpty(),
                 'endorsed_here' => $endorsedHere->has($e->id)])
             ->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)->values();
     }
@@ -76,16 +82,17 @@ class Endorsements
      * Why students of the program are missing from the list, so an empty list can be explained: test students
      * in this term, students placed at another company, and students who are only in test terms.
      */
-    public static function notListed(int $hostId, int $programId, ?int $termId): array
+    public static function notListed(int $hostId, int $programId, ?int $termId, bool $test = true): array
     {
         $program = StudentEnrollment::query()->whereHas('programTerm', fn ($q) => $q->where('program_id', $programId));
         $inTerm = (clone $program)->whereHas('programTerm', fn ($q) => $q->where('academic_term_id', $termId ?? 0));
 
         return [
-            'test_students' => (clone $inTerm)->where('student_enrollments.is_synthetic', true)->count(),
-            'placed_elsewhere' => (clone $inTerm)->where('student_enrollments.is_synthetic', false)
+            // Real data never looks at test data: no test counts there.
+            'test_students' => $test ? (clone $inTerm)->where('student_enrollments.is_synthetic', true)->count() : 0,
+            'placed_elsewhere' => Rotation::appliesTo(Program::find($programId)) ? 0 : (clone $inTerm)->where('student_enrollments.is_synthetic', false)
                 ->whereHas('placements', fn ($q) => $q->whereIn('status', ['pending', 'approved', 'active'])->where('host_establishment_id', '<>', $hostId))->count(),
-            'in_test_terms' => (clone $program)->whereHas('programTerm.academicTerm', fn ($q) => $q->where('is_synthetic', true))->count(),
+            'in_test_terms' => $test ? (clone $program)->whereHas('programTerm.academicTerm', fn ($q) => $q->where('is_synthetic', true))->count() : 0,
         ];
     }
 
@@ -94,6 +101,18 @@ class Endorsements
     {
         return Endorsement::whereIn('id', DB::table('endorsement_student')->where('student_enrollment_id', $enrollmentId)->select('endorsement_id'))
             ->where('dean_status', 'approved')->latest('received_on')->latest('id')->first();
+    }
+
+    /**
+     * Enrollment id => received date of a letter that is uploaded but still waiting for the Dean (not approved, not
+     * returned). Shown as "Waiting for the Dean" instead of "Not yet submitted"; it counts only after approval.
+     */
+    public static function waitingOn(array $enrollmentIds): array
+    {
+        return DB::table('endorsement_student as s')->join('endorsements as e', 'e.id', '=', 's.endorsement_id')
+            ->whereIn('s.student_enrollment_id', $enrollmentIds)->where('e.dean_status', 'pending')
+            ->selectRaw('s.student_enrollment_id, MAX(e.received_on) as received_on')->groupBy('s.student_enrollment_id')
+            ->pluck('received_on', 'student_enrollment_id')->all();
     }
 
     /** Enrollment id => received date, for many enrollments at once (requirement tracking). */

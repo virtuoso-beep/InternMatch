@@ -10,6 +10,7 @@ import {
   CalendarCheck,
   CalendarRange,
   ChartColumn,
+  ChartSpline,
   ChevronDown,
   ChevronsLeft,
   Circle,
@@ -55,6 +56,7 @@ import { ROLES, type RoleKey } from "@/lib/internmatch";
 import { api, logout, preload, watchApiActivity } from "@/lib/api";
 import { prefetchList } from "@/lib/listQuery";
 import { applyTheme, readThemePreference, type ThemePreference } from "@/lib/theme";
+import { ScreenPages } from "./ScreenPages";
 import { ConfirmDialog, cx } from "./ui";
 import { ChangePasswordModal } from "./ChangePassword";
 // Small optimized copy of the seal (the original asset is 868 KB).
@@ -86,6 +88,7 @@ const SECTION_ICONS: Record<string, LucideIcon> = {
   "monitoring-settings": SlidersHorizontal,
   evaluations: ClipboardList,
   analytics: ChartColumn,
+  "ai-model": ChartSpline,
   interns: Users,
   attendance: Clock,
   company: Building,
@@ -384,7 +387,7 @@ function AuthenticatedShell({ role }: { role: RoleKey }) {
   );
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
+    <div className="im-shell h-dvh overflow-hidden bg-background text-foreground">
       <a
         href="#main-content"
         className="sr-only z-[60] rounded-md bg-card px-3 py-2 text-sm font-semibold focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
@@ -464,11 +467,11 @@ function AuthenticatedShell({ role }: { role: RoleKey }) {
 
       <div
         className={cx(
-          "flex min-h-screen flex-col transition-[padding] duration-300 ease-in-out",
+          "flex h-full flex-col transition-[padding] duration-300 ease-in-out",
           collapsed ? "lg:pl-[4.5rem]" : "lg:pl-64",
         )}
       >
-        <header className="sticky top-0 z-20 flex h-16 items-center gap-3 bg-header px-4 text-header-foreground sm:px-6">
+        <header className="relative z-20 flex h-16 shrink-0 items-center gap-3 bg-header px-4 text-header-foreground sm:px-6">
           <button
             type="button"
             onClick={() => setDrawerOpen(true)}
@@ -776,18 +779,13 @@ function AuthenticatedShell({ role }: { role: RoleKey }) {
           key={pathname}
           id="main-content"
           tabIndex={-1}
-          className="im-page-in mx-auto w-full max-w-[1400px] min-w-0 flex-1 px-4 py-6 outline-none sm:px-6 lg:px-8 lg:py-8"
+          className="im-page-in flex min-h-0 w-full min-w-0 flex-1 flex-col outline-none"
         >
-          {/* Local development only (or a staging copy built with VITE_PREVIEW_NOTICE=1); never on the live site. */}
-          {(import.meta.env.DEV || import.meta.env["VITE_PREVIEW_NOTICE"] === "1") && (
-            <p className="mb-5 rounded border border-warn/40 bg-warn/10 p-3 text-sm">
-              Development preview: records labelled Test data are fictional. Production deployment
-              and final user acceptance are pending.
-            </p>
-          )}
           {/* Switching Test data on or off reloads the page's records at once (no browser refresh needed). */}
           <div key={testData ? "test-data" : "real-data"} className="contents">
-            <Outlet />
+            <ScreenPages>
+              <Outlet />
+            </ScreenPages>
           </div>
         </main>
       </div>
@@ -869,6 +867,7 @@ const SECTION_DATA: Record<string, string[]> = {
   moa: ["/moas?page=1", "/placement-reference"],
   opportunities: ["/opportunities?page=1", "/placement-reference"],
   "monitoring-settings": ["/program-monitoring"],
+  "ai-model": ["/matching-model"],
 };
 function preloadSection(section: string, role: string) {
   // These are the coordinator's pages; other roles' pages with the same names load their own data.

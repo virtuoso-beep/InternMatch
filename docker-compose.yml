@@ -102,6 +102,7 @@ services:
     working_dir: /app
     environment:
       LARAVEL_URL: http://backend:8000
+      FRONTEND_MODE: ${FRONTEND_MODE:-fast}
       # Required for Vite HMR file watching to work inside Docker on Windows.
       # Windows NTFS change events don't propagate to the Linux VM, so we poll instead.
       CHOKIDAR_USEPOLLING: "true"
@@ -114,7 +115,10 @@ services:
       - frontend_node_modules:/app/node_modules
     depends_on:
       - backend
-    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "8080"]
+    # Builds the app at start (about 20 seconds) and serves the built files, which open about twice as fast.
+    # After changing frontend code: docker compose restart frontend
+    # To see code changes at once instead: FRONTEND_MODE=dev docker compose up -d frontend
+    command: ["sh", "-c", "if [ \"$$FRONTEND_MODE\" = dev ]; then exec npm run dev -- --host 0.0.0.0 --port 8080; fi; npm run build && exec node serve-local.mjs"]
 
 volumes:
   ai_models:

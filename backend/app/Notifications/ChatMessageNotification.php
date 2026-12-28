@@ -6,7 +6,7 @@ use Illuminate\Notifications\Notification;
 
 class ChatMessageNotification extends Notification
 {
-    public function __construct(public int $conversationId) {}
+    public function __construct(public int $conversationId, public string $from = '', public bool $test = false) {}
 
     public function via(object $notifiable): array
     {
@@ -15,6 +15,7 @@ class ChatMessageNotification extends Notification
 
     public function toDatabase(object $notifiable): array
     {
-        return ['type' => 'chat.message', 'title' => 'New InternMatch message', 'body' => 'Open your inbox to read a new message.', 'conversation_id' => $this->conversationId];
+        return ['type' => 'chat.message', 'title' => $this->from !== '' ? 'New message from '.$this->from : 'New InternMatch message',
+            'body' => 'Open the chat to read it.', 'conversation_id' => $this->conversationId];
     }
 }

@@ -9,16 +9,14 @@ export function termName(
   if (!term) return "";
   if (term.label) return term.label;
   const name = (term.name ?? "").trim();
-  let semester = /\b(first|1st)\b/i.test(name)
+  const semester = /\b(first|1st)\b/i.test(name)
     ? "1st Semester"
     : /\b(second|2nd)\b/i.test(name)
       ? "2nd Semester"
       : /\bsummer\b/i.test(name)
         ? "Summer"
         : name;
-  // A tag in brackets tells two terms of the same semester apart, e.g. "First Semester (Real history)".
-  const tag = name.match(/\(([^)]+)\)\s*$/);
-  if (semester !== name && tag?.[1]) semester += ` (${tag[1].trim()})`;
+  // Plain names only: a bracket tag in the stored name (e.g. "(Real history)") is not shown.
   let year = (term.academic_year ?? "").trim();
   if (!year) {
     const found = name.match(/(20\d\d)\s*[-–]\s*(20\d\d)/);

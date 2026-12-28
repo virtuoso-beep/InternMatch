@@ -14,6 +14,9 @@ class RequirementType extends Model
     /** @use HasFactory<RequirementTypeFactory> */
     use HasFactory;
 
+    /** Weekly Accomplishment Report: also met by the approved weekly reports of a finished internship. */
+    public const WEEKLY_REPORT = 'dae-req-003';
+
     protected function casts(): array
     {
         return [

@@ -1,9 +1,10 @@
+import { expiryText, neverExpires } from "@/lib/agreement";
 import { FilePreview } from "./FilePreview";
 import { AddAgreementButton } from "./AddAgreement";
 import { ArchiveTabs } from "./TermBar";
 import { Select } from "./Select";
 import { useEffect, useState } from "react";
-import { api, mutate, upload } from "@/lib/api";
+import { listApi, api, mutate, upload } from "@/lib/api";
 import type { PlacementReference } from "@/lib/placement";
 import { useSessionUser } from "./SessionGuard";
 import { Plus, Upload } from "lucide-react";
@@ -43,6 +44,8 @@ type Moa = {
   notes: string | null;
   document: { original_name: string; mime_type?: string | null } | null;
   document_versions_count?: number;
+  /** The Dean's approval of this agreement, when there is one: opens the approval slip. */
+  dean_approval_id?: number | null;
   archived_at?: string | null;
 };
 const PDF_ONLY = "The agreement must be a PDF file.";
@@ -114,7 +117,7 @@ export function MoaWorkspace() {
     if (filter) params.set("status", filter);
     if (term) params.set("search", term);
     Promise.all([
-      api<{
+      listApi<{
         data: Moa[];
         last_page: number;
         total?: number;
@@ -236,7 +239,9 @@ export function MoaWorkspace() {
                   <td className="whitespace-nowrap">
                     {item.effective_on?.slice(0, 10) ?? "Not recorded"}
                     <span className="block text-xs text-muted-foreground">
-                      until {item.expires_on?.slice(0, 10) ?? "not recorded"}
+                      {neverExpires(item.expires_on)
+                        ? "No expiration"
+                        : `until ${expiryText(item.expires_on, "not recorded")}`}
                     </span>
                   </td>
                   <td>
@@ -247,7 +252,13 @@ export function MoaWorkspace() {
                       </span>
                     )}
                   </td>
-                  <td>{item.document ? "Uploaded" : "Missing"}</td>
+                  <td>
+                    {item.document
+                      ? "Uploaded"
+                      : neverExpires(item.expires_on)
+                        ? "Not needed"
+                        : "Missing"}
+                  </td>
                   <td className="text-right">
                     <Button size="sm" variant="outline" onClick={() => setSelected(item.id)}>
                       View <span className="sr-only">{item.reference_number}</span>
@@ -312,7 +323,7 @@ export function MoaWorkspace() {
                   </div>
                   <div>
                     <p className="text-xs text-muted-foreground">Expiry date</p>
-                    <p>{item.expires_on?.slice(0, 10) ?? "Not recorded"}</p>
+                    <p>{expiryText(item.expires_on)}</p>
                   </div>
                 </div>
                 {item.expires_on &&
@@ -329,7 +340,9 @@ export function MoaWorkspace() {
                   )}
                 {!item.document && (
                   <p className="my-3 text-sm text-muted-foreground">
-                    No executed document has been uploaded.
+                    {neverExpires(item.expires_on)
+                      ? "No document is needed: this training is in the university itself."
+                      : "No executed document has been uploaded."}
                   </p>
                 )}
                 <p>
@@ -338,6 +351,19 @@ export function MoaWorkspace() {
                     "No programs recorded"}
                 </p>
                 <p>{item.notes}</p>
+                {item.dean_approval_id && (
+                  <p className="my-2 text-sm">
+                    Approved by the Dean.{" "}
+                    <a
+                      className="font-medium text-primary underline"
+                      href={`/api/v1/dean-approvals/${item.dean_approval_id}/slip`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Open the approval slip (PDF)
+                    </a>
+                  </p>
+                )}
                 {item.document && (
                   // The stored agreement, shown whole (fit to the width of the window); Download is in its header.
                   <div className="my-3">

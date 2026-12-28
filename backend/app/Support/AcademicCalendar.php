@@ -12,8 +12,8 @@ use Illuminate\Http\Request;
 /**
  * Current semester versus History.
  *
- * A term is current while it is open (is_active). Terms close by themselves the day after their end date
- * (internmatch:close-ended-terms, daily), so "open" always follows the real calendar. Records of closed terms
+ * A term is current while it is open (is_active). A term closes only after the next term of its environment has
+ * begun (internmatch:advance-terms, daily), so the current term stays visible past its end date until then. Records of closed terms
  * are never deleted or moved: lists show the current terms by default and the closed ones under History.
  */
 final class AcademicCalendar
@@ -58,10 +58,8 @@ final class AcademicCalendar
             (bool) preg_match('/\bsummer\b/i', $name) => 'Summer',
             default => $name,
         };
-        // A tag in brackets tells two terms of the same semester apart, e.g. "First Semester (Real history)".
-        if ($semester !== $name && preg_match('/\(([^)]+)\)\s*$/', $name, $tag)) {
-            $semester .= ' ('.trim($tag[1]).')';
-        }
+        // Plain names only: a bracket tag in the stored name (e.g. "(Real history)", "(Test data)") is not shown;
+        // test and real semesters are already kept apart by the Test data switch.
         $year = str_replace('-', '–', (string) $term->academic_year);
         $label = ($year !== '' ? 'AY '.$year.' · ' : '').$semester;
         if (! $withDates || ! $term->starts_on || ! $term->ends_on) {
@@ -100,18 +98,22 @@ final class AcademicCalendar
         if (! in_array($request->user()?->role, [Role::Coordinator, Role::Dean, Role::Admin, Role::Supervisor], true)) {
             return $query;
         }
-        $open = ProgramTerm::query()->whereIn('academic_term_id', AcademicTerm::query()->where('is_active', true)->select('id'))->select('id');
+        // Only the semesters of the viewer's environment (Test data switch on = test semesters, off = real).
+        $mine = AcademicTerm::query()->where('is_synthetic', SyntheticData::testView($request))->select('id');
+        $open = ProgramTerm::query()->whereIn('academic_term_id', AcademicTerm::query()->where('is_active', true)->select('id'))
+            ->whereIn('academic_term_id', $mine)->select('id');
         if (! self::wantsHistory($request)) {
             // A student whose internship ended before the required hours stays in the current term's lists (with
             // the advice to extend) even after their own term ended, until they finish or are marked not continuing.
             $id = str_contains($column, '.') ? strtok($column, '.').'.id' : 'id';
 
-            return $query->where(fn ($q) => $q->whereIn($column, $open)->orWhereIn($id, self::unfinished()));
+            return $query->where(fn ($q) => $q->whereIn($column, $open)->orWhereIn($id, self::unfinished()->whereIn('program_term_id', ProgramTerm::query()->whereIn('academic_term_id', $mine)->select('id'))));
         }
         // History is grouped by term: ?history_term_id= narrows it to one closed term.
         $term = (int) $request->query('history_term_id');
 
         return $query->whereNotIn($column, $open)
+            ->whereIn($column, ProgramTerm::query()->whereIn('academic_term_id', $mine)->select('id'))
             ->when($term > 0, fn ($q) => $q->whereIn($column, ProgramTerm::query()->where('academic_term_id', $term)->select('id')));
     }
 

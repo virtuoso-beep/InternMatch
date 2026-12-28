@@ -171,7 +171,7 @@ class ImportSyntheticProgramData extends Command
         // Admin, dean and coordinator accounts are fixed real accounts: their sheet rows map to them, never created.
         $accounts = [];
         foreach (['Admin' => 'admin', 'Dean' => 'dean', 'Coordinator' => 'coordinator'] as $role => $option) {
-            $account = User::where('email', (string) $this->option($option))->first();
+            $account = User::where('email', (string) $this->option($option))->where('is_synthetic', false)->first();
             if (! $account || $account->is_synthetic || $account->role->value !== strtolower($role) || $account->status !== AccountStatus::Active || $account->trashed()) {
                 $this->reject("--{$option}: no active, real {$role} account uses ".$this->option($option));
 

@@ -3,7 +3,9 @@
 namespace Tests\Feature;
 
 use App\Enums\Role;
+use App\Models\AcademicTerm;
 use App\Models\Placement;
+use App\Models\ProgramTerm;
 use App\Models\StudentEnrollment;
 use App\Models\TimeLog;
 use App\Models\User;
@@ -21,10 +23,14 @@ class SyntheticDataTest extends TestCase
     use LazilyRefreshDatabase, MakesSyntheticLabels;
 
     /** @return array{0: StudentEnrollment, 1: StudentEnrollment, 2: User} real enrollment, synthetic enrollment, coordinator */
-    private function cohort(): array
+    private function cohort(bool $testSemester = false): array
     {
         $real = StudentEnrollment::factory()->create();
-        $synthetic = StudentEnrollment::factory()->create(['program_term_id' => $real->program_term_id, 'is_synthetic' => true]);
+        // With $testSemester the test student sits in a test semester of the same program, as the app requires.
+        $batch = $testSemester
+            ? ProgramTerm::factory()->create(['program_id' => $real->programTerm->program_id, 'academic_term_id' => AcademicTerm::factory()->create(['is_synthetic' => true])->id])->id
+            : $real->program_term_id;
+        $synthetic = StudentEnrollment::factory()->create(['program_term_id' => $batch, 'is_synthetic' => true]);
         $coordinator = User::factory()->withRole(Role::Coordinator)->create();
         $coordinator->programs()->attach($real->programTerm->program_id);
 
@@ -38,7 +44,7 @@ class SyntheticDataTest extends TestCase
 
     public function test_dashboard_hides_synthetic_records_unless_included(): void
     {
-        [, $synthetic, $coordinator] = $this->cohort();
+        [, $synthetic, $coordinator] = $this->cohort(true);
         Placement::factory()->create(['student_enrollment_id' => $synthetic->id, 'status' => 'completed', 'completed_at' => now(), 'starts_on' => now()->subMonth(), 'supervisor_id' => User::factory()->withRole(Role::Supervisor)->create()->id]);
         $this->actingAs($coordinator);
 
@@ -46,8 +52,9 @@ class SyntheticDataTest extends TestCase
         $this->assertSame(1, $this->stat($hidden, 'Enrollment records'));
         $this->assertSame(0, $this->stat($hidden, 'Completed placements'));
 
+        // Switch on: the test student only (never the real one).
         $shown = $this->getJson('/api/v1/dashboard?include_synthetic=1')->assertOk()->assertJsonPath('synthetic.included', true)->json();
-        $this->assertSame(2, $this->stat($shown, 'Enrollment records'));
+        $this->assertSame(1, $this->stat($shown, 'Enrollment records'));
         $this->assertSame(1, $this->stat($shown, 'Completed placements'));
     }
 
@@ -79,35 +86,38 @@ class SyntheticDataTest extends TestCase
 
     public function test_program_analytics_hides_synthetic_records_unless_included(): void
     {
-        [, , $coordinator] = $this->cohort();
+        [$real, , $coordinator] = $this->cohort(true);
+        StudentEnrollment::factory()->create(['program_term_id' => $real->program_term_id]); // a second real student
         $this->actingAs($coordinator);
-        $this->getJson('/api/v1/program-analytics')->assertOk()->assertJsonPath('programs.0.enrollments', 1)->assertJsonPath('synthetic.included', false);
-        $this->getJson('/api/v1/program-analytics?include_synthetic=1')->assertOk()->assertJsonPath('programs.0.enrollments', 2);
+        $this->getJson('/api/v1/program-analytics')->assertOk()->assertJsonPath('programs.0.enrollments', 2)->assertJsonPath('synthetic.included', false);
+        $this->getJson('/api/v1/program-analytics?include_synthetic=1')->assertOk()->assertJsonPath('programs.0.enrollments', 1);
     }
 
     public function test_reports_exclude_synthetic_by_default_and_label_it_when_included(): void
     {
-        [$real, $synthetic, $coordinator] = $this->cohort();
+        [$real, $synthetic, $coordinator] = $this->cohort(true);
         $this->actingAs($coordinator);
 
         $plain = $this->postJson('/api/v1/reports', ['program_term_id' => $real->program_term_id, 'kind' => 'progress'])->assertCreated();
         $plain->assertJsonPath('data.contains_synthetic', false)->assertJsonCount(1, 'data.payload.rows');
         $this->assertNotContains('test_record', $plain->json('data.payload.columns'));
 
-        $mixed = $this->postJson('/api/v1/reports', ['program_term_id' => $real->program_term_id, 'kind' => 'progress', 'include_synthetic' => true])->assertCreated();
-        $mixed->assertJsonPath('data.contains_synthetic', true)->assertJsonCount(2, 'data.payload.rows');
+        // Switch on: a report is made only for a test batch (a real batch is not reachable) and holds only test rows.
+        $this->postJson('/api/v1/reports', ['program_term_id' => $real->program_term_id, 'kind' => 'progress', 'include_synthetic' => true])->assertNotFound();
+        $mixed = $this->postJson('/api/v1/reports', ['program_term_id' => $synthetic->program_term_id, 'kind' => 'progress', 'include_synthetic' => true])->assertCreated();
+        $mixed->assertJsonPath('data.contains_synthetic', true)->assertJsonCount(1, 'data.payload.rows');
         $this->assertSame('test_record', last($mixed->json('data.payload.columns')));
         $flags = collect($mixed->json('data.payload.rows'))->mapWithKeys(fn ($row) => [$row[0] => last($row)]);
-        $this->assertSame(['yes', 'no'], [$flags[$synthetic->id], $flags[$real->id]]);
-        // "Include test data" off: a report containing test data is left out of the list; on: it is listed and labelled.
+        $this->assertSame(['yes'], [$flags[$synthetic->id]]);
+        // Off: only the real report is listed; on: only the test report, labelled.
         $this->getJson('/api/v1/reports?kind=progress')->assertJsonPath('reports.total', 1)->assertJsonPath('reports.data.0.contains_synthetic', false);
-        $this->getJson('/api/v1/reports?kind=progress&include_synthetic=1')->assertJsonPath('reports.total', 2)->assertJsonPath('reports.data.0.contains_synthetic', true);
+        $this->getJson('/api/v1/reports?kind=progress&include_synthetic=1')->assertJsonPath('reports.total', 1)->assertJsonPath('reports.data.0.contains_synthetic', true);
 
         $id = $mixed->json('data.id');
-        $csv = $this->get("/api/v1/reports/{$id}/download")->assertOk();
+        $csv = $this->get("/api/v1/reports/{$id}/download?include_synthetic=1")->assertOk();
         $this->assertStringContainsString('contains-test-data.csv', $csv->headers->get('Content-Disposition'));
         $this->assertStringContainsString('test_record', $csv->streamedContent());
-        $xlsx = $this->get("/api/v1/reports/{$id}/download?format=xlsx")->assertOk()->streamedContent();
+        $xlsx = $this->get("/api/v1/reports/{$id}/download?format=xlsx&include_synthetic=1")->assertOk()->streamedContent();
         $path = tempnam(sys_get_temp_dir(), 'synthetic');
         try {
             file_put_contents($path, $xlsx);
@@ -118,7 +128,7 @@ class SyntheticDataTest extends TestCase
         } finally {
             @unlink($path);
         }
-        $pdf = $this->get("/api/v1/reports/{$id}/download?format=pdf")->assertOk();
+        $pdf = $this->get("/api/v1/reports/{$id}/download?format=pdf&include_synthetic=1")->assertOk();
         $this->assertStringContainsString('contains-test-data.pdf', $pdf->headers->get('Content-Disposition'));
         $html = view('reports.pdf', ['title' => 'T', 'notice' => 'Contains test data: test', 'details' => [], 'columns' => ['a'], 'rows' => [['b']]])->render();
         $this->assertStringContainsString('Contains test data: test', $html);
@@ -127,8 +137,8 @@ class SyntheticDataTest extends TestCase
         $payload = $mixed->json('data.payload');
         $payload['columns'][count($payload['columns']) - 1] = 'synthetic_record';
         DB::table('generated_reports')->where('id', $id)->update(['payload' => json_encode($payload)]); // a report saved before the rename
-        $this->assertSame('test_record', last($this->getJson("/api/v1/reports/{$id}")->json('data.payload.columns')));
-        $this->assertStringContainsString('test_record', $this->get("/api/v1/reports/{$id}/download")->streamedContent());
+        $this->assertSame('test_record', last($this->getJson("/api/v1/reports/{$id}?include_synthetic=1")->json('data.payload.columns')));
+        $this->assertStringContainsString('test_record', $this->get("/api/v1/reports/{$id}/download?include_synthetic=1")->streamedContent());
         $this->assertSame('synthetic_record', last(json_decode(DB::table('generated_reports')->where('id', $id)->value('payload'), true)['columns']));
     }
 
@@ -154,13 +164,13 @@ class SyntheticDataTest extends TestCase
 
     public function test_pdf_download_prints_the_synthetic_banner_only_when_included(): void
     {
-        [$real, $synthetic, $coordinator] = $this->cohort();
+        [$real, $synthetic, $coordinator] = $this->cohort(true);
         $synthetic->student->user->update(['name' => 'Synthetic Pdf Student']);
         $this->actingAs($coordinator);
-        $mixed = $this->postJson('/api/v1/reports', ['program_term_id' => $real->program_term_id, 'kind' => 'progress', 'include_synthetic' => true])->assertCreated()->json('data.id');
+        $mixed = $this->postJson('/api/v1/reports', ['program_term_id' => $synthetic->program_term_id, 'kind' => 'progress', 'include_synthetic' => true])->assertCreated()->json('data.id');
         $plain = $this->postJson('/api/v1/reports', ['program_term_id' => $real->program_term_id, 'kind' => 'progress'])->assertCreated()->json('data.id');
 
-        $response = $this->get("/api/v1/reports/{$mixed}/download?format=pdf")->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $response = $this->get("/api/v1/reports/{$mixed}/download?format=pdf&include_synthetic=1")->assertOk()->assertHeader('Content-Type', 'application/pdf');
         $this->assertStringContainsString("internmatch-progress-{$mixed}-contains-test-data.pdf", $response->headers->get('Content-Disposition'));
         $this->assertStringStartsWith('%PDF-', $response->getContent());
         $text = $this->pdfText($response->getContent());
@@ -239,12 +249,11 @@ class SyntheticDataTest extends TestCase
         Storage::fake('local');
         [, $synthetic] = $this->cohort();
         $other = StudentEnrollment::factory()->create(['is_synthetic' => true]);
-        $opportunity = $this->scorableOpportunity([1, 0], self::STUDENT_AT);
         $rows = [];
         foreach ([[$synthetic, 3, 9], [$other, 1, 2]] as [$enrollment, $good, $bad]) {
             $this->scorableStudent($enrollment);
             for ($i = 0; $i < $good + $bad; $i++) {
-                $rows[] = $this->syntheticLabel($enrollment, $opportunity, $i < $good, 'CAP-'.$enrollment->id.'-'.$i);
+                $rows[] = $this->syntheticLabel($enrollment, $this->scorableOpportunity([1, 0], self::STUDENT_AT), $i < $good, 'CAP-'.$enrollment->id.'-'.$i);
             }
             $rows[] = $this->syntheticLabel($enrollment, null, true, 'CAP-'.$enrollment->id.'-unscored'); // cannot be scored: never counted
         }

@@ -83,7 +83,7 @@ class HostResource extends Resource
 
                         return $query->orderByRaw(Program::DISPLAY_ORDER)->pluck('name', 'id');
                     }),
-                    Select::make('academic_term_id')->label('Academic term')->required()->disabled(fn (Get $get) => (bool) $get('_existing'))->dehydrated()->options(fn () => AcademicTerm::orderByDesc('starts_on')->pluck('name', 'id')),
+                    Select::make('academic_term_id')->label('Academic term')->required()->disabled(fn (Get $get) => (bool) $get('_existing'))->dehydrated()->options(fn () => AcademicTerm::where('is_synthetic', false)->orderByDesc('starts_on')->pluck('name', 'id')),
                     TextInput::make('capacity')->integer()->required()->minValue(0)->maxValue(100000),
                 ])->columnSpanFull(),
         ]);

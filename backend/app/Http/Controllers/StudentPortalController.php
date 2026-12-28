@@ -44,10 +44,11 @@ class StudentPortalController extends Controller
             $latest = DB::table('requirement_submissions')->where('student_enrollment_id', $enrollment->id)->orderBy('revision')->get(['program_term_requirement_id', 'status'])
                 ->keyBy('program_term_requirement_id');
             $letter = Endorsements::covering($enrollment->id);
+            $letterWaiting = ! $letter && isset(Endorsements::waitingOn([$enrollment->id])[$enrollment->id]);
             $enrollment->setAttribute('requirements', DB::table('program_term_requirements as r')->join('requirement_types as t', 't.id', '=', 'r.requirement_type_id')
                 ->where('r.program_term_id', $enrollment->program_term_id)->orderBy('t.name')->get(['r.id', 't.name', 't.coordinator_provided', 'r.is_required'])
                 ->map(fn ($r) => ['name' => $r->name, 'required' => (bool) $r->is_required, 'status' => $r->coordinator_provided
-                    ? ($letter ? 'approved' : 'missing')
+                    ? ($letter ? 'approved' : ($letterWaiting ? 'waiting_dean' : 'missing'))
                     : match ($latest->get($r->id)?->status) {
                         'approved' => 'approved', 'rejected' => 'returned', null => 'missing', default => 'review'
                     }])->values());
@@ -138,7 +139,11 @@ class StudentPortalController extends Controller
             ?? (clone $query)->orderByDesc('generated_at')->orderByDesc('id')->value('generation_id');
 
         // Read only stored generation facts, never join today's capacity/MOA into an old explanation.
-        $rows = $generation ? $query->where('generation_id', $generation)->orderBy('rank')->get() : collect();
+        // In-campus training is required for all, never a choice: hidden even from lists made before it was marked.
+        $rows = $generation ? $query->where('generation_id', $generation)
+            ->whereDoesntHave('opportunity.hostEstablishment', fn ($h) => $h->where('in_campus', true))
+            ->whereRaw(OpportunityEligibility::SAVED_SEX_FILTER)
+            ->orderBy('rank')->get() : collect();
         $student->loadMissing('programTerm.academicTerm', 'programTerm.program');
 
         return response()->json(['data' => $rows,
@@ -279,10 +284,18 @@ class StudentPortalController extends Controller
                 $result[] = ['id' => $opportunity->id, 'title' => $opportunity->title,
                     'description' => $opportunity->description, 'tasks' => $opportunity->tasks,
                     'host_name' => $opportunity->hostEstablishment->name, 'city' => $opportunity->hostEstablishment->city,
+                    'starts_on' => $opportunity->starts_on?->toDateString(), 'ends_on' => $opportunity->ends_on?->toDateString(),
+                    'work_days' => $opportunity->work_days, 'daily_start' => $opportunity->daily_start, 'daily_end' => $opportunity->daily_end,
                     'eligibility' => $facts, 'distance_km' => $distance, 'distance_kind' => 'straight_line'];
             }
         }
 
-        return response()->json(['data' => $result], headers: ['Cache-Control' => 'no-store']);
+        // In-campus training every student of the program must attend: shown as required, never as a choice.
+        $required = $candidates->filter(fn ($o) => $o->hostEstablishment->in_campus && $o->hostEstablishment->archived_at === null
+            && $o->hostEstablishment->is_active)
+            ->map(fn ($o) => ['id' => $o->id, 'title' => $o->title, 'host_name' => $o->hostEstablishment->name,
+                'city' => $o->hostEstablishment->city, 'description' => $o->description])->values();
+
+        return response()->json(['data' => $result, 'required' => $required], headers: ['Cache-Control' => 'no-store']);
     }
 }

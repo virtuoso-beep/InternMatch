@@ -44,7 +44,7 @@ class AdminWorkspaceController extends Controller
             'programs' => Program::orderByRaw(Program::DISPLAY_ORDER)->get(['id', 'code', 'name', 'cluster', 'is_active']),
             // Spec: flag any active program that has no active coordinator (nobody can act on its students).
             'programs_without_coordinator' => Program::where('is_active', true)->whereDoesntHave('coordinators', fn ($query) => $query->where('status', 'active'))->orderByRaw(Program::DISPLAY_ORDER)->get(['id', 'code']),
-            'terms' => AcademicTerm::orderByDesc('starts_on')->get(),
+            'terms' => AcademicTerm::where('is_synthetic', ! $hideSynthetic)->orderByDesc('starts_on')->get(),
             'chat_enabled' => ChatAccess::enabled(),
             'recent_activity' => DB::table('audit_logs')->when($hideSynthetic, fn ($query) => $query->where('is_synthetic', false))->orderByDesc('id')->limit(5)->get(['id', 'action', 'created_at']),
         ], headers: ['Cache-Control' => 'no-store']);

@@ -28,7 +28,7 @@ class DashboardController extends Controller
     public function __invoke(Request $request)
     {
         $user = $request->user();
-        $filters = $request->validate(['program_id' => ['nullable', 'integer', 'exists:programs,id'], 'academic_term_id' => ['nullable', 'integer', 'exists:academic_terms,id'], 'year_level' => ['nullable', 'integer', 'between:1,10']]);
+        $filters = $request->validate(['program_id' => ['nullable', 'integer', 'exists:programs,id'], 'academic_term_id' => ['nullable', 'integer', 'exists:academic_terms,id'], 'year_level' => ['nullable', 'integer', 'min:1', 'max:99']]);
         $programs = Program::query()->where('is_active', true);
         if (in_array($user->role, [Role::Coordinator, Role::Dean], true)) {
             $programs->whereIn('id', $user->programs()->select('programs.id'));
@@ -50,7 +50,7 @@ class DashboardController extends Controller
             // Figures describe the current semester; closed terms are History (still in reports and analytics).
             $enrollments = AcademicCalendar::scope($request, $enrollments);
         }
-        $enrollments->when($hideSynthetic, fn ($query) => $query->where('student_enrollments.is_synthetic', false))
+        $enrollments->where('student_enrollments.is_synthetic', ! $hideSynthetic)
             ->when($filters['program_id'] ?? null, fn ($query, $id) => $query->whereHas('programTerm', fn ($query) => $query->where('program_id', $id)))
             ->when($filters['academic_term_id'] ?? null, fn ($query, $id) => $query->whereHas('programTerm', fn ($query) => $query->where('academic_term_id', $id)))
             ->when($filters['year_level'] ?? null, fn ($query, $year) => $query->where('year_level', $year));
@@ -77,7 +77,7 @@ class DashboardController extends Controller
             $real = fn ($query) => $query->when($hideSynthetic, fn ($q) => $q->where('is_synthetic', false));
             $stats[] = ['label' => 'Active accounts (system-wide)', 'value' => $real(User::where('status', 'active'))->count()];
             $stats[] = ['label' => 'Active hosts (system-wide)', 'value' => $real(HostEstablishment::where('is_active', true))->count()];
-            $stats[] = ['label' => 'Published opportunities (system-wide)', 'value' => $real(Opportunity::where('status', 'published'))->count()];
+            $stats[] = ['label' => 'Published opportunities (system-wide)', 'value' => Opportunity::where('status', 'published')->where('is_synthetic', ! $hideSynthetic)->count()];
         } elseif (in_array($user->role, [Role::Coordinator, Role::Supervisor], true)) {
             $stats[] = ['label' => 'Accessible active hosts (all assigned programs)', 'value' => HostAccess::query($user)->where('is_active', true)
                 ->when($hideSynthetic, fn ($q) => $q->where('host_establishments.is_synthetic', false))->count()];
@@ -85,7 +85,7 @@ class DashboardController extends Controller
         if ($user->role === Role::Coordinator) {
             array_push($stats, ...$this->coordinatorTiles($enrollments, $hideSynthetic));
             // Hours still owed, whatever the term: incomplete and not placed again, or still open after the term closed.
-            $all = StudentAccess::enrollments($user)->when($hideSynthetic, fn ($q) => $q->where('student_enrollments.is_synthetic', false));
+            $all = StudentAccess::enrollments($user)->where('student_enrollments.is_synthetic', ! $hideSynthetic);
             $stats[] = ['label' => 'Students who still owe internship hours', 'value' => (clone $all)
                 ->whereHas('placements', fn ($q) => $q->where('status', 'incomplete'))
                 ->whereDoesntHave('placements', fn ($q) => $q->whereIn('status', ['pending', 'approved', 'active', 'completed']))->count()];
@@ -113,7 +113,7 @@ class DashboardController extends Controller
         foreach ($enrolled->unique('program_term_id') as $enrollment) {
             $perHost = [];
             Opportunity::where('academic_term_id', $enrollment->programTerm->academic_term_id)->where('status', 'published')
-                ->when($hideSynthetic, fn ($q) => $q->where('is_synthetic', false))->get()
+                ->where('is_synthetic', ! $hideSynthetic)->get()
                 ->each(function ($opportunity) use ($eligibility, $enrollment, &$perHost) {
                     if ($info = $eligibility->inspect($enrollment, $opportunity)) {
                         $host = $opportunity->host_establishment_id;

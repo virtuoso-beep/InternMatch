@@ -1,105 +1,100 @@
-import { Select } from "./Select";
-import { useEffect, useRef, useState } from "react";
-import type { Map as LeafletMap, Marker } from "leaflet";
-import "leaflet/dist/leaflet.css";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent,
+  type ReactNode,
+} from "react";
+import {
+  ArrowDownAZ,
+  ChevronDown,
+  House,
+  Maximize,
+  Minus,
+  Plus,
+  Route,
+  Search,
+  X,
+} from "lucide-react";
+import { expiryText } from "@/lib/agreement";
 import { api } from "@/lib/api";
-import { Button, Card, CardTitle, cx, Pill } from "./ui";
+import {
+  bandOf,
+  MapCanvas,
+  type Band,
+  type Host,
+  type Intern,
+  type MapData,
+  type MapHandle,
+} from "./MapCanvas";
+import { Select } from "./Select";
 import { useSessionUser } from "./SessionGuard";
+import { cx } from "./ui";
 
-type Point = { name: string; latitude: number; longitude: number };
-type Host = {
-  id: number;
-  name: string;
-  city: string;
-  latitude: number | null;
-  longitude: number | null;
-  distance_km: number | null;
-  current_placement?: boolean;
-  /** Deployed view: how many deployed interns this company has. */
-  interns_count?: number;
-  eligible_opportunities?: {
-    id: number;
-    title: string;
-    available_slots: number;
-    moa_expires_on: string;
-  }[];
-};
-/** A deployed intern: home location (coordinators and admins only) and the company they are assigned to. */
-type Intern = {
-  placement_id: number;
-  name: string;
-  host_id: number;
-  latitude: number | null;
-  longitude: number | null;
-  distance_km: number | null;
-};
 type View = "deployed" | "all";
-type Data = { student: Point | null; hosts: Host[]; interns?: Intern[]; view?: View };
 type Pickable = { id: number; name: string; number: string };
-const BANDS = ["Under 5 km", "5–10 km", "Over 10 km"] as const;
-function band(distance: number | null) {
-  return distance === null
-    ? "No distance"
-    : distance < 5
-      ? "Under 5 km"
-      : distance <= 10
-        ? "5–10 km"
-        : "Over 10 km";
-}
-function color(distance: number | null) {
-  return distance === null
-    ? "#64748b"
-    : distance < 5
-      ? "#008260"
-      : distance <= 10
-        ? "#b7790b"
-        : "#701724";
-}
+type Snap = "low" | "half" | "full";
 
-export function AccessibilityMap({ note }: { note?: string }) {
+const BANDS: { id: Band; label: string }[] = [
+  { id: "near", label: "Under 5 km" },
+  { id: "mid", label: "5–10 km" },
+  { id: "far", label: "Over 10 km" },
+  { id: "none", label: "No distance" },
+];
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * Where companies and students are, on one screen: the map, with one panel to switch the view, search, measure from a
+ * home and read a company's details (they open inside its row). On a phone the panel is a sheet over the map.
+ */
+export function AccessibilityMap({
+  note,
+  embedded = false,
+}: {
+  note?: string;
+  /** Inside a longer page: a fixed height instead of the whole screen. */
+  embedded?: boolean;
+}) {
   const user = useSessionUser();
-  const [data, setData] = useState<Data | null>(null);
-  const [selected, setSelected] = useState<number | null>(null);
-  const [error, setError] = useState("");
-  const [tileError, setTileError] = useState(false);
-  const [revision, setRevision] = useState(0);
-  const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState("All distances");
-  const [sort, setSort] = useState("Nearest");
+  const student = user.role === "student";
   // Staff: distances are measured from one student's saved home location, picked here.
   const staff = user.role === "coordinator" || user.role === "admin";
-  const [students, setStudents] = useState<Pickable[] | null>(null);
-  const [from, setFrom] = useState("");
-  const [ready, setReady] = useState(false);
+  const [data, setData] = useState<MapData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [revision, setRevision] = useState(0);
   // Deployed students and their companies by default; "all" lists every establishment.
   const [chosenView, setChosenView] = useState<View | null>(null);
+  const [from, setFrom] = useState("");
+  const [students, setStudents] = useState<Pickable[] | null>(null);
+  const [search, setSearch] = useState("");
+  const [bandFilter, setBandFilter] = useState<Band | null>(null);
+  const [sort, setSort] = useState<"distance" | "name">("distance");
+  const [selected, setSelected] = useState<number | null>(null);
+  const [highlighted, setHighlighted] = useState<number | null>(null);
+  const [tiles, setTiles] = useState(true);
+  const [snap, setSnap] = useState<Snap>("half");
+  const [drag, setDrag] = useState<number | null>(null);
+  const [frame, setFrame] = useState({ height: 0, phone: false });
+  const root = useRef<HTMLElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const map = useRef<MapHandle>(null);
+
   const view: View = chosenView ?? data?.view ?? "deployed";
-  const deployedView = view === "deployed";
-  const interns = data?.interns ?? [];
-  const container = useRef<HTMLDivElement>(null);
-  const map = useRef<LeafletMap | null>(null);
-  const markers = useRef<Map<number, Marker>>(new Map());
-  const visible = (data?.hosts ?? [])
-    .filter(
-      (host) =>
-        (host.name + " " + host.city).toLowerCase().includes(search.trim().toLowerCase()) &&
-        (filter === "All distances" || band(host.distance_km) === filter),
-    )
-    .sort(
-      (a, b) =>
-        (sort === "Nearest" ? (a.distance_km ?? Infinity) - (b.distance_km ?? Infinity) : 0) ||
-        a.name.localeCompare(b.name),
-    );
-  const active = visible.find((host) => host.id === selected) ?? visible[0];
+  // The list follows the records on screen, so it never mixes two views while the next one loads.
+  const deployed = (data?.view ?? view) === "deployed";
+  const byStudents = deployed && !student;
+  const measured = !!data?.student;
+  const pickStudent = staff && view === "all";
+
   useEffect(() => {
-    if (!staff) return;
+    if (!pickStudent || students) return;
     let mounted = true;
-    api<{
-      data: {
-        id: number;
-        student: { student_number: string; user: { name: string } };
-      }[];
-    }>("/enrollments")
+    api<{ data: { id: number; student: { student_number: string; user: { name: string } } }[] }>(
+      "/enrollments",
+    )
       .then((value) => {
         if (mounted)
           setStudents(
@@ -116,590 +111,661 @@ export function AccessibilityMap({ note }: { note?: string }) {
     return () => {
       mounted = false;
     };
-  }, [staff]);
+  }, [pickStudent, students]);
+
   useEffect(() => {
     let mounted = true;
     setError("");
+    setLoading(true);
     const query = new URLSearchParams();
     if (chosenView) query.set("view", chosenView);
     if (from && chosenView === "all") query.set("enrollment_id", from);
-    api<Data>(`/map${query.size ? `?${query}` : ""}`)
+    api<MapData>(`/map${query.size ? `?${query}` : ""}`)
       .then((value) => {
-        if (mounted) {
-          setData(value);
-          setSelected(value.hosts[0]?.id ?? null);
-        }
+        if (!mounted) return;
+        setData(value);
+        setSelected(value.hosts.length === 1 ? value.hosts[0]!.id : null);
       })
-      .catch((cause: Error) => {
-        if (mounted) setError(cause.message);
-      });
+      .catch((cause: Error) => mounted && setError(cause.message))
+      .finally(() => mounted && setLoading(false));
     return () => {
       mounted = false;
     };
   }, [revision, from, chosenView]);
+
   useEffect(() => {
-    if (!data || !container.current) return;
-    let mounted = true;
-    const hostMarkers = markers.current;
-    setReady(false);
-    setTileError(false);
-    void import("leaflet")
-      .then((L) => {
-        if (!mounted || !container.current) return;
-        const instance = L.map(container.current).setView([7.45, 125.8], 9);
-        map.current = instance;
-        L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-          maxZoom: 19,
-          attribution:
-            '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-        })
-          .on("tileerror", () => {
-            if (mounted) setTileError(true);
-          })
-          .addTo(instance);
-        const points: [number, number][] = [];
-        // Deployed view for staff: companies in one color (there is no single home to measure from).
-        const companyColor = data.view === "deployed" && !data.student;
-        function add(point: Point, host?: Host) {
-          const coords: [number, number] = [point.latitude, point.longitude];
-          points.push(coords);
-          const label = document.createElement("span");
-          label.textContent = host
-            ? host.name
-            : user.role === "student"
-              ? "Your saved location"
-              : `${point.name}'s saved location`;
-          const marker = L.marker(coords, {
-            title: label.textContent,
-            icon: L.divIcon({
-              className: "",
-              html:
-                '<span style="display:block;width:20px;height:20px;border:3px solid white;border-radius:50%;background:' +
-                (host ? (companyColor ? "#701724" : color(host.distance_km)) : "#172554") +
-                ';box-shadow:0 1px 4px #555"></span>',
-              iconSize: [20, 20],
-              iconAnchor: [10, 10],
-            }),
-          })
-            .addTo(instance)
-            .bindPopup(label);
-          if (host) {
-            markers.current.set(host.id, marker);
-            marker.on("click", () => setSelected(host.id));
-          }
-        }
-        if (data.student) add(data.student);
-        // Deployed view: each intern's saved home, joined to their company by a dashed line.
-        const byId = new Map(data.hosts.map((host) => [host.id, host]));
-        (data.interns ?? []).forEach((intern) => {
-          if (intern.latitude === null || intern.longitude === null) return;
-          const home: [number, number] = [intern.latitude, intern.longitude];
-          points.push(home);
-          L.circleMarker(home, {
-            radius: 6,
-            color: "#ffffff",
-            weight: 2,
-            fillColor: "#172554",
-            fillOpacity: 1,
-          })
-            .addTo(instance)
-            .bindPopup(`${intern.name}: saved home location`);
-          const host = byId.get(intern.host_id);
-          if (host && host.latitude !== null && host.longitude !== null)
-            L.polyline([home, [host.latitude, host.longitude]], {
-              color: "#172554",
-              weight: 1.5,
-              opacity: 0.55,
-              dashArray: "4 6",
-            }).addTo(instance);
-        });
-        data.hosts.forEach((host) => {
-          if (host.latitude !== null && host.longitude !== null)
-            add({ ...host, latitude: host.latitude, longitude: host.longitude }, host);
-        });
-        if (points.length)
-          instance.fitBounds(L.latLngBounds(points), { padding: [35, 35], maxZoom: 14 });
-        setReady(true);
-      })
-      .catch((cause: Error) => {
-        if (mounted) setError(cause.message);
-      });
+    const element = root.current;
+    if (!element) return;
+    const phone = window.matchMedia("(max-width: 767px)");
+    const read = () => setFrame({ height: element.clientHeight, phone: phone.matches });
+    const observer = new ResizeObserver(read);
+    observer.observe(element);
+    phone.addEventListener("change", read);
     return () => {
-      mounted = false;
-      map.current?.remove();
-      map.current = null;
-      hostMarkers.clear();
+      observer.disconnect();
+      phone.removeEventListener("change", read);
     };
-  }, [data, user.role]);
-  const visibleIds = visible.map((host) => host.id).join(",");
-  useEffect(() => {
-    if (!map.current || !ready) return;
-    const ids = new Set(visibleIds.split(",").map(Number));
-    markers.current.forEach((marker, id) => {
-      if (ids.has(id)) marker.addTo(map.current!);
-      else marker.remove();
-    });
-  }, [visibleIds, ready]);
-  function choose(host: Host) {
-    setSelected(host.id);
-    if (host.latitude !== null && host.longitude !== null) {
-      map.current?.setView([host.latitude, host.longitude], 14);
-      markers.current.get(host.id)?.openPopup();
-    }
-  }
-  function fit() {
-    const points: [number, number][] = visible
-      .filter((host) => host.latitude !== null && host.longitude !== null)
-      .map((host) => [host.latitude!, host.longitude!]);
-    if (data?.student) points.push([data.student.latitude, data.student.longitude]);
-    if (points.length) map.current?.fitBounds(points, { padding: [35, 35], maxZoom: 14 });
-  }
-  const measured = !!data?.student;
-  const counts = Object.fromEntries(
-    [...BANDS, "No distance"].map((name) => [
-      name,
-      (data?.hosts ?? []).filter((host) => band(host.distance_km) === name).length,
-    ]),
+  }, []);
+
+  const words = search.trim().toLowerCase();
+  const internsOf = useMemo(() => {
+    const groups = new Map<number, Intern[]>();
+    (data?.interns ?? []).forEach((intern) =>
+      groups.set(intern.host_id, [...(groups.get(intern.host_id) ?? []), intern]),
+    );
+    return groups;
+  }, [data]);
+  const visible = useMemo(
+    () =>
+      (data?.hosts ?? [])
+        .filter(
+          (host) =>
+            (!bandFilter || bandOf(host.distance_km) === bandFilter) &&
+            (`${host.name} ${host.city}`.toLowerCase().includes(words) ||
+              (internsOf.get(host.id) ?? []).some((i) => i.name.toLowerCase().includes(words))),
+        )
+        .sort(
+          (a, b) =>
+            (sort === "distance" ? (a.distance_km ?? 1e9) - (b.distance_km ?? 1e9) : 0) ||
+            a.name.localeCompare(b.name),
+        ),
+    [data, bandFilter, words, sort, internsOf],
+  );
+  const visibleStudents = visible.reduce((sum, host) => sum + (host.interns_count ?? 0), 0);
+  const counts = (data?.hosts ?? []).reduce(
+    (sum, host) => {
+      sum[bandOf(host.distance_km)] += 1;
+      return sum;
+    },
+    { near: 0, mid: 0, far: 0, none: 0 } as Record<Band, number>,
   );
   const pickedName = students?.find((s) => String(s.id) === from)?.name;
+  const homeLabel = student
+    ? "Your saved location"
+    : `${data?.student?.name ?? "The student"}'s saved location`;
+  const filtered = !!words || !!bandFilter;
+
+  const heights: Record<Snap, number> = {
+    low: 148,
+    half: Math.round(frame.height * 0.54),
+    full: Math.max(148, frame.height - 56),
+  };
+  const sheet = drag ?? heights[snap];
+
+  // A company chosen on the map: its row opens and scrolls into sight (only the list moves, never the page).
+  const pick = useCallback((id: number | null) => {
+    setSelected(id);
+    if (id !== null) setSnap((now) => (now === "low" ? "half" : now));
+  }, []);
+  useEffect(() => {
+    const box = list.current;
+    const row =
+      selected === null ? null : box?.querySelector<HTMLElement>(`[data-host="${selected}"]`);
+    if (!box || !row) return;
+    const seen = box.getBoundingClientRect();
+    const rect = row.getBoundingClientRect();
+    if (rect.top >= seen.top && (rect.bottom <= seen.bottom || rect.height > seen.height)) return;
+    const by =
+      rect.top < seen.top || rect.height > seen.height
+        ? rect.top - seen.top - 4
+        : rect.bottom - seen.bottom + 8;
+    box.scrollBy({
+      top: by,
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    });
+  }, [selected]);
+
+  const toggle = (host: Host) => {
+    if (selected === host.id) return setSelected(null);
+    setSelected(host.id);
+    if (snap === "full") setSnap("half");
+    map.current?.focus(host);
+  };
+  const clear = () => {
+    setSearch("");
+    setBandFilter(null);
+  };
+  const change = (next: View) => {
+    if (next === view) return;
+    setChosenView(next);
+    clear();
+  };
+
+  const start = useRef<{ y: number; height: number; moved: boolean } | null>(null);
+  const grip = {
+    onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {
+      event.currentTarget.setPointerCapture(event.pointerId);
+      start.current = { y: event.clientY, height: sheet, moved: false };
+    },
+    onPointerMove: (event: PointerEvent<HTMLButtonElement>) => {
+      if (!start.current) return;
+      const by = start.current.y - event.clientY;
+      if (Math.abs(by) > 5) start.current.moved = true;
+      if (start.current.moved)
+        setDrag(Math.min(heights.full, Math.max(heights.low, start.current.height + by)));
+    },
+    onPointerUp: () => {
+      if (start.current?.moved && drag !== null) {
+        const order: Snap[] = ["low", "half", "full"];
+        setSnap(
+          order.reduce((best, one) =>
+            Math.abs(heights[one] - drag) < Math.abs(heights[best] - drag) ? one : best,
+          ),
+        );
+      }
+      setDrag(null);
+    },
+    onPointerCancel: () => {
+      start.current = null;
+      setDrag(null);
+    },
+    onClick: () => {
+      if (!start.current?.moved)
+        setSnap(snap === "full" ? "low" : snap === "half" ? "full" : "half");
+      start.current = null;
+    },
+  };
+
+  const views: [View, string][] = student
+    ? [
+        ["deployed", "My placement"],
+        ["all", "Can apply to"],
+      ]
+    : [
+        ["deployed", "Deployed"],
+        ["all", "All companies"],
+      ];
+
   return (
-    <div className="space-y-5">
-      {error && (
-        <p role="alert" className="rounded-lg bg-brand-soft p-4 text-sm">
-          {error}
-          <button className="ml-3 underline" onClick={() => setRevision((value) => value + 1)}>
-            Retry
-          </button>
-        </p>
+    <section
+      ref={root}
+      aria-label="Accessibility map"
+      className={cx(
+        "im-map relative isolate flex overflow-hidden border bg-card",
+        embedded
+          ? "h-[min(38rem,calc(100dvh-10rem))] rounded-2xl"
+          : "-mx-4 -mb-6 h-[calc(100dvh-9rem)] min-h-[28rem] border-x-0 border-b-0 sm:-mx-6 md:mx-0 md:mb-0 md:h-[calc(100dvh-10rem)] md:rounded-2xl md:border lg:h-[calc(100dvh-11.5rem)]",
       )}
-      {!data && !error && <p role="status">Loading saved locations…</p>}
-      {data && !data.student && user.role === "student" && (
-        <p className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">
-          Save your location to calculate student-to-host distances.{" "}
-          <a href="/student/profile" className="font-semibold text-brand underline">
-            Update My profile
-          </a>
-        </p>
-      )}
-      <div className="flex flex-wrap items-center gap-3">
-        <div
-          role="group"
-          aria-label="What the map shows"
-          className="inline-flex flex-wrap gap-1 rounded-xl border bg-card p-1"
+    >
+      <aside
+        aria-label="Companies"
+        style={frame.phone ? { height: sheet } : undefined}
+        className={cx(
+          "absolute inset-x-0 bottom-0 z-10 flex h-[54%] flex-col rounded-t-3xl bg-card shadow-[0_-8px_30px_rgb(15_23_42/0.16)]",
+          "md:static md:h-full md:w-80 md:shrink-0 md:rounded-none md:border-r md:shadow-none xl:w-[23rem]",
+          drag === null &&
+            "transition-[height] duration-300 ease-out motion-reduce:transition-none",
+        )}
+      >
+        <button
+          type="button"
+          {...grip}
+          aria-expanded={snap !== "low"}
+          aria-label={snap === "full" ? "Show the map" : "Show more of the list"}
+          className="flex h-6 w-full shrink-0 cursor-grab touch-none items-center justify-center rounded-t-3xl md:hidden"
         >
-          {(
-            [
-              ["deployed", user.role === "student" ? "My placement" : "Deployed students"],
-              ["all", user.role === "student" ? "Companies I can apply to" : "All establishments"],
-            ] as const
-          ).map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={view === value}
-              onClick={() => {
-                setChosenView(value);
-                setFilter("All distances");
-                setSearch("");
-              }}
-              className={cx(
-                "rounded-lg px-4 py-2 text-sm font-medium transition-colors",
-                view === value ? "bg-brand text-brand-foreground shadow-xs" : "hover:bg-muted",
-              )}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <input
-            type="search"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search company or city"
-            aria-label="Search establishments"
-            className="w-56 rounded-lg border bg-card px-3 py-2 text-sm"
-          />
-          {!(deployedView && user.role !== "student") && (
-            <Select
-              value={sort}
-              onChange={(event) => setSort(event.target.value)}
-              aria-label="Sort establishments"
-              className="rounded-lg border bg-card px-3 py-2 text-sm"
-            >
-              <option value="Nearest">Nearest first</option>
-              <option value="Name">Name (A to Z)</option>
-            </Select>
-          )}
-        </div>
-      </div>
-      {deployedView &&
-        data &&
-        user.role !== "student" &&
-        (interns.length === 0 ? (
-          <p className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">
-            No student is deployed right now. Choose All establishments to see every company.
-          </p>
-        ) : (
-          <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span className="rounded-full border bg-card px-3 py-1 font-medium">
-              {interns.length} {interns.length === 1 ? "student" : "students"} deployed
-            </span>
-            <span className="rounded-full border bg-card px-3 py-1 font-medium">
-              {data.hosts.length} {data.hosts.length === 1 ? "company" : "companies"}
-            </span>
-            {user.role !== "dean" && (
-              <span className="flex items-center gap-1.5 px-1 text-muted-foreground">
-                <span
-                  className="h-2.5 w-2.5 rounded-full"
-                  style={{ background: "#172554" }}
-                  aria-hidden="true"
-                />
-                Student home
-              </span>
+          <span className="h-1 w-10 rounded-full bg-muted-foreground/35" aria-hidden="true" />
+        </button>
+
+        <div className="shrink-0 space-y-3 px-4 pb-3 md:pt-4">
+          <div
+            role="group"
+            aria-label="What the map shows"
+            className="grid grid-cols-2 rounded-xl bg-muted p-1"
+          >
+            {views.map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={view === value}
+                onClick={() => change(value)}
+                className={cx(
+                  "h-9 rounded-lg text-sm font-medium transition-colors",
+                  view === value
+                    ? "bg-card text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="relative">
+            <Search
+              size={16}
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground"
+            />
+            <input
+              type="text"
+              inputMode="search"
+              enterKeyHint="search"
+              value={search}
+              onFocus={() => frame.phone && setSnap("full")}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder={
+                byStudents && user.role !== "dean" ? "Company, city or student" : "Company or city"
+              }
+              aria-label="Search the map"
+              className="h-10 w-full rounded-xl border bg-background pr-10 pl-9 text-base outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20 md:text-sm"
+            />
+            {search && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => setSearch("")}
+                className="absolute top-0 right-0 grid size-10 place-items-center text-muted-foreground hover:text-foreground"
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
             )}
           </div>
-        ))}
-      {deployedView && data && user.role === "student" && data.hosts.length === 0 && (
-        <p className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">
-          You are not deployed yet. Choose "Companies I can apply to" to see where you can go.
-        </p>
-      )}
-      {staff && !deployedView && (
-        <Card className="flex flex-wrap items-end gap-4 p-5">
-          <label className="min-w-0 flex-1 basis-72 text-sm font-medium">
-            Measure distance from
+          {pickStudent && (
             <Select
               value={from}
-              onChange={(event) => setFrom(event.target.value)}
-              className="mt-2 block w-full rounded-lg border bg-card px-3 py-2.5"
+              onChange={(event) => {
+                setFrom(event.target.value);
+                setBandFilter(null);
+              }}
+              aria-label="Measure distance from a student's home"
+              className="h-10 w-full rounded-xl border bg-background px-3 text-sm"
             >
-              <option value="">Pick a student…</option>
+              <option value="">
+                {students ? "Measure from a student's home" : "Loading students…"}
+              </option>
               {(students ?? []).map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name} ({s.number})
                 </option>
               ))}
             </Select>
-          </label>
-          <p className="min-w-0 flex-1 basis-72 text-sm text-muted-foreground">
-            {!from
-              ? "Pick a student to see how far each company is from their home. Distances are straight-line kilometers."
-              : measured
-                ? `Showing companies this student can apply to, measured from ${pickedName ?? "the student"}'s saved home location.`
-                : `${pickedName ?? "This student"} has no saved home location yet, so distances cannot be measured. The student can add it in My profile.`}
-          </p>
-        </Card>
-      )}
-      {data && user.role === "dean" && !deployedView && (
-        <p className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">
-          Company locations of your programs. Distances need a student's home location, which
-          coordinators can measure from on their map.
-        </p>
-      )}
-      <div className="flex flex-wrap items-center gap-2">
-        {!(deployedView && user.role !== "student") &&
-          ["All distances", ...BANDS, ...(measured ? [] : ["No distance"])].map((name) => {
-            const n = name === "All distances" ? (data?.hosts.length ?? 0) : (counts[name] ?? 0);
-            const on = filter === name;
-            return (
-              <button
-                key={name}
-                type="button"
-                aria-pressed={on}
-                onClick={() => setFilter(name)}
-                disabled={!measured && name !== "All distances" && name !== "No distance"}
-                className={cx(
-                  "flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40",
-                  on
-                    ? "border-brand bg-brand text-brand-foreground shadow-xs"
-                    : "bg-card hover:bg-muted",
-                )}
-              >
-                {name !== "All distances" && (
-                  <span
-                    className="h-2.5 w-2.5 rounded-full"
-                    style={{
-                      background: color(
-                        name === "Under 5 km"
-                          ? 2
-                          : name === "5–10 km"
-                            ? 7
-                            : name === "Over 10 km"
-                              ? 12
-                              : null,
-                      ),
-                    }}
-                  />
-                )}
-                {name}
-                <span className={cx("text-xs", on ? "opacity-80" : "text-muted-foreground")}>
-                  {n}
-                </span>
-              </button>
-            );
-          })}
-      </div>
-      <div className="grid items-start gap-6 xl:grid-cols-[1.6fr_1fr]">
-        <Card className="overflow-hidden p-0">
-          <div className="space-y-3 px-6 py-5">
-            <h2 className="text-lg font-semibold">
-              Geographic distribution of host establishments
-            </h2>
-            <p className="text-sm text-muted-foreground">
-              {note ??
-                (deployedView && user.role !== "student"
-                  ? "Red markers are the companies where students are deployed now, at their registered location."
-                  : measured
-                    ? "Marker colors show the straight-line distance from the student's home. The blue marker is the home."
-                    : "Each marker is a company. Colors appear once a student's home location is known.")}
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                variant="outline"
-                disabled={
-                  !ready || (!data?.student && !visible.some((host) => host.latitude !== null))
-                }
-                onClick={fit}
-              >
-                Show all visible locations
-              </Button>
-              {user.role === "student" && (
-                <Button
-                  variant="outline"
-                  disabled={!ready || !data?.student}
-                  onClick={() => {
-                    if (data?.student)
-                      map.current?.setView([data.student.latitude, data.student.longitude], 14);
-                  }}
+          )}
+          {measured && !!data?.hosts.length && (
+            <div role="group" aria-label="Distance from home" className="flex gap-1.5">
+              {BANDS.filter(({ id }) => id !== "none" || counts.none > 0).map(({ id, label }) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={bandFilter === id}
+                  disabled={!counts[id]}
+                  onClick={() => setBandFilter(bandFilter === id ? null : id)}
+                  className={cx(
+                    "min-w-0 flex-1 rounded-xl border px-2 py-1.5 text-left transition-colors disabled:opacity-45",
+                    bandFilter === id ? "border-foreground bg-muted" : "enabled:hover:bg-muted",
+                  )}
                 >
-                  My saved location
-                </Button>
-              )}
-            </div>
-            {tileError && (
-              <p role="status" className="text-xs text-muted-foreground">
-                Base-map tiles are unavailable. Saved markers and host details still work.
-              </p>
-            )}
-          </div>
-          <div
-            ref={container}
-            aria-label="InternMatch location map"
-            className="relative z-0 h-[400px] bg-muted sm:h-[520px]"
-          />
-          <div className="flex flex-wrap gap-x-5 gap-y-2 border-t p-4 text-xs text-muted-foreground">
-            {deployedView && user.role !== "student" && (
-              <span className="flex items-center gap-2">
-                <span className="h-3 w-3 rounded-full" style={{ background: "#701724" }} />
-                Company with deployed students
-              </span>
-            )}
-            {!(deployedView && user.role !== "student") &&
-              ["Under 5 km", "5–10 km", "Over 10 km", "No distance yet"].map((label, index) => (
-                <span key={label} className="flex items-center gap-2">
-                  <span
-                    className="h-3 w-3 rounded-full"
-                    style={{ background: color([2, 7, 12, null][index] ?? null) }}
-                  />
-                  {label}
-                </span>
+                  <span className="flex items-center gap-1.5 text-base leading-tight font-semibold tabular-nums">
+                    <span className={cx("size-2 rounded-full", `im-bg-${id}`)} aria-hidden="true" />
+                    {counts[id]}
+                  </span>
+                  <span className="block truncate text-[11px] text-muted-foreground">{label}</span>
+                </button>
               ))}
-            <span className="flex items-center gap-2">
-              <span className="h-3 w-3 rounded-full bg-blue-950" />
-              Saved student location
-            </span>
-          </div>
-        </Card>
-        <div className="space-y-5">
-          <Card className="p-6">
-            <CardTitle>{active?.name ?? "Host details"}</CardTitle>
-            {active ? (
-              <div className="space-y-4 text-sm">
-                {active.current_placement && <Pill tone="info">Your placement host</Pill>}
-                {deployedView && user.role !== "student" && (
-                  <div>
-                    <p className="mb-1 text-muted-foreground">
-                      Deployed here: {active.interns_count ?? 0}
-                    </p>
-                    <ul className="space-y-1">
-                      {interns
-                        .filter((intern) => intern.host_id === active.id)
-                        .map((intern) => (
-                          <li key={intern.placement_id} className="flex justify-between gap-3">
-                            <span>{intern.name}</span>
-                            {intern.distance_km !== null && (
-                              <span className="text-muted-foreground">
-                                {intern.distance_km.toFixed(1)} km from home
-                              </span>
-                            )}
-                          </li>
-                        ))}
-                    </ul>
-                  </div>
-                )}
-                <Line label="Location" value={active.city || "Not recorded"} />
-                {!(deployedView && user.role !== "student") && (
-                  <Line
-                    label="Distance from the student's home"
-                    value={
-                      active.distance_km !== null
-                        ? active.distance_km.toFixed(2) + " km straight-line"
-                        : active.latitude === null
-                          ? "Company location not saved yet"
-                          : staff && !from
-                            ? "Pick a student above"
-                            : "Student home location not saved"
-                    }
-                  />
-                )}
-                {active.distance_km !== null && (
-                  <Line label="Distance band" value={band(active.distance_km)} />
-                )}
-                {(active.eligible_opportunities ?? []).map((opportunity) => (
-                  <section key={opportunity.id} className="rounded-lg border p-3">
-                    <h3 className="font-semibold">{opportunity.title}</h3>
-                    <p className="mt-2 text-muted-foreground">
-                      {opportunity.available_slots} program slots available
-                    </p>
-                    <p className="mt-1 text-muted-foreground">
-                      Memorandum of Agreement valid through {opportunity.moa_expires_on}
-                    </p>
-                  </section>
-                ))}
-                {user.role === "student" && !active.eligible_opportunities?.length && (
-                  <p className="text-muted-foreground">
-                    No currently eligible opportunities at this host. A current placement host
-                    remains visible for reference.
-                  </p>
-                )}
-                {user.role === "student" && (
-                  <a
-                    href="/student/opportunities"
-                    className="inline-block font-semibold text-brand underline"
-                  >
-                    Browse opportunities
-                  </a>
-                )}
-              </div>
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                {data?.hosts.length
-                  ? "No establishments match your filters."
-                  : "No host records are available within your access scope."}
-              </p>
-            )}
-          </Card>
-          <Card>
-            <CardTitle>
-              {deployedView && user.role !== "student" ? "Deployed students" : "All establishments"}
-            </CardTitle>
-            <p role="status" className="mb-3 text-xs text-muted-foreground">
-              {deployedView && user.role !== "student"
-                ? `${interns.length} students at ${data?.hosts.length ?? 0} companies`
-                : `${visible.length} of ${data?.hosts.length ?? 0} hosts shown`}
-            </p>
-            {deployedView && user.role !== "student" ? (
-              <div className="max-h-80 space-y-1 overflow-y-auto">
-                {interns
-                  .filter((intern) => {
-                    const host = data?.hosts.find((h) => h.id === intern.host_id);
-                    return `${intern.name} ${host?.name ?? ""} ${host?.city ?? ""}`
-                      .toLowerCase()
-                      .includes(search.trim().toLowerCase());
-                  })
-                  .map((intern) => {
-                    const host = data?.hosts.find((h) => h.id === intern.host_id);
-                    return (
-                      <button
-                        key={intern.placement_id}
-                        type="button"
-                        aria-pressed={active?.id === intern.host_id}
-                        onClick={() => host && choose(host)}
-                        className={cx(
-                          "flex w-full items-center justify-between gap-3 rounded-lg px-3 py-3 text-left text-sm",
-                          active?.id === intern.host_id
-                            ? "bg-brand-soft font-semibold text-brand"
-                            : "hover:bg-muted",
-                        )}
-                      >
-                        <span className="min-w-0">
-                          <span className="block truncate">{intern.name}</span>
-                          <span className="block truncate text-xs font-normal text-muted-foreground">
-                            {host?.name ?? "Company"}
-                            {host && host.latitude === null ? " (location not saved)" : ""}
-                          </span>
-                        </span>
-                        {intern.distance_km !== null && (
-                          <span className="shrink-0 rounded-full bg-muted px-2.5 py-1 text-xs font-semibold text-foreground">
-                            {intern.distance_km.toFixed(1)} km
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-              </div>
-            ) : (
-              <div className="max-h-80 space-y-1 overflow-y-auto">
-                {visible.map((host) => (
-                  <button
-                    key={host.id}
-                    type="button"
-                    aria-pressed={active?.id === host.id}
-                    onClick={() => choose(host)}
-                    className={cx(
-                      "flex w-full items-center justify-between gap-3 rounded-lg px-3 py-3 text-left text-sm",
-                      active?.id === host.id
-                        ? "bg-brand-soft font-semibold text-brand"
-                        : "hover:bg-muted",
-                    )}
-                  >
-                    <span className="flex min-w-0 items-center gap-3">
-                      <span
-                        className="h-2.5 w-2.5 shrink-0 rounded-full"
-                        style={{ background: color(host.distance_km) }}
-                      />
-                      <span className="min-w-0">
-                        <span className="block truncate">{host.name}</span>
-                        <span className="block text-xs font-normal text-muted-foreground">
-                          {host.latitude === null
-                            ? "Location not saved"
-                            : host.city || "City not recorded"}
-                        </span>
-                      </span>
-                    </span>
-                    {host.distance_km !== null && (
-                      <span className="shrink-0 rounded-full bg-muted px-2.5 py-1 text-xs font-semibold text-foreground">
-                        {host.distance_km.toFixed(1)} km
-                      </span>
-                    )}
-                  </button>
-                ))}
-              </div>
-            )}
-            {(search || filter !== "All distances") && (
-              <Button
-                className="mt-4"
-                variant="outline"
-                onClick={() => {
-                  setSearch("");
-                  setFilter("All distances");
-                }}
-              >
-                Clear filters
-              </Button>
-            )}
-          </Card>
+            </div>
+          )}
         </div>
+
+        <div className="flex h-9 shrink-0 items-center justify-between gap-3 border-t px-4 text-xs text-muted-foreground">
+          <p role="status" className="truncate">
+            {!data
+              ? "Loading"
+              : byStudents
+                ? `${plural(visibleStudents, "student", "students")} at ${plural(visible.length, "company", "companies")}`
+                : filtered
+                  ? `${visible.length} of ${plural(data.hosts.length, "company", "companies")}`
+                  : plural(data.hosts.length, "company", "companies")}
+          </p>
+          <span className="flex shrink-0 items-center gap-3">
+            {filtered && (
+              <button
+                type="button"
+                onClick={clear}
+                className="font-medium text-brand hover:underline dark:text-foreground"
+              >
+                Clear
+              </button>
+            )}
+            {measured && visible.length > 1 && (
+              <button
+                type="button"
+                onClick={() => setSort(sort === "distance" ? "name" : "distance")}
+                aria-label={
+                  sort === "distance"
+                    ? "Nearest first. Sort by name"
+                    : "Name A to Z. Sort by distance"
+                }
+                className="flex items-center gap-1 font-medium text-foreground"
+              >
+                {sort === "distance" ? (
+                  <Route size={13} aria-hidden="true" />
+                ) : (
+                  <ArrowDownAZ size={13} aria-hidden="true" />
+                )}
+                {sort === "distance" ? "Nearest" : "A to Z"}
+              </button>
+            )}
+          </span>
+        </div>
+
+        <ul
+          ref={list}
+          aria-busy={loading}
+          className={cx(
+            "min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3 transition-opacity",
+            loading && data && "opacity-50",
+          )}
+        >
+          {!data && !error && <Skeleton />}
+          {data && student && !measured && (
+            <Message>
+              Add your home location to see how far each company is.{" "}
+              <a
+                href="/student/profile"
+                className="font-semibold text-brand underline dark:text-foreground"
+              >
+                Update My profile
+              </a>
+            </Message>
+          )}
+          {data && from && view === "all" && !loading && !measured && (
+            <Message>
+              {pickedName ?? "This student"} has no saved home location yet, so distances cannot be
+              measured. The student can add it in My profile.
+            </Message>
+          )}
+          {data && !data.hosts.length && deployed && (
+            <Message
+              action={
+                <button
+                  type="button"
+                  onClick={() => change("all")}
+                  className="mt-3 h-9 rounded-lg bg-brand px-3.5 text-sm font-semibold text-brand-foreground"
+                >
+                  {student ? "See companies I can apply to" : "See all companies"}
+                </button>
+              }
+            >
+              {student ? "You are not deployed yet." : "No student is deployed right now."}
+            </Message>
+          )}
+          {data && !data.hosts.length && !deployed && (
+            <Message>
+              {from
+                ? "This student has no company to apply to right now."
+                : "There are no companies to show yet."}
+            </Message>
+          )}
+          {data && !!data.hosts.length && !visible.length && (
+            <Message>No company matches. Try another word, or clear the search.</Message>
+          )}
+          {data &&
+            visible.map((host) => (
+              <Row
+                key={host.id}
+                host={host}
+                open={selected === host.id}
+                byStudents={byStudents}
+                student={student}
+                interns={internsOf.get(host.id) ?? []}
+                words={words}
+                missing={
+                  host.latitude === null
+                    ? "The company's location is not saved yet."
+                    : measured
+                      ? ""
+                      : student
+                        ? "Your home location is not saved."
+                        : from
+                          ? "The student's home location is not saved."
+                          : ""
+                }
+                onToggle={() => toggle(host)}
+                onPoint={setHighlighted}
+              />
+            ))}
+        </ul>
+        {note && (
+          <p className="shrink-0 border-t px-4 py-2.5 text-xs text-muted-foreground">{note}</p>
+        )}
+      </aside>
+
+      <div className="relative min-w-0 flex-1 bg-muted">
+        <MapCanvas
+          handle={map}
+          data={data}
+          visible={visible}
+          counts={byStudents}
+          selected={selected}
+          highlighted={highlighted}
+          covered={frame.phone ? heights[snap === "full" ? "half" : snap] : 0}
+          homeLabel={homeLabel}
+          onSelect={pick}
+          onTiles={setTiles}
+          onError={setError}
+        />
+        <div className="absolute top-3 right-3 z-[5] flex flex-col gap-2 md:top-4 md:right-4">
+          <div className="flex flex-col overflow-hidden rounded-xl border bg-card shadow-md">
+            <Tool label="Zoom in" onClick={() => map.current?.zoom(1)}>
+              <Plus size={18} aria-hidden="true" />
+            </Tool>
+            <span className="mx-2 h-px bg-border" aria-hidden="true" />
+            <Tool label="Zoom out" onClick={() => map.current?.zoom(-1)}>
+              <Minus size={18} aria-hidden="true" />
+            </Tool>
+          </div>
+          <div className="flex flex-col overflow-hidden rounded-xl border bg-card shadow-md">
+            <Tool
+              label="Show everything"
+              disabled={!visible.some((host) => host.latitude !== null) && !measured}
+              onClick={() => map.current?.fit()}
+            >
+              <Maximize size={17} aria-hidden="true" />
+            </Tool>
+            {measured && (
+              <>
+                <span className="mx-2 h-px bg-border" aria-hidden="true" />
+                <Tool
+                  label={student ? "Go to my home" : "Go to the student's home"}
+                  onClick={() => map.current?.home()}
+                >
+                  <House size={17} aria-hidden="true" />
+                </Tool>
+              </>
+            )}
+          </div>
+        </div>
+        {(error || !tiles) && (
+          <div
+            role={error ? "alert" : "status"}
+            className="absolute top-3 left-3 z-[5] mr-16 flex max-w-sm items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 text-sm shadow-md md:top-4 md:left-4"
+          >
+            <span>
+              {error || "The background map cannot load right now. Markers and details still work."}
+            </span>
+            {error && (
+              <button
+                type="button"
+                className="shrink-0 font-semibold text-brand hover:underline dark:text-foreground"
+                onClick={() => setRevision((value) => value + 1)}
+              >
+                Try again
+              </button>
+            )}
+          </div>
+        )}
       </div>
-    </div>
+    </section>
   );
 }
-function Line({ label, value }: { label: string; value: string }) {
+
+function Row({
+  host,
+  open,
+  byStudents,
+  student,
+  interns,
+  words,
+  missing,
+  onToggle,
+  onPoint,
+}: {
+  host: Host;
+  open: boolean;
+  byStudents: boolean;
+  student: boolean;
+  interns: Intern[];
+  words: string;
+  /** Why there is no distance; empty when there is one, or when none is expected. */
+  missing: string;
+  onToggle: () => void;
+  onPoint: (id: number | null) => void;
+}) {
+  // A search for a student shows that student under the company without opening it.
+  const found = words ? interns.filter((i) => i.name.toLowerCase().includes(words)) : [];
+  const people = found.length ? found : open ? interns : [];
+  const openings = host.eligible_opportunities ?? [];
   return (
-    <div className="flex justify-between gap-4 border-b pb-3">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="text-right font-medium">{value}</span>
-    </div>
+    <li
+      data-host={host.id}
+      onPointerEnter={() => onPoint(host.id)}
+      onPointerLeave={() => onPoint(null)}
+      className={cx("rounded-xl transition-colors", open ? "bg-muted" : "hover:bg-muted/60")}
+    >
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={onToggle}
+        className="flex min-h-14 w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left"
+      >
+        <span
+          aria-hidden="true"
+          className={cx(
+            "grid shrink-0 place-items-center rounded-full text-xs font-semibold text-white tabular-nums",
+            byStudents ? "im-bg-far size-8" : `size-3 im-bg-${bandOf(host.distance_km)}`,
+          )}
+        >
+          {byStudents ? (host.interns_count ?? 0) : null}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className={cx("block text-sm font-medium text-foreground", !open && "truncate")}>
+            {host.name}
+          </span>
+          <span className="block truncate text-xs text-muted-foreground">
+            {host.current_placement
+              ? "Your placement"
+              : host.latitude === null
+                ? "Location not saved"
+                : host.city || "City not recorded"}
+          </span>
+        </span>
+        {host.distance_km !== null && (
+          <span className="shrink-0 text-sm font-semibold text-foreground tabular-nums">
+            {host.distance_km.toFixed(1)}
+            <span className="text-xs font-normal text-muted-foreground"> km</span>
+          </span>
+        )}
+        <ChevronDown
+          size={15}
+          aria-hidden="true"
+          className={cx(
+            "shrink-0 text-muted-foreground transition-transform duration-200",
+            open && "rotate-180",
+          )}
+        />
+      </button>
+      {people.length > 0 && (
+        <ul className="px-2.5 pb-3 pl-[3.375rem] text-sm">
+          {people.map((intern) => (
+            <li key={intern.placement_id} className="flex justify-between gap-3 py-1">
+              <span className="min-w-0 truncate text-foreground">{intern.name}</span>
+              {intern.distance_km !== null && (
+                <span className="shrink-0 text-xs leading-5 text-muted-foreground tabular-nums">
+                  {intern.distance_km.toFixed(1)} km from home
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {open && !byStudents && (
+        <div className="space-y-2.5 px-2.5 pb-3.5 pl-[2.125rem] text-sm text-muted-foreground">
+          {host.distance_km !== null ? (
+            <p>
+              <span className="font-medium text-foreground">{host.distance_km.toFixed(2)} km</span>{" "}
+              from home in a straight line
+              {host.current_placement && host.city ? `, ${host.city}` : ""}
+            </p>
+          ) : (
+            <p>{missing || "Choose a student above to measure the distance."}</p>
+          )}
+          {openings.map((opening) => (
+            <div key={opening.id} className="rounded-lg bg-card px-3 py-2.5">
+              <p className="font-medium text-foreground">{opening.title}</p>
+              <p className="mt-0.5 text-xs">
+                {plural(opening.available_slots, "slot", "slots")} open
+              </p>
+              <p className="text-xs">
+                Agreement valid through {expiryText(opening.moa_expires_on)}
+              </p>
+            </div>
+          ))}
+          {student && !openings.length && <p>No opening you can apply to here right now.</p>}
+          {student && (
+            <a
+              href="/student/opportunities"
+              className="inline-block font-semibold text-brand hover:underline dark:text-foreground"
+            >
+              Browse opportunities
+            </a>
+          )}
+        </div>
+      )}
+    </li>
   );
+}
+
+function Tool({
+  label,
+  onClick,
+  disabled,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      disabled={disabled}
+      onClick={onClick}
+      className="grid size-10 place-items-center text-foreground transition-colors enabled:hover:bg-muted disabled:opacity-40"
+    >
+      {children}
+    </button>
+  );
+}
+
+function Message({ children, action }: { children: ReactNode; action?: ReactNode }) {
+  return (
+    <li className="px-2.5 py-3 text-sm leading-relaxed text-muted-foreground">
+      {children}
+      {action && <div>{action}</div>}
+    </li>
+  );
+}
+
+function Skeleton() {
+  return Array.from({ length: 6 }, (_, i) => (
+    <li key={i} aria-hidden="true" className="flex items-center gap-3 px-2.5 py-3">
+      <span className="size-8 rounded-full bg-muted" />
+      <span className="flex-1 space-y-2">
+        <span className="block h-3 w-3/4 rounded bg-muted" />
+        <span className="block h-2.5 w-1/3 rounded bg-muted" />
+      </span>
+    </li>
+  ));
 }

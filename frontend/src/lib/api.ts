@@ -1,3 +1,4 @@
+import { isPhone } from "./smallScreen";
 import type { RoleKey } from "./internmatch";
 
 export type SessionUser = {
@@ -41,6 +42,7 @@ const kept = new Map<string, { at: number; value: unknown }>();
 const inFlight = new Map<string, Promise<unknown>>();
 
 export function clearApiCache() {
+  grown.clear();
   kept.clear();
 }
 
@@ -126,6 +128,38 @@ function load<T>(path: string, init: RequestInit, visible: boolean): Promise<T> 
   return promise;
 }
 
+type ListAnswer = { data?: unknown; reports?: { data: unknown[] } };
+/** Pages of a list already loaded on a phone; forgotten after any change is saved. */
+const grown = new Map<string, unknown>();
+
+/**
+ * One page of a list. On a phone lists grow instead of turning pages, so page 3 answers with the records of pages
+ * 1 to 3 (the pages already loaded are not asked for again until something is saved).
+ */
+export async function listApi<T>(path: string): Promise<T> {
+  const page = Number(/[?&]page=(\d+)/.exec(path)?.[1] ?? 1);
+  if (!isPhone()) return api<T>(path);
+  const pages = await Promise.all(
+    Array.from({ length: page }, async (_, index) => {
+      const one = path.replace(/([?&]page=)\d+/, `$1${index + 1}`);
+      const key = withTestData(one);
+      // The first page is always asked again when the list starts over.
+      if (page > 1 && grown.has(key)) return grown.get(key) as ListAnswer;
+      const value = await api<ListAnswer>(one);
+      grown.set(key, value);
+      return value;
+    }),
+  );
+  const last = pages[page - 1]!;
+  if (page === 1) return last as T;
+  if (last.reports)
+    return {
+      ...last,
+      reports: { ...last.reports, data: pages.flatMap((one) => one.reports?.data ?? []) },
+    } as T;
+  return { ...last, data: pages.flatMap((one) => (one.data as unknown[]) ?? []) } as T;
+}
+
 async function request<T>(path: string, init: RequestInit): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set("Accept", "application/json");
@@ -190,8 +224,18 @@ export async function login(
   email: string,
   password: string,
   remember: boolean,
+  test = false,
 ): Promise<SessionUser> {
-  return (await mutate<{ data: SessionUser }>("/login", { email, password, remember })).data;
+  // Test and real accounts are separate worlds; the flag is always sent so an earlier switch state never leaks in.
+  const flag = test ? 1 : 0;
+  return (
+    await mutate<{ data: SessionUser }>(`/login?include_synthetic=${flag}`, {
+      email,
+      password,
+      remember,
+      include_synthetic: test,
+    })
+  ).data;
 }
 
 export async function logout(): Promise<void> {

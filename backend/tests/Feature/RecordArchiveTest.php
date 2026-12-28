@@ -142,7 +142,9 @@ class RecordArchiveTest extends TestCase
         $this->postJson("/api/v1/opportunities/{$opportunity->id}/restore")->assertOk();
         $this->postJson("/api/v1/moas/{$moa->id}/archive")->assertOk();
         $this->postJson("/api/v1/moas/{$moa->id}/restore")->assertOk();
-        $this->postJson("/api/v1/academic-terms/{$term->id}/archive")->assertForbidden();
+        // Coordinators hold the administrator's academic-record permission, so they may archive a term.
+        $this->postJson("/api/v1/academic-terms/{$term->id}/archive")->assertOk();
+        $this->postJson("/api/v1/academic-terms/{$term->id}/restore")->assertOk();
 
         // A coordinator cannot archive a record that another program also depends on.
         $other = Program::factory()->create();

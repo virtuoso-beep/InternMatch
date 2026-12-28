@@ -1,7 +1,8 @@
-import { useState } from "react";
-import { AlertTriangle, CheckCircle2, Clock3, Hourglass, Pencil, Undo2 } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { AlertTriangle, CheckCircle2, Clock3, Hourglass, Scale, Undo2 } from "lucide-react";
 import { FilterTabs, Pill, type Tone } from "./ui";
 import { Paged } from "./Paged";
+import { ATTENDANCE_STATUS } from "@/lib/attendance";
 
 export type TimeLog = {
   id: number;
@@ -11,13 +12,11 @@ export type TimeLog = {
   credited_minutes: number | null;
   status: string;
   notes: string | null;
+  /** The student's reason when they dispute a rejection. */
+  dispute_reason?: string | null;
 };
 
-const STATUS: Record<string, { label: string; tone: Tone }> = {
-  verified: { label: "Certified", tone: "success" },
-  pending: { label: "Waiting for supervisor", tone: "info" },
-  flagged: { label: "Returned for correction", tone: "warn" },
-};
+const STATUS = ATTENDANCE_STATUS;
 const ZONE = "Asia/Manila";
 const day = (value: string) =>
   new Date(value).toLocaleDateString("en-PH", {
@@ -75,17 +74,17 @@ function warnings(log: TimeLog): string[] {
 }
 
 /**
- * Daily time records. Totals on top, a "what to do next" line for the viewer, a filter by state, then the days
- * grouped by week with each week's certified hours. Students can edit a log that is not yet certified.
+ * Attendance (daily time records), one table for every role. Totals on top, a "next step" line for the viewer, a
+ * filter by status, then the days grouped by week. Each role passes its own buttons for a row through `actions`.
  */
 export function TimeLogTable({
   logs,
-  viewer = "staff",
-  onEdit,
+  viewer = "coordinator",
+  actions,
 }: {
   logs: TimeLog[];
-  viewer?: "student" | "staff";
-  onEdit?: ((log: TimeLog) => void) | undefined;
+  viewer?: "student" | "supervisor" | "coordinator";
+  actions?: ((log: TimeLog) => ReactNode) | undefined;
 }) {
   const [show, setShow] = useState("all");
   const count = (status: string) => logs.filter((log) => log.status === status).length;
@@ -104,42 +103,59 @@ export function TimeLogTable({
     return (
       <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
         {viewer === "student"
-          ? 'No time logs yet. Use "Add time log" after each work day.'
-          : "The intern has not recorded any time yet."}
+          ? 'No attendance yet. Use "Record attendance" after each work day.'
+          : "The intern has not recorded any attendance yet."}
       </p>
     );
   }
 
+  const fix = count("flagged") + count("returned");
   const next =
-    count("flagged") > 0
+    count("disputed") > 0
       ? {
           tone: "warn" as const,
-          icon: Undo2,
+          icon: Scale,
           text:
-            viewer === "student"
-              ? `${count("flagged")} ${count("flagged") === 1 ? "log was" : "logs were"} returned. Open "Returned", read why, then correct and resubmit.`
-              : `${count("flagged")} ${count("flagged") === 1 ? "log is" : "logs are"} back with the intern for correction.`,
+            viewer === "coordinator"
+              ? `${count("disputed")} disputed ${count("disputed") === 1 ? "record needs" : "records need"} your decision: Approve or Return.`
+              : viewer === "student"
+                ? `${count("disputed")} disputed ${count("disputed") === 1 ? "record is" : "records are"} with your coordinator.`
+                : `${count("disputed")} rejected ${count("disputed") === 1 ? "record is" : "records are"} disputed by the intern. The coordinator decides.`,
         }
-      : stale > 0
+      : fix > 0
         ? {
             tone: "warn" as const,
-            icon: Hourglass,
+            icon: Undo2,
             text:
               viewer === "student"
-                ? `${stale} ${stale === 1 ? "log has" : "logs have"} waited more than 3 days. Remind your supervisor in Chat.`
-                : `${stale} ${stale === 1 ? "log has" : "logs have"} waited more than 3 days for the supervisor. Send the supervisor a reminder.`,
+                ? `${fix} ${fix === 1 ? "record needs" : "records need"} correction. Read the reason, then correct and resubmit (or dispute a rejection you disagree with).`
+                : `${fix} ${fix === 1 ? "record is" : "records are"} back with the intern for correction.`,
           }
-        : count("pending") > 0
+        : stale > 0
           ? {
-              tone: "info" as const,
-              icon: Clock3,
-              text: `${count("pending")} ${count("pending") === 1 ? "day is" : "days are"} waiting for the supervisor to certify (${hours(waiting)}).`,
+              tone: "warn" as const,
+              icon: Hourglass,
+              text:
+                viewer === "supervisor"
+                  ? `${stale} ${stale === 1 ? "record has" : "records have"} waited more than 3 days. Please review them.`
+                  : viewer === "student"
+                    ? `${stale} ${stale === 1 ? "record has" : "records have"} waited more than 3 days. Remind your supervisor in Chat.`
+                    : `${stale} ${stale === 1 ? "record has" : "records have"} waited more than 3 days for the supervisor. Send the supervisor a reminder.`,
             }
-          : {
-              tone: "success" as const,
-              icon: CheckCircle2,
-              text: "Every log is certified. Nothing to do.",
-            };
+          : count("pending") > 0
+            ? {
+                tone: "info" as const,
+                icon: Clock3,
+                text:
+                  viewer === "supervisor"
+                    ? `${count("pending")} ${count("pending") === 1 ? "day is" : "days are"} waiting for your review (${hours(waiting)}).`
+                    : `${count("pending")} ${count("pending") === 1 ? "day is" : "days are"} waiting for the supervisor (${hours(waiting)}).`,
+              }
+            : {
+                tone: "success" as const,
+                icon: CheckCircle2,
+                text: "Every record is approved. Nothing to do.",
+              };
   const NextIcon = next.icon;
   const toneClass = {
     warn: "border-warn/40 bg-warn-soft",
@@ -157,14 +173,10 @@ export function TimeLogTable({
     <div className="space-y-4">
       <div className="grid gap-2 sm:grid-cols-4">
         {[
-          ["Hours certified", hours(certified), "text-emerald-700 dark:text-emerald-400"],
-          ["Days recorded", String(logs.length), ""],
-          ["Waiting for supervisor", String(count("pending")), "text-sky-700 dark:text-sky-400"],
-          [
-            "Returned for correction",
-            String(count("flagged")),
-            "text-amber-700 dark:text-amber-400",
-          ],
+          ["Approved hours", hours(certified), "text-emerald-700 dark:text-emerald-400"],
+          ["Pending", String(count("pending")), "text-sky-700 dark:text-sky-400"],
+          ["Needs correction", String(fix), "text-amber-700 dark:text-amber-400"],
+          ["Disputed", String(count("disputed")), "text-brand"],
         ].map(([label, value, color]) => (
           <div
             key={label}
@@ -188,20 +200,21 @@ export function TimeLogTable({
       </div>
 
       <FilterTabs
-        label="Show time logs"
+        label="Show attendance"
         value={show}
         onChange={setShow}
         options={[
           ["all", "All", logs.length],
-          ["verified", "Certified", count("verified")],
-          ["pending", "Waiting", count("pending")],
-          ["flagged", "Returned", count("flagged")],
+          ...(["pending", "verified", "flagged", "returned", "disputed"] as const)
+            // Returned and Disputed appear only when there are some, to keep the bar short.
+            .filter((key) => count(key) > 0 || ["pending", "verified", "flagged"].includes(key))
+            .map((key) => [key, STATUS[key]!.label, count(key)] as const),
           ["attention", "Needs a look", logs.filter((log) => warnings(log).length > 0).length],
         ]}
       />
 
       {shown.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No time logs in this group.</p>
+        <p className="text-sm text-muted-foreground">No attendance in this group.</p>
       ) : (
         <Paged key={show} items={[...weeks.entries()]} noun="weeks" perPage={4}>
           {(page) => (
@@ -220,7 +233,7 @@ export function TimeLogTable({
                         <span className="font-semibold text-foreground">
                           {hours(weekCertified)}
                         </span>{" "}
-                        certified
+                        approved
                       </span>
                     </header>
                     <ul className="divide-y divide-border">
@@ -247,7 +260,7 @@ export function TimeLogTable({
                                 ? hours(worked(log))
                                 : hours(log.credited_minutes)}
                               <span className="block text-xs font-normal text-muted-foreground">
-                                {log.credited_minutes === null ? "recorded" : "counted"}
+                                {log.credited_minutes === null ? "recorded" : "approved"}
                               </span>
                             </div>
                             <div className="min-w-0 flex-1 space-y-1">
@@ -265,21 +278,22 @@ export function TimeLogTable({
                               </div>
                               {log.notes && (
                                 <p className="text-xs text-muted-foreground">
-                                  {log.status === "flagged" ? "Why it was returned: " : "Note: "}
+                                  {log.status === "flagged" || log.status === "disputed"
+                                    ? "Supervisor's reason: "
+                                    : log.status === "returned"
+                                      ? "Coordinator's reason: "
+                                      : "Note: "}
                                   {log.notes}
                                 </p>
                               )}
+                              {log.status === "disputed" && log.dispute_reason && (
+                                <p className="text-xs text-muted-foreground">
+                                  Intern's reason: {log.dispute_reason}
+                                </p>
+                              )}
                             </div>
-                            {onEdit && log.status !== "verified" && (
-                              <button
-                                type="button"
-                                onClick={() => onEdit(log)}
-                                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border px-3 text-xs font-medium hover:bg-muted"
-                              >
-                                <Pencil size={13} aria-hidden="true" />
-                                {log.status === "flagged" ? "Correct and resubmit" : "Edit"}
-                                <span className="sr-only"> the log of {day(log.time_in)}</span>
-                              </button>
+                            {actions && (
+                              <div className="flex shrink-0 flex-wrap gap-2">{actions(log)}</div>
                             )}
                           </li>
                         );

@@ -1,3 +1,4 @@
+import { pageRows } from "@/lib/smallScreen";
 import { useState, type ReactNode } from "react";
 import { ListPager } from "./ui";
 
@@ -21,7 +22,7 @@ export function Paged<T>({
   const current = Math.min(page, lastPage);
   return (
     <>
-      {children(items.slice((current - 1) * perPage, current * perPage))}
+      {children(pageRows(items, current, perPage))}
       <ListPager
         page={current}
         lastPage={lastPage}

@@ -67,8 +67,8 @@ class StudentResource extends Resource
             Select::make('program_id')->label('Program')->required()->visibleOn('create')
                 ->options(fn () => Program::where('is_active', true)->orderByRaw(Program::DISPLAY_ORDER)->pluck('name', 'id')),
             Select::make('academic_term_id')->label('Academic term')->required()->visibleOn('create')
-                ->options(fn () => AcademicTerm::where('is_active', true)->orderByDesc('starts_on')->pluck('name', 'id')),
-            TextInput::make('year_level')->integer()->required()->minValue(1)->maxValue(10),
+                ->options(fn () => AcademicTerm::where('is_active', true)->where('is_synthetic', false)->orderByDesc('starts_on')->pluck('name', 'id')),
+            TextInput::make('year_level')->integer()->required()->minValue(1)->maxValue(99),
             DatePicker::make('enrolled_on')->required(),
             DatePicker::make('target_completion_on')->afterOrEqual('enrolled_on'),
         ]);

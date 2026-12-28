@@ -48,6 +48,9 @@ class PlacementCompletion
             // Health checks this program requires (switched on in Monitoring settings → Program features).
             $clearances = ProgramFeatures::pendingClearances($enrollment);
             abort_if($clearances !== [], 422, 'The deployment cannot start until these are marked Cleared in Student profiles: '.implode(', ', $clearances).'.');
+            // The in-campus training comes first when the batch sets required in-campus hours.
+            $inCampus = InCampusTraining::unmetReason($enrollment);
+            abort_if($inCampus !== null, 422, 'The deployment cannot start yet. '.$inCampus);
             $required = (int) $enrollment->programTerm->program->required_ojt_hours;
             $done = PlacementReadiness::certifiedMinutes([$enrollment->id])[$enrollment->id] ?? 0;
             abort_if($required > 0 && $done >= $required * 60, 422, 'This student has already completed the required '.$required.' internship hours.');
@@ -68,7 +71,8 @@ class PlacementCompletion
             abort_unless($placement->status === PlacementStatus::Active, 409, 'Only an active deployment can have its hours certified.');
             abort_if($placement->hours_certified_at !== null, 409, 'Hours for this deployment are already certified.');
             $logs = TimeLog::where('placement_id', $placement->id);
-            abort_if((clone $logs)->where('status', 'pending')->exists(), 409, 'Some time logs are still pending. The supervisor must certify or return them first.');
+            abort_if((clone $logs)->where('status', 'pending')->exists(), 409, 'Some attendance records are still pending. The supervisor must approve or reject them first.');
+            abort_if((clone $logs)->where('status', 'disputed')->exists(), 409, 'Some attendance records are disputed. Decide them first (Approve or Return).');
             $minutes = (int) (clone $logs)->where('status', 'verified')->sum('credited_minutes');
             $placement->forceFill(['hours_certified_at' => now(), 'hours_certified_by' => $actor->id, 'certified_minutes' => $minutes])->save();
             Audit::record($actor, 'placement.hours_certified', $placement, ['certified_minutes' => $minutes], $placement->studentEnrollment->programTerm->program_id);
@@ -173,15 +177,21 @@ class PlacementCompletion
             abort_if(Placement::query()->where('student_enrollment_id', $enrollment->id)->whereIn('status', ['pending', 'approved', 'active', 'completed'])->exists(),
                 409, 'This student already has a current or completed internship.');
             $required = (int) $enrollment->programTerm->program->required_ojt_hours * 60;
-            $done = (int) Placement::query()->where('student_enrollment_id', $enrollment->id)->whereIn('status', ['completed', 'incomplete'])->sum('certified_minutes');
+            $done = (int) Placement::query()->where('student_enrollment_id', $enrollment->id)->whereIn('status', ['completed', 'incomplete'])->sum('certified_minutes')
+                + (InCampusTraining::countingMinutes(collect([$enrollment]))[$enrollment->id] ?? 0);
             $left = max(0, $required - $done);
             abort_if($left === 0, 409, 'The required hours are already complete.');
             $today = AcademicCalendar::today();
             abort_if($endsOn < $today, 422, 'The new end date cannot be in the past.');
             abort_if($placement->hostEstablishment?->archived_at !== null, 409, 'The company is archived. Restore it, or place the student at another company.');
             $moa = $placement->moa;
-            abort_unless($moa && $moa->archived_at === null && $moa->expires_on && $moa->expires_on->toDateString() >= $endsOn, 422,
-                'The agreement with this company does not cover the new dates. Renew the agreement or choose an earlier end date.');
+            if ($placement->hostEstablishment?->in_campus && $moa && $moa->archived_at === null) {
+                // In-campus sites need no agreement: their placeholder record simply widens to the new end date.
+                $moa->expires_on && $moa->expires_on->toDateString() < $endsOn && $moa->forceFill(['expires_on' => $endsOn])->save();
+            } else {
+                abort_unless($moa && $moa->archived_at === null && $moa->expires_on && $moa->expires_on->toDateString() >= $endsOn, 422,
+                    'The agreement with this company does not cover the new dates. Renew the agreement or choose an earlier end date.');
+            }
             $extension = new Placement;
             $extension->forceFill([
                 'student_enrollment_id' => $enrollment->id, 'host_establishment_id' => $placement->host_establishment_id, 'opportunity_id' => $placement->opportunity_id,
@@ -202,8 +212,10 @@ class PlacementCompletion
 
     private static function earlierMinutes(Placement $placement): int
     {
+        // Approved in-campus training hours count too when the batch says so.
         return (int) Placement::query()->where('student_enrollment_id', $placement->student_enrollment_id)->whereKeyNot($placement->id)
-            ->whereIn('status', ['completed', 'incomplete'])->sum('certified_minutes');
+            ->whereIn('status', ['completed', 'incomplete'])->sum('certified_minutes')
+            + (InCampusTraining::countingMinutes(collect([$placement->studentEnrollment]))[$placement->student_enrollment_id] ?? 0);
     }
 
     private static function lock(User $actor, int $placementId): Placement

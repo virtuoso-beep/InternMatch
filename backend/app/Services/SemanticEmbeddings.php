@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Opportunity;
 use App\Models\Student;
+use App\Support\QualificationSkills;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
@@ -19,8 +20,12 @@ class SemanticEmbeddings
             return mb_substr($skills->toBase()->merge(self::certificates($owner))->implode('; '), 0, 12000);
         }
 
-        return trim(mb_substr(implode("\n", [$owner->title, $owner->description, $owner->tasks,
-            $owner->competencies()->orderBy('competencies.id')->pluck('name')->implode('; ')]), 0, 12000));
+        $text = implode("\n", [$owner->title, $owner->description, $owner->tasks,
+            $owner->competencies()->orderBy('competencies.id')->pluck('name')->implode('; ')]);
+        // Only the skills in the free-text qualifications; without any, the text and its stored vector stay the same.
+        $skills = QualificationSkills::from($owner->qualifications);
+
+        return trim(mb_substr($skills === '' ? $text : trim($text)."\n".$skills, 0, 12000));
     }
 
     /**

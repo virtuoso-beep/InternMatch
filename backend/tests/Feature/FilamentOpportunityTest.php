@@ -42,6 +42,7 @@ class FilamentOpportunityTest extends TestCase
     {
         [$placement, $host, $program, $term, $actor] = $this->setupRecords();
         $competency = Competency::factory()->create();
+        $program->competencies()->attach($competency); // on the program's list
         $payload = ['host_establishment_id' => $host->id, 'academic_term_id' => $term, 'title' => 'Native QA opportunity',
             'description' => 'Synthetic QA description', 'tasks' => 'Document QA workflows', 'status' => 'published',
             'programs' => [['program_id' => $program->id, 'capacity' => 2]], 'competency_ids' => [$competency->id]];
@@ -52,6 +53,11 @@ class FilamentOpportunityTest extends TestCase
         Livewire::test(EditOpportunity::class, ['record' => $record->id])->fillForm(['title' => 'Native QA updated', 'status' => 'closed'])
             ->call('save')->assertHasNoFormErrors();
         $this->assertDatabaseHas('opportunities', ['id' => $record->id, 'title' => 'Native QA updated', 'status' => 'closed']);
+        // The schedule is saved, and saving the form again keeps it.
+        Livewire::test(EditOpportunity::class, ['record' => $record->id])->fillForm(['work_days' => ['mon', 'tue'], 'daily_start' => '08:00', 'daily_end' => '17:00'])
+            ->call('save')->assertHasNoFormErrors();
+        Livewire::test(EditOpportunity::class, ['record' => $record->id])->fillForm(['title' => 'Native QA updated'])->call('save')->assertHasNoFormErrors();
+        $this->assertSame([['mon', 'tue'], '08:00:00', '17:00:00'], [$record->fresh()->work_days, $record->fresh()->daily_start, $record->fresh()->daily_end]);
         $this->assertDatabaseHas('audit_logs', ['actor_id' => $actor->id, 'action' => 'opportunity.updated', 'subject_id' => $record->id]);
     }
 

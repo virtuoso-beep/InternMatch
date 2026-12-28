@@ -2,6 +2,26 @@
 
 Records every page and component changed by the UI redesign. Colours are unchanged in light mode. Dark mode uses a dedicated palette (see DESIGN_SYSTEM.md). No backend code, route, API response or business rule was changed.
 
+## 2026-12-29: Faster loading
+
+- Port 8080 now serves the built app instead of the development server: about 80 files per page instead of 230. After a frontend change, run `docker compose restart frontend`; `FRONTEND_MODE=dev` brings live reload back. (`docker-compose.yml`, `frontend/serve-local.mjs`)
+- Judging box: a long batch is saved three pages at a time instead of one. The server still takes at most 5 answers per request. (`JudgeStudents` in `CoordinatorRecords.tsx`)
+
+## 2026-12-29: AI Matching Model page
+
+- **Main result:** one dot per student, showing how many the AI finds in its first 3 suggestions and how many guessing would find, with precision, recall and F1-score. It says so when the AI is no better than guessing.
+- **Details in tabs** (one after another on a phone): how it picks (the curve), accuracy (right, wrong, missed and left out, beside similarity alone), suggestions (what the AI looks at, companies most often in the first 3), stations (BSCRIM) and training (what it learns from, past trainings).
+- The example curve shown before a first training was removed. Without a model, the page says why and how far the first training is.
+- `GET /api/v1/matching-model` also returns `looks_at`, `history`, `suggestions` and the counts behind the scores. It only reads stored results; no model was trained again. Coordinators still get their own program only. (`RecommendationLearning.php`, `AiMatchingModel.tsx`, `MatchingCurve.tsx`)
+
+## 2026-12-29: One screen per page, and the new Accessibility Map
+
+- **Computer and tablet:** no page scrolls. What does not fit is on the next page: "Showing 1–6 of 42 students", Previous, "Page 1 of 7", Next. Every list uses this same pager, and shows as many rows as the window has room for. Page Up and Page Down also turn the page. (`ScreenPages.tsx`, `useFitRows.ts`, `PagerRow` in `ui.tsx`)
+- **Phone (under 768 px):** pages scroll down, with no Previous or Next. Lists load more by themselves near the end, wide tables become one card per row, filter tabs swipe sideways, and an arrow goes back to the top. (`listApi` in `lib/api.ts`, `useTableCards.ts`)
+- **Accessibility Map:** one map with one panel. Companies open in place in the list with their students. Companies close together are grouped, the 5 km and 10 km rings are drawn around a saved home, and on a phone the panel is a sheet that is pulled up over the map. The same data and rights as before. (`AccessibilityMap.tsx`, `MapCanvas.tsx`)
+- Student names in the map's labels are now plain text (they were inserted as HTML before).
+- The administration pages (`/manage`) use the same pager.
+
 ## Foundation (design system)
 
 | File | Change |
@@ -804,3 +824,97 @@ Recommendation ranking is unchanged (similarity score, then distance; raw score 
 - Migration `2026_12_14_100000_create_rotation_tables` (additive): `rotation_stations`, `rotation_platoons`, `rotation_assignments`, `students.sex`, `student_enrollments.rotation_platoon_id`.
 - Real BSCRIM Batch 3 (approved): Hours and duty saved: Mon-Sat, 6 hours, 6:00 AM - 12:00 PM, Aug 10 - Dec 19, 2026, UM Training Aug 10 - Oct 24 (counts toward 540), class SINAGDANGAL (CL 26-01). Monday formation is not part of duty hours.
 - Test supervisor accounts (test data, `.test` e-mails that cannot receive mail): Brenda P. Anoñuevo (UM Tagum College), Ramon D. Villanueva (Tagum City Jail - Male Dormitory), Liza M. Robles (Tagum City Jail - Female Dormitory). The two dormitory names are made up for testing.
+
+## Semesters stay current until the next one begins; automatic openings (2026-12-27)
+
+| File | Change |
+|---|---|
+| `backend/app/Console/Commands/AdvanceTerms.php` | Replaces `internmatch:close-ended-terms`. A semester closes only when the next semester of its environment (real or test) has begun. The latest begun semester is reopened if an earlier run closed it, unless closed by hand (audit `academic_term.availability_updated`). Each change is written to the audit trail. |
+| `backend/routes/console.php` | Daily `internmatch:advance-terms` at 00:10; hourly `internmatch:sync-openings`. |
+| `backend/app/Services/AutoOpenings.php` | `carryForward()`: a semester that has begun and has no company slots receives the slots of the most recent earlier semester of the same environment (active companies only). Semesters with any slots are never changed. Audit `company_slots.carried_forward`. |
+| `backend/app/Console/Commands/SyncAutoOpenings.php` | Carries slots forward, then syncs automatic openings. |
+| `backend/tests/Feature/AdvanceTermsTest.php`, `AutoOpeningsTest.php`, `TermHistoryAndDeploymentRulesTest.php` | Cover the new rule and carry-forward. The end-date test was removed because it encoded the old rule. |
+
+Applied to live data on 2026-12-27: the real semester "First Semester" (ended 2026-12-18) and the test semester "First Semester" were reopened as current. Eleven of the 15 automatic openings in the real semester were brought up to date with their companies' current details; the sync had skipped them while the semester was closed. Records were not deleted.
+
+## Practicum Coordinator has administrator access (2026-12-27)
+
+The Practicum Coordinator now holds the administrator's permissions for system work. The coordinator sidebar is unchanged. The admin screens are reached from one "Administration" card at the bottom of the coordinator dashboard (`frontend/src/components/im/CoordinatorDashboard.tsx`), and the coordinator routes (`frontend/src/pages/coordinator.tsx`) render the existing admin pages. The Roles & permissions table (`frontend/src/pages/admin.tsx`) now lists the coordinator for accounts, academic records and system management, matching `backend/app/Enums/Role.php`.
+
+| Area | Change |
+|---|---|
+| `backend/app/Enums/Role.php` | Coordinator adds `ManageSystem`, `ManageAccounts`, `ManageAcademicRecords`. |
+| `backend/app/Http/Controllers/BackupStatusController.php`, `BackupRestoreController.php`, `ChatController.php` | Backup and chat-availability checks use `ManageSystem` instead of the Admin role. |
+| `backend/app/Http/Controllers/AccountController.php`, `AccountAccessController.php`, `backend/app/Policies/UserPolicy.php` | Only an administrator can create, promote to, or edit an administrator account. |
+
+Unchanged on purpose: coordinators still see only their assigned program's students for student imports and account activation, and the audit trail stays limited to their programs. Program-level records (requirements, monitoring rules, program features, rotation schedules, enrollments, program edits) stay limited to the coordinator's assigned programs; the administrator bypass in those checks is now administrator-only. Global admin screens (overview, system settings, academic terms, accounts, backup, chat availability) are open to coordinators.
+
+Tests: `backend/tests/Feature/CoordinatorAdministrationTest.php` (new); `BackupStatusTest`, `BackupRestoreTest`, `RecordArchiveTest` and `AdminReferenceWorkspaceTest` updated for the coordinator's new permissions. Full backend suite: 574 passed, 1 skipped.
+
+## Role testing against the manual and practice model retraining (2026-12-27)
+
+Batch 4 data was used in a separate copy of the system, as Practicum Coordinator, Student, Dean and Supervisor.
+
+| Area | Change |
+|---|---|
+| Coordinator settings | The recommendation learning page no longer crashes. |
+| Excel import | More column names recognised, large workbooks accepted, values that sheets agree on are filled in, activation e-mails sent in the background. |
+| Judgments | A judgment follows the student and opportunity, so it is not lost when the recommendations are updated; the newest one is shown and used. |
+| Skills | Compared by name, so a skill recorded twice is not shown as missing. |
+| Evaluations | Several supervisors submitting at once no longer causes an error. |
+| Reports | Long PDF reports work (up to 3,500 rows; CSV or Excel above that). |
+| Recommendations | When the AI service is off, the message says so and the saved list stays. |
+| Learning model | New input: skill overlap. Labels refused for agreement or slots are left out. Practice model retrained; real students still use similarity, then distance. Details: `ai-service/ml/README.md`. |
+| Phone layout | Sideways overflow fixed. |
+| Preview banner | The "Development preview" line was removed from every page. |
+| Skills | A skill recorded without a level counts as a skill the student has (imported students showed "Has 0 of 5 skills"). |
+| Recommendations | Real data shows how real students are ranked (skills, then distance) and no longer shows "Test mode". A list made after a student was placed says so. When every internship has ended, the student is told that. |
+| Names | Letters typed as web codes in a workbook (`&#241;`) are read as letters (ñ). |
+| Supervisors | Two coordinators adding a supervisor at the same moment no longer causes an error. |
+| Recommendations | Grouped by company: the skills it needs, its slots and agreement, then the batch of students who fit it best. Suitable, Not suitable and Unsure are buttons beside each student. Works for current and past semesters. |
+| Pending Approvals | A placed student shows the company and the real status (Pending, Approved, Active or Completed). The note no longer says to start an internship that already ended. |
+| Lists over several pages | Records saved in the same second keep one order, so none is repeated or left out between pages (Dean Approvals, monitoring, accounts, companies, imports, notifications). |
+| Test data | Batch 4 sample files (BSA 50, BSIT 60, BSCRIM 196 students; AY 2024-2025, 2nd Semester) are in Test data only. Turn on the Test data switch and choose History. |
+| AI Matching Model | New page under Insights (coordinators): active or not, judgments, precision, recall, F1-score and the curve of the model. Real data and Test data never mix. Data: `GET /api/v1/matching-model`. |
+| Weekly Accomplishment Report | Met without a file when every week worked has an approved weekly report (`WeeklyReports`). A file that was sent is still judged on its own. |
+| Pending Approvals | No longer hidden behind "Loading" while the student proposals part is still loading. |
+| Recommendations, Pending Approvals | After a judgment, the message says when a student already has a company and nothing needs approval. When every student is placed, Pending Approvals says so. |
+| Dean Approvals | Student names on an endorsement letter show once. A note typed by the coordinator still shows. |
+| Final Placement List | Says in one line where the list is and what to do next, and shows the list on the page. The table of versions appears only when more than one was sent. |
+| Recommendations | Check suggested answers: the system suggests Suitable or Not suitable for every student of a company; the coordinator changes any and confirms. Confirmed answers show ticked with the name and date. Nothing is saved before confirming. `POST /api/v1/recommendation-reviews/confirm`. |
+| Approvals (Dean), Dean Approvals (coordinator) | Final placement lists still waiting are listed at the top, with a link to the page where they are approved or returned. |
+| Agreements (MOA) and other pages that show the end date | In-campus training shows "No expiration", and "Not needed" for the document. |
+| AI Matching Model | In real data the model learns from the final placement lists of BSA and BSIT (`MATCHING_LABEL_SOURCE=final_list`; set `judgments` to learn from coordinators' answers). The page says so and shows results by program. Real and test models are installed side by side. Judgments can be set aside: kept, but not counted. |
+
+## 2026-12-28: Requirements of completed students
+
+- Requirements tracking marks students whose internship is completed.
+- A completed student in a semester without a requirement list is counted under Complete, not under "Student still has to submit".
+
+## 2026-12-28: Learning from coordinator judgments
+
+- `MATCHING_LABEL_SOURCE` is now `auto` by default: the real model learns from coordinator judgments once training can use 30 suitable and 30 not suitable ones, and from the final placement lists until then. `ml:retrain --if-new-judgments` runs daily at 01:30.
+- Recommendations: **Judge students one by one** replaces "Check suggested answers". The suggestion is shown only after the answer is saved, and the server accepts one answer at a time.
+- AI Matching Model shows how many judgments count so far.
+
+## 2026-12-28: Fixes from the Alpha retest
+
+- Skills: real students and coordinators are offered real skills only; test skills show only in Test data, and each name is listed once.
+- Phone: the similarity score tip and the semester line wrap, so no page is wider than the screen. On Recommendations the score is under the company name.
+
+## 2026-12-29: AI Matching Model page
+
+- One screen without scrolling on a computer, in plain words. A coordinator sees only their own program.
+- New main result: how often the student's real company is in the AI's first 3 suggestions, beside plain guessing. It is measured with each student left out of training and saved with the model (`top3`, `top3_guess`, `top3_students`).
+- Precision, recall and F1 are unchanged. The curve is the installed model's, drawn for the average match of the program; the AI service sends `inputs` for this, so nothing is trained again.
+- BSCRIM: the page says it is placed by station rotation and shows the numbers that explain it.
+
+## 2026-12-29: Judging by batch, and the BSCRIM model page
+
+- Recommendations: **Judge this batch** replaces "Judge students one by one". Five students at a time, no scrolling, one switch each, already set to the system's suggestion, then **Next** and, at the end, **Save**. Closing early asks whether to save the students already checked. The server accepts at most five at once, and each answer records whether the suggestion was kept or changed. AI Matching Model says how many were only kept, because the score then partly repeats the suggestion. Without needed skills, the suggestion uses the student's 3 best matches.
+- AI Matching Model, BSCRIM: shows how many students are assigned to each station, on one screen.
+
+- BSCRIM has its own AI model, apart from the BSA and BSIT one. It learns only from the BSCRIM coordinator's judgments, needs 30 suitable and 30 not suitable, is used only if it ranks better than skills match alone, and trains by itself at night (`ml:retrain --if-new-judgments`; by hand: `ml:retrain --rotation`). The weekly rotation still places the students.
+- AI Matching Model, BSCRIM: shows how many judgments it has so far, then the same graph and scores as other programs.
+- Recommendations: a list saved before the company's skills were recorded now compares with the skills recorded today. For BSCRIM the suggestion goes by skills only, because the rotation sends students to almost every station.
+- Recommendations: the "Ranked by" card is gone once the coordinator's programs have 30 suitable and 30 not suitable answers.

@@ -10,8 +10,10 @@ use App\Models\User;
 use App\Services\Audit;
 use App\Services\CohortAllocation;
 use App\Services\HostAccess;
+use App\Services\InCampusTraining;
 use App\Services\PlacementReadiness;
 use App\Services\RecommendationFreshness;
+use App\Services\RecommendationReview;
 use App\Services\StudentAccess;
 use App\Support\AcademicCalendar;
 use App\Support\SyntheticData;
@@ -25,7 +27,7 @@ class AllocationController extends Controller
         abort_unless($request->user()->role === Role::Coordinator, 403);
         $terms = ProgramTerm::whereIn('program_id', $request->user()->programs()->select('programs.id'))
             // Batches are per program + semester + academic year, for the open semesters only (closed ones are History).
-            ->whereHas('academicTerm', fn ($q) => $q->where('is_active', true)->when(SyntheticData::excluded($request), fn ($t) => $t->where('is_synthetic', false)))->with(['program', 'academicTerm'])->get();
+            ->whereHas('academicTerm', fn ($q) => $q->where('is_active', true)->where('is_synthetic', SyntheticData::testView($request)))->with(['program', 'academicTerm'])->get();
         $enrollments = AcademicCalendar::scope($request, SyntheticData::hide($request, StudentAccess::enrollments($request->user()), 'student_enrollments.is_synthetic'))->with(['student.user', 'programTerm.program'])->get();
         // Batches (latest 20) and manual placements are listed separately, so a manual placement never hides the batch.
         $manual = fn ($query) => $query->where('constraints_snapshot->source', 'manual');
@@ -43,13 +45,33 @@ class AllocationController extends Controller
         }
         $hosts = HostAccess::query($request->user())->pluck('id');
         $reasons = $readiness->reasonsForMany($enrollments);
+        // The company the coordinator last marked Suitable on the Recommendations page (the newest judgment of each
+        // student and company counts): Pending Approvals selects it for the student. Only ready students need it.
+        $readyIds = $enrollments->pluck('id')->filter(fn ($id) => $reasons[$id] === [])->values();
+        $suitable = $readyIds->isEmpty() ? collect() : DB::table('placement_judgments as j')->join('recommendations as r', 'r.id', '=', 'j.recommendation_id')
+            ->whereIn('j.id', RecommendationReview::latestJudgmentIds($readyIds)->pluck('id'))
+            ->where('j.judgment', 'suitable')->orderByDesc('j.id')->get(['r.opportunity_id', 'r.student_enrollment_id'])
+            ->groupBy('student_enrollment_id')->map(fn ($rows) => $rows->pluck('opportunity_id')->unique()->values()->all());
+
+        // The company and real status of students who already have a placement: the open one, else the latest
+        // (a rotation student has one per station).
+        $placedIds = $enrollments->pluck('id')->filter(fn ($id) => str_contains(implode(' ', $reasons[$id]), 'already has a current or completed placement'))->values();
+        $placements = $placedIds->isEmpty() ? collect() : DB::table('placements as pl')->join('host_establishments as h', 'h.id', '=', 'pl.host_establishment_id')
+            ->whereIn('pl.student_enrollment_id', $placedIds)->whereIn('pl.status', ['pending', 'approved', 'active', 'completed'])
+            ->orderByRaw("pl.status = 'completed'")->orderByDesc('pl.starts_on')->orderByDesc('pl.id')
+            ->get(['pl.student_enrollment_id', 'pl.status', 'h.name as host_name'])->groupBy('student_enrollment_id')
+            ->map(fn ($rows) => ['host_name' => $rows[0]->host_name, 'status' => $rows[0]->status, 'count' => $rows->count()]);
 
         return response()->json(['holidays' => config('internmatch.holidays'), 'cohorts' => $terms, 'students' => $enrollments->map(fn ($e) => ['id' => $e->id, 'is_synthetic' => (bool) $e->is_synthetic, 'year_level' => $e->year_level,
             // Hours already certified at earlier placements (a student finishing remaining hours).
-            'hours_done' => round(($readiness->lastMinutes[$e->id] ?? 0) / 60, 1), 'hours_required' => $e->programTerm->program->required_ojt_hours, 'name' => $e->student->user?->name ?? 'Archived student account', 'program_term_id' => $e->program_term_id, 'academic_eligibility_confirmed' => $e->academic_eligibility_confirmed === null ? null : (bool) $e->academic_eligibility_confirmed, 'reasons' => $reasons[$e->id]]), 'proposals' => $proposals,
-            'opportunities' => SyntheticData::hide($request, Opportunity::whereIn('host_establishment_id', $hosts))->where('status', 'published')->whereNull('archived_at')->with('hostEstablishment:id,name')->get(['id', 'title', 'host_establishment_id', 'academic_term_id'])
-                ->map(fn (Opportunity $o) => ['id' => $o->id, 'title' => $o->title, 'host_establishment_id' => $o->host_establishment_id, 'academic_term_id' => $o->academic_term_id, 'host_name' => $o->hostEstablishment?->name]),
-            'supervisors' => SyntheticData::hide($request, User::where('role', Role::Supervisor))->where('status', 'active')->whereHas('hostEstablishments', fn ($q) => $q->whereIn('host_establishments.id', $hosts))->with('hostEstablishments:id')->get(['id', 'name'])]);
+            'hours_done' => round(($readiness->lastMinutes[$e->id] ?? 0) / 60, 1), 'hours_required' => $e->programTerm->program->required_ojt_hours, 'name' => $e->student->user?->name ?? 'Archived student account', 'program_term_id' => $e->program_term_id, 'academic_eligibility_confirmed' => $e->academic_eligibility_confirmed === null ? null : (bool) $e->academic_eligibility_confirmed, 'reasons' => $reasons[$e->id], 'placement' => $placements->get($e->id), 'suitable_opportunity_id' => $suitable[$e->id][0] ?? null, 'suitable_opportunity_ids' => $suitable[$e->id] ?? [],
+            // The batch has an in-campus training (BSCRIM): the coordinator approves those days from the student's row.
+            'in_campus' => InCampusTraining::phase($e->programTerm) !== null, 'sex' => $e->student?->sex]), 'proposals' => $proposals,
+            'opportunities' => SyntheticData::hide($request, Opportunity::whereIn('host_establishment_id', $hosts))->where('status', 'published')->whereNull('archived_at')
+                // The in-campus training is required for everyone, so it is never a company to pick.
+                ->whereDoesntHave('hostEstablishment', fn ($h) => $h->where('in_campus', true))->with('hostEstablishment:id,name,accepts_sex')->get(['id', 'title', 'host_establishment_id', 'academic_term_id'])
+                ->map(fn (Opportunity $o) => ['id' => $o->id, 'title' => $o->title, 'host_establishment_id' => $o->host_establishment_id, 'academic_term_id' => $o->academic_term_id, 'host_name' => $o->hostEstablishment?->name, 'accepts_sex' => $o->hostEstablishment?->accepts_sex]),
+            'supervisors' => SyntheticData::shared($request, User::where('role', Role::Supervisor))->where('status', 'active')->whereHas('hostEstablishments', fn ($q) => $q->whereIn('host_establishments.id', $hosts))->with('hostEstablishments:id')->get(['id', 'name'])]);
     }
 
     /**

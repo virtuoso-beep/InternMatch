@@ -47,7 +47,7 @@ final class TermTransfer
 
     /**
      * The terms a student of $from can be moved to: current or upcoming (open, not archived, not ended), plus the
-     * ended term allowed for $from by config. Test terms only for test students.
+     * ended term allowed for $from by config. Test students move only between test terms, real students only between real terms.
      *
      * @return Collection<int, AcademicTerm>
      */
@@ -59,7 +59,7 @@ final class TermTransfer
         return AcademicTerm::query()->whereNull('archived_at')->whereKeyNot($from->id)
             ->where(fn ($q) => $q->where(fn ($open) => $open->where('is_active', true)->where(fn ($e) => $e->whereNull('ends_on')->orWhere('ends_on', '>=', $today)))
                 ->when($exception, fn ($q) => $q->orWhere('code', $exception)))
-            ->when(! $synthetic, fn ($q) => $q->where('is_synthetic', false))
+            ->where('is_synthetic', $synthetic)
             ->orderBy('starts_on')->get();
     }
 

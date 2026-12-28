@@ -19,11 +19,13 @@ import { Pill, ViewModal, studentName, type Tone } from "./ui";
 type Requirement = {
   name: string;
   required: boolean;
-  status: "approved" | "review" | "returned" | "missing";
+  status: "approved" | "review" | "returned" | "missing" | "waiting_dean";
 };
 type History = {
   student: {
     student_number: string;
+    /** As on the school record, recorded by the student in their Profile. */
+    sex?: string | null;
     skills?: string[];
     user: {
       name: string;
@@ -85,6 +87,7 @@ type History = {
 const REQ: Record<Requirement["status"], { label: string; tone: Tone }> = {
   approved: { label: "Approved", tone: "success" },
   review: { label: "Waiting for review", tone: "info" },
+  waiting_dean: { label: "Waiting for the Dean", tone: "info" },
   returned: { label: "Returned to student", tone: "warn" },
   missing: { label: "Not submitted", tone: "muted" },
 };
@@ -162,6 +165,13 @@ export function StudentHistory({
           <section className="grid gap-3 rounded-lg border border-border p-3 sm:grid-cols-2">
             <Line icon={Mail} label="E-mail">
               {data.student.user.email || "Not provided"}
+            </Line>
+            <Line icon={UserRound} label="Gender">
+              {data.student.sex === "male"
+                ? "Male"
+                : data.student.sex === "female"
+                  ? "Female"
+                  : "Not confirmed yet"}
             </Line>
             <Line icon={Phone} label="Contact number">
               {displayPhone(profile?.contact_number) || "Not provided"}

@@ -6,6 +6,7 @@ use App\Models\AcademicTerm;
 use App\Services\StudentAccess;
 use App\Services\TermTransfer;
 use App\Support\AcademicCalendar;
+use App\Support\SyntheticData;
 use Illuminate\Http\Request;
 
 /** Student profiles → History: Move to next term, and Not continuing (coordinators and admins only). */
@@ -25,7 +26,7 @@ class EnrollmentTermController extends Controller
             $ids = TermTransfer::targets($first->programTerm->academicTerm, (bool) $first->is_synthetic)->pluck('id');
             $common = $common === null ? $ids : $common->intersect($ids);
         }
-        $current = AcademicCalendar::current(AcademicTerm::query()->whereNull('archived_at')->where('is_synthetic', false)->get());
+        $current = AcademicCalendar::current(AcademicTerm::query()->whereNull('archived_at')->where('is_synthetic', SyntheticData::testView($request))->get());
 
         return response()->json(['data' => AcademicTerm::query()->whereKey($common?->values() ?? [])->orderBy('starts_on')->get()->map(fn (AcademicTerm $term) => [
             'id' => $term->id,

@@ -40,6 +40,7 @@ class LoginRequest extends FormRequest
             }],
             'password' => ['required', 'string', 'max:4096'],
             'remember' => ['sometimes', 'boolean'],
+            'include_synthetic' => ['sometimes', 'boolean'],
         ];
     }
 
@@ -60,9 +61,12 @@ class LoginRequest extends FormRequest
         }
 
         $identifier = trim((string) $this->input('email'));
-        $credentials = ['password' => $this->input('password')];
+        // Test data and real data are separate worlds: the sign-in page's "Test data" switch says which account is
+        // meant when a test account and a real account share an e-mail or Student ID. Off: real accounts only.
+        $test = $this->boolean('include_synthetic');
+        $credentials = ['password' => $this->input('password'), 'is_synthetic' => $test];
         if (preg_match('/^[0-9]{6}$/', $identifier)) {
-            $credentials['id'] = Student::where('student_number', $identifier)->value('user_id') ?? 0;
+            $credentials['id'] = Student::where('student_number', $identifier)->where('is_synthetic', $test)->value('user_id') ?? 0;
             $credentials['role'] = 'student';
         } else {
             $credentials['email'] = $identifier;

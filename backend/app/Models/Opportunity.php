@@ -11,9 +11,11 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-#[Fillable(['host_establishment_id', 'academic_term_id', 'title', 'description', 'tasks', 'qualifications', 'min_year_level', 'requires_cleared_requirements', 'capacity', 'status', 'starts_on', 'ends_on'])]
+#[Fillable(['host_establishment_id', 'academic_term_id', 'title', 'description', 'tasks', 'qualifications', 'min_year_level', 'requires_cleared_requirements', 'capacity', 'status', 'starts_on', 'ends_on', 'work_days', 'daily_start', 'daily_end'])]
 class Opportunity extends Model
 {
+    public const WORK_DAYS = ['mon' => 'Monday', 'tue' => 'Tuesday', 'wed' => 'Wednesday', 'thu' => 'Thursday', 'fri' => 'Friday', 'sat' => 'Saturday', 'sun' => 'Sunday'];
+
     /** @return HasMany<OpportunityInterest, $this> */
     public function interests(): HasMany
     {
@@ -32,6 +34,7 @@ class Opportunity extends Model
             'status' => OpportunityStatus::class,
             'starts_on' => 'immutable_date',
             'ends_on' => 'immutable_date',
+            'work_days' => 'array',
             'archived_at' => 'immutable_datetime',
         ];
     }

@@ -48,11 +48,14 @@ class DeanApprovalController extends Controller
     {
         $programs = $this->programs($request->user());
         $data = $request->validate(['status' => ['nullable', 'in:pending,approved,returned,all']]);
-        $base = fn () => SyntheticData::hide($request, DB::table('dean_approvals')->whereIn('dean_approvals.program_id', $programs), 'dean_approvals.is_synthetic');
+        // Requests about students and semesters stay in their environment; real MOA requests (shared records) show in both.
+        $test = SyntheticData::testView($request);
+        $base = fn () => DB::table('dean_approvals')->whereIn('dean_approvals.program_id', $programs)
+            ->where(fn ($q) => $q->where('dean_approvals.is_synthetic', $test)->orWhere(fn ($m) => $m->where('dean_approvals.type', 'moa')->where('dean_approvals.is_synthetic', false)));
         $page = $base()->when(($data['status'] ?? 'pending') !== 'all', fn ($q) => $q->where('dean_approvals.status', $data['status'] ?? 'pending'))
             ->leftJoin('users as r', 'r.id', '=', 'dean_approvals.requested_by')->leftJoin('users as d', 'd.id', '=', 'dean_approvals.decided_by')
             ->leftJoin('programs', 'programs.id', '=', 'dean_approvals.program_id')
-            ->orderByRaw("dean_approvals.status = 'pending' desc")->orderByDesc('dean_approvals.created_at')
+            ->orderByRaw("dean_approvals.status = 'pending' desc")->orderByDesc('dean_approvals.created_at')->orderByDesc('dean_approvals.id') // records saved in the same second keep one order on every page
             ->select(['dean_approvals.*', 'r.name as requested_by_name', 'd.name as decided_by_name', 'programs.code as program'])
             ->paginate(10);
         $page->through(fn ($row) => [...(array) $row, 'placement_ids' => null,
@@ -101,7 +104,7 @@ class DeanApprovalController extends Controller
     {
         abort_unless($request->user()->role === Role::Coordinator, 403);
         $programs = $this->programs($request->user());
-        $moas = SyntheticData::hide($request, Moa::query(), 'moas.is_synthetic')->whereNull('archived_at')
+        $moas = SyntheticData::shared($request, Moa::query(), 'moas.is_synthetic')->whereNull('archived_at')
             ->whereIn('status', ['draft', 'pending_signature'])->whereNotNull('document_id')
             ->whereHas('programs', fn ($q) => $q->whereIn('programs.id', $programs))
             ->whereNotIn('id', DB::table('dean_approvals')->where('status', 'pending')->whereNotNull('moa_id')->select('moa_id'))
@@ -109,7 +112,7 @@ class DeanApprovalController extends Controller
             ->map(fn ($m) => ['id' => $m->id, 'label' => $m->reference_number.' · '.$m->hostEstablishment?->name]);
         $terms = DB::table('placements')->where('placements.status', 'approved')
             ->join('student_enrollments as e', 'e.id', '=', 'placements.student_enrollment_id')->join('program_terms as pt', 'pt.id', '=', 'e.program_term_id')
-            ->whereIn('pt.program_id', $programs)->when(SyntheticData::excluded($request), fn ($q) => $q->where('e.is_synthetic', false))
+            ->whereIn('pt.program_id', $programs)->where('e.is_synthetic', SyntheticData::testView($request))
             ->selectRaw('pt.program_id, pt.academic_term_id, count(*) as n')->groupBy('pt.program_id', 'pt.academic_term_id')->get()
             ->map(function ($r) {
                 $term = AcademicTerm::find($r->academic_term_id);
@@ -157,7 +160,7 @@ class DeanApprovalController extends Controller
             $placements = DB::table('placements')->where('placements.status', 'approved')
                 ->join('student_enrollments as e', 'e.id', '=', 'placements.student_enrollment_id')->join('program_terms as pt', 'pt.id', '=', 'e.program_term_id')
                 ->where('pt.program_id', $data['program_id'])->where('pt.academic_term_id', $data['academic_term_id'])
-                ->when(SyntheticData::excluded($request), fn ($q) => $q->where('e.is_synthetic', false))
+                ->where('e.is_synthetic', SyntheticData::testView($request))
                 ->whereNotIn('placements.id', $listed)->pluck('placements.id')->all();
             abort_if($placements === [], 422, 'There is no new approved placement in that semester to send.');
             $term = AcademicTerm::findOrFail($data['academic_term_id']);

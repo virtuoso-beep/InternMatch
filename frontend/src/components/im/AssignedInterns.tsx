@@ -41,9 +41,9 @@ type Page = {
 const SECTIONS = [
   {
     key: "Time logs",
-    label: "Hours",
+    label: "Attendance",
     icon: Clock,
-    hint: "Check and certify the time your intern logged.",
+    hint: "Check your intern's time in and time out, then approve or reject.",
   },
   {
     key: "Weekly journals",

@@ -64,12 +64,19 @@ type Checklist = {
     id: number;
     is_required: boolean;
     due_at: string | null;
-    requirement_type: { name: string; kind: string; coordinator_provided?: boolean };
+    requirement_type: {
+      code?: string;
+      name: string;
+      kind: string;
+      coordinator_provided?: boolean;
+    };
   }[];
   submissions: { program_term_requirement_id: number; revision: number; status: string }[];
   attendances: { program_term_requirement_id: number; confirmed_at: string | null }[];
   // The endorsement letter comes from the coordinator; it counts once an approved letter covers the student.
   endorsement: { id: number; received_on: string | null } | null;
+  // Finished internship with every weekly report approved: that requirement is met without a file.
+  weekly_reports_done_on?: string | null;
 };
 type Monitoring = {
   progress: {
@@ -236,7 +243,11 @@ function EnrollmentDashboard({ enrollment }: { enrollment: Enrollment }) {
               : attendance
                 ? "awaiting confirmation"
                 : "not attended"
-            : (submission?.status ?? "not submitted");
+            : (submission?.status ??
+              (requirement.requirement_type.code === "dae-req-003" &&
+              checklist.weekly_reports_done_on
+                ? "approved"
+                : "not submitted"));
         const done = ["approved", "confirmed"].includes(status);
         const waiting = ["submitted", "under_review", "awaiting confirmation"].includes(status);
         return { ...requirement, status, done, waiting };

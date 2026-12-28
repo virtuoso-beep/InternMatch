@@ -18,7 +18,7 @@ use Illuminate\Support\Str;
  */
 class SetLocalPassword extends Command
 {
-    protected $signature = 'internmatch:set-local-password {email? : Account email address} {--all-synthetic : Every synthetic account except kept and pending ones} {--generate : Generate a random password and print it once}';
+    protected $signature = 'internmatch:set-local-password {email? : Account email address} {--all-synthetic : Every synthetic account except kept and pending ones} {--generate : Generate a random password and print it once} {--test : The test account with this email (test and real accounts are separate)}';
 
     protected $description = 'Set a password for one account (local/testing environments only)';
 
@@ -44,7 +44,7 @@ class SetLocalPassword extends Command
                 return self::FAILURE;
             }
         } else {
-            $user = User::where('email', (string) $this->argument('email'))->first();
+            $user = User::where('email', (string) $this->argument('email'))->where('is_synthetic', (bool) $this->option('test'))->first();
             if (! $user) {
                 $this->error('No account uses that email address.');
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, mutate } from "@/lib/api";
-import { RANKING_LINE, TEST_MODE_LINE } from "@/lib/wording";
+import { rankingLine, TEST_MODE_LINE, type LabelSource } from "@/lib/wording";
 import { Button, Card, CardTitle, ConfirmDialog, Pill, formatDateTime } from "./ui";
 
 type Counts = { suitable: number; not_suitable: number; uncertain: number };
@@ -18,13 +18,18 @@ type Run = {
   started_at: string;
   result: "updated" | "not_enough_data" | "not_reliable" | "failed";
   used_test_data: boolean;
+  label_source?: LabelSource;
+  program_group?: "main" | "rotation";
   suitable: number;
   not_suitable: number;
   reason?: string | null;
   metrics?: { model: Evaluation; similarity_only: Evaluation } | null;
 };
 type Status = {
-  ranking: { mode: "similarity" | "learned"; test_mode: boolean };
+  role: "admin" | "coordinator";
+  ranking: { mode: "similarity" | "learned"; test_mode: boolean; label_source?: LabelSource };
+  /** What a real update learns from now, and how many of each it has. */
+  training: { source: LabelSource; suitable: number; not_suitable: number };
   counts: { overall: Counts; by_program: Record<string, Counts>; required: number };
   test_mode_available: boolean;
   last_run: Run | null;
@@ -45,7 +50,7 @@ type Status = {
 
 const RESULT: Record<Run["result"], string> = {
   updated: "Updated",
-  not_enough_data: "Not enough judgments",
+  not_enough_data: "Not enough data",
   not_reliable: "Not reliable enough",
   failed: "Could not run",
 };
@@ -57,18 +62,24 @@ const fixed = (value: number | undefined) => (typeof value === "number" ? value.
  * shown only right after the administrator runs one.
  */
 function message(status: Status, run: Run | null): string {
-  const { overall, required } = status.counts;
-  const enough = overall.suitable >= required && overall.not_suitable >= required;
+  const { required } = status.counts;
+  const { training } = status;
+  const finalList = training.source === "final_list";
+  const enough = training.suitable >= required && training.not_suitable >= required;
   if (!enough && !run?.used_test_data)
-    return "Recommendations use skills match and distance for now. They'll also learn from coordinator judgments once there are enough.";
+    return (
+      "Recommendations use skills match and distance for now. They'll also learn from " +
+      (finalList ? "past placements" : "coordinator judgments") +
+      " once there are enough."
+    );
   if (run?.result === "updated") return "Recommendations updated.";
   if (run?.result === "not_reliable")
     return "Recommendations weren't updated. The test showed they wouldn't be reliable enough yet. The current recommendations stay as they are.";
   if (run?.result === "failed")
     return "Recommendations weren't updated because the update couldn't run. The current recommendations stay as they are. Try again later.";
   if (run?.result === "not_enough_data")
-    return "Recommendations weren't updated. There aren't enough judgments yet. The current recommendations stay as they are.";
-  return "There are enough coordinator judgments to update recommendations.";
+    return "Recommendations weren't updated. There isn't enough data yet. The current recommendations stay as they are.";
+  return `There are enough ${finalList ? "past placements" : "coordinator judgments"} to update recommendations.`;
 }
 
 /**
@@ -106,7 +117,12 @@ export function RecommendationLearning() {
       </Card>
     );
 
+  // Coordinators see their own counts on the Recommendations page; only an administrator updates the model.
+  if (status.role === "coordinator") return null;
+
   const { overall, required } = status.counts;
+  const { training } = status;
+  const finalList = training.source === "final_list";
   const run = justRan ?? status.history.find((item) => !item.used_test_data) ?? null;
   const lastRun = justRan ?? status.last_run;
   const model = status.technical.model?.metrics;
@@ -116,7 +132,9 @@ export function RecommendationLearning() {
         right={
           <Pill tone={status.ranking.mode === "learned" ? "success" : "muted"}>
             {status.ranking.mode === "learned"
-              ? "Learning from judgments"
+              ? status.ranking.label_source === "final_list"
+                ? "Learning from past placements"
+                : "Learning from judgments"
               : "Skills match and distance"}
           </Pill>
         }
@@ -126,11 +144,13 @@ export function RecommendationLearning() {
       <div className="space-y-3 text-sm">
         <p role="status">{message(status, run)}</p>
         <p className="font-medium tabular-nums">
-          Suitable: {overall.suitable} of {required} · Not suitable: {overall.not_suitable} of{" "}
-          {required}
+          {finalList ? "Placed" : "Suitable"}: {training.suitable} ·{" "}
+          {finalList ? "Not placed" : "Not suitable"}: {training.not_suitable} (at least {required}{" "}
+          of each needed)
         </p>
         <p className="text-muted-foreground">
-          {RANKING_LINE[status.ranking.mode]}.{status.ranking.test_mode ? ` ${TEST_MODE_LINE}` : ""}
+          {rankingLine(status.ranking.mode, status.ranking.label_source)}.
+          {status.ranking.test_mode ? ` ${TEST_MODE_LINE}` : ""}
         </p>
         <div className="flex flex-wrap items-center gap-4">
           <Button
@@ -158,7 +178,7 @@ export function RecommendationLearning() {
       <ConfirmDialog
         open={open}
         title="Update recommendations?"
-        description="This checks the coordinator judgments collected so far and updates how recommendations are ordered, but only if the result is reliable enough. Existing recommendations are not changed."
+        description={`This checks the ${practice ? "practice data" : finalList ? "final placement lists" : "coordinator judgments"} collected so far and updates how recommendations are ordered, but only if the result is reliable enough. Existing recommendations are not changed.`}
         confirmLabel="Update"
         tone="primary"
         busy={busy}
@@ -194,7 +214,7 @@ export function RecommendationLearning() {
                     Date
                   </th>
                   <th scope="col" className="py-2 pr-4">
-                    Judgments used
+                    Matches used
                   </th>
                   <th scope="col" className="py-2">
                     Result
@@ -207,7 +227,12 @@ export function RecommendationLearning() {
                     <td className="py-2 pr-4">{formatDateTime(item.started_at)}</td>
                     <td className="py-2 pr-4 tabular-nums">
                       {item.suitable + item.not_suitable}
-                      {item.used_test_data ? " (practice data)" : ""}
+                      {item.used_test_data
+                        ? " (practice data)"
+                        : item.label_source === "final_list"
+                          ? " (final list)"
+                          : " (judgments)"}
+                      {item.program_group === "rotation" && " · BSCRIM"}
                     </td>
                     <td className="py-2">{RESULT[item.result]}</td>
                   </tr>
@@ -232,9 +257,11 @@ export function RecommendationLearning() {
             )}
             <dt className="text-muted-foreground">Rule</dt>
             <dd>
-              Train only with at least {required} suitable and {required} not-suitable judgments;
-              evaluate with leave-one-student-out cross-validation; install only if F1 is better
-              than similarity alone and every program has both labels.
+              Learn from {finalList ? "the final placement lists" : "coordinator judgments"}, with
+              at least {required}{" "}
+              {finalList ? "placed and not-placed" : "suitable and not-suitable"} matches; evaluate
+              with leave-one-student-out cross-validation; install only if F1 is better than
+              similarity alone and every program has both labels.
             </dd>
             <dt className="text-muted-foreground">Uncertain judgments (excluded)</dt>
             <dd className="tabular-nums">{overall.uncertain}</dd>
@@ -308,11 +335,11 @@ export function RecommendationLearning() {
                 </table>
                 <p className="mt-1 text-xs text-muted-foreground">
                   Averaged over {status.technical.fallback.students} students with both a suitable
-                  and a not-suitable judgment.
+                  and a not-suitable label.
                 </p>
               </div>
             ) : (
-              <p className="text-muted-foreground">Not enough judgments yet</p>
+              <p className="text-muted-foreground">Not enough data yet</p>
             )}
           </div>
         </div>

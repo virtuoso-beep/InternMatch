@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Enums\Role;
+use App\Enums\Permission;
 use App\Models\ChatMessage;
 use App\Models\Conversation;
 use App\Models\Document;
@@ -43,7 +43,7 @@ class ChatController extends Controller
 
     public function updateSettings(Request $request)
     {
-        abort_unless($request->user()->role === Role::Admin, 403);
+        abort_unless($request->user()->hasPermission(Permission::ManageSystem), 403);
         $data = $request->validate(['enabled' => ['required', 'boolean']]);
         DB::transaction(function () use ($data, $request) {
             $before = DB::table('chat_settings')->where('id', 1)->lockForUpdate()->first();
@@ -69,6 +69,9 @@ class ChatController extends Controller
                 ->orWhereHas('enrollment.student.user', fn ($u) => $u->where('name', 'like', "%{$search}%"))))
             ->when(SyntheticData::excluded($request), fn ($q) => $q->where('conversations.is_synthetic', false)
                 ->where(fn ($w) => $w->whereNull('conversations.student_enrollment_id')->orWhereHas('enrollment', fn ($e) => $e->where('student_enrollments.is_synthetic', false))))
+            // In Test data, chats about students are only those of test students.
+            ->when(SyntheticData::testView($request), fn ($q) => $q->where(fn ($w) => $w->whereNull('conversations.student_enrollment_id')
+                ->orWhereHas('enrollment', fn ($e) => $e->where('student_enrollments.is_synthetic', true))))
             ->when(($data['show'] ?? 'all') === 'groups', fn ($q) => $q->where('conversations.type', 'group'))
             ->when(($data['show'] ?? 'all') === 'direct', fn ($q) => $q->where('conversations.type', 'direct'))
             ->when(($data['show'] ?? 'all') === 'internship', fn ($q) => $q->where('conversations.type', 'internship'))
@@ -193,11 +196,22 @@ class ChatController extends Controller
         return $this->show($request, $conversation);
     }
 
+    /**
+     * One bell notification per conversation, not one per message: while the person has an unread notification
+     * for this chat it is updated (newest sender, moved to the top) instead of adding another.
+     */
     private function notifyOthers(Conversation $conversation, User $sender): void
     {
         foreach (ChatAccess::participants($conversation) as $recipient) {
-            if ($recipient->id !== $sender->id && ChatAccess::scope(Conversation::withoutGlobalScope('participant')->whereKey($conversation->id), $recipient)->exists()) {
-                $recipient->notify(new ChatMessageNotification($conversation->id));
+            if ($recipient->id === $sender->id || ! ChatAccess::scope(Conversation::withoutGlobalScope('participant')->whereKey($conversation->id), $recipient)->exists()) {
+                continue;
+            }
+            $notification = new ChatMessageNotification($conversation->id, $sender->name, (bool) $conversation->is_synthetic);
+            $unread = $recipient->unreadNotifications()->where('data->type', 'chat.message')->where('data->conversation_id', $conversation->id)->first();
+            if ($unread) {
+                $unread->forceFill(['data' => $notification->toDatabase($recipient), 'created_at' => now()])->save();
+            } else {
+                $recipient->notify($notification);
             }
         }
     }
@@ -209,6 +223,8 @@ class ChatController extends Controller
         $data = $request->validate(['last_message_id' => ['required', 'integer', 'min:1']]);
         abort_unless($conversation->messages()->whereKey($data['last_message_id'])->exists(), 422);
         DB::statement('INSERT INTO conversation_reads (conversation_id, user_id, last_message_id) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE last_message_id = GREATEST(last_message_id, VALUES(last_message_id))', [$conversation->id, $request->user()->id, $data['last_message_id']]);
+        // Reading the chat also clears its bell notification.
+        $request->user()->unreadNotifications()->where('data->type', 'chat.message')->where('data->conversation_id', $conversation->id)->update(['read_at' => now()]);
 
         return response()->noContent();
     }

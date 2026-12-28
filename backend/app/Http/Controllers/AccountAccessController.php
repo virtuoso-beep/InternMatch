@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\Role;
 use App\Http\Requests\UpdateAccountAccessRequest;
 use App\Http\Resources\AuthenticatedUserResource;
 use App\Models\Program;
@@ -18,6 +19,8 @@ class AccountAccessController extends Controller
     public function __invoke(UpdateAccountAccessRequest $request, User $user): AuthenticatedUserResource
     {
         $attributes = $request->validated();
+        // Only an administrator can grant or change the administrator role.
+        abort_if(($attributes['role'] ?? null) === 'admin' && $request->user()->role !== Role::Admin, 403);
 
         $user = DB::transaction(function () use ($request, $user, $attributes) {
             $record = User::query()->lockForUpdate()->findOrFail($user->id);
