@@ -23,7 +23,7 @@ export type ThisWeek = { phase: string; station: string | null; platoon?: string
 
 const TONES = { on_track: "success", at_risk: "warn", completed: "info" } as const;
 
-/** On Track (green), At Risk (amber), Completed (blue). Always with text, never colour alone. */
+/** On Track, At Risk, Completed. Always with text, never colour alone. */
 export function PlanBadge({ plan }: { plan: HoursPlan | null | undefined }) {
   if (!plan?.status || !plan.status_label) return null;
   return <Pill tone={TONES[plan.status]}>{plan.status_label}</Pill>;

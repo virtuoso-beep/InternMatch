@@ -571,7 +571,7 @@ export function ProgressRing({
   label,
   sublabel,
   size = 148,
-  color = "var(--success)",
+  color = "var(--chart-1)",
 }: {
   percent: number | null;
   label: string;

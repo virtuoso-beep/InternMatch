@@ -86,7 +86,7 @@ type History = {
 
 const REQ: Record<Requirement["status"], { label: string; tone: Tone }> = {
   approved: { label: "Approved", tone: "success" },
-  review: { label: "Waiting for review", tone: "info" },
+  review: { label: "Waiting for review", tone: "warn" },
   waiting_dean: { label: "Waiting for the Dean", tone: "info" },
   returned: { label: "Returned to student", tone: "warn" },
   missing: { label: "Not submitted", tone: "muted" },

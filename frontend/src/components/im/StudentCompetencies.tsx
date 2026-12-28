@@ -72,7 +72,7 @@ function LevelPicker({
           className={cx(
             "rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors disabled:opacity-60 sm:px-3",
             current === level.value
-              ? "bg-brand text-brand-foreground shadow-xs"
+              ? "bg-brand-solid text-brand-solid-foreground shadow-xs"
               : "text-muted-foreground hover:bg-background hover:text-foreground",
           )}
         >

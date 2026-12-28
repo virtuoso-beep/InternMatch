@@ -255,7 +255,7 @@ export function FormationCard() {
                       role="radio"
                       aria-checked={d.status === key}
                       onClick={() => set({ status: key })}
-                      className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${d.status === key ? "bg-brand text-brand-foreground" : "hover:bg-muted"}`}
+                      className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${d.status === key ? "bg-brand-solid text-brand-solid-foreground" : "hover:bg-muted"}`}
                     >
                       {name}
                     </button>

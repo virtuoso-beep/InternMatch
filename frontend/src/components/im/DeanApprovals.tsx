@@ -133,10 +133,10 @@ function FilePicker({
 
 type Page = { data: Row[]; last_page: number; total: number; counts: { [status: string]: number } };
 
-const STATE: { [K in Row["status"]]: { label: string; tone: "info" | "success" | "warn" } } = {
-  pending: { label: "Waiting for the Dean", tone: "info" },
+const STATE: { [K in Row["status"]]: { label: string; tone: "warn" | "success" | "danger" } } = {
+  pending: { label: "Waiting for the Dean", tone: "warn" },
   approved: { label: "Approved", tone: "success" },
-  returned: { label: "Returned", tone: "warn" },
+  returned: { label: "Returned", tone: "danger" },
 };
 /** Times come from the server in UTC; a plain date has no time and is read as it is. */
 const utc = (value: string) => new Date(`${value.replace(" ", "T").slice(0, 19)}Z`);
@@ -159,9 +159,9 @@ const TYPE_ICON: { [key: string]: typeof FileText } = {
   placement_list: ListChecks,
 };
 const EDGE: { [K in Row["status"]]: string } = {
-  pending: "before:bg-sky-500",
-  approved: "before:bg-emerald-500",
-  returned: "before:bg-amber-500",
+  pending: "before:bg-warn",
+  approved: "before:bg-chart-5",
+  returned: "before:bg-brand",
 };
 /** Whole days since a request was sent. */
 const waited = (value: string) =>
@@ -349,10 +349,10 @@ export function DeanApprovals() {
               "pending",
               dean ? "Needs my approval" : "Waiting for the Dean",
               Hourglass,
-              "text-sky-600",
+              "text-warn",
             ],
-            ["approved", "Approved", CheckCircle2, "text-emerald-600"],
-            ["returned", "Returned with a note", Undo2, "text-amber-600"],
+            ["approved", "Approved", CheckCircle2, "text-success"],
+            ["returned", "Returned with a note", Undo2, "text-brand"],
           ] as const
         ).map(([key, label, Icon, color]) => (
           <button
@@ -432,7 +432,7 @@ export function DeanApprovals() {
                     <div className="flex flex-wrap items-center gap-2">
                       {r.status === "pending" && (
                         <span
-                          className={`rounded-full px-2 py-0.5 text-xs font-medium ${days > 3 ? "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200" : "bg-muted text-muted-foreground"}`}
+                          className={`rounded-full px-2 py-0.5 text-xs font-medium ${days > 3 ? "bg-warn-soft text-warn" : "bg-muted text-muted-foreground"}`}
                         >
                           {days === 0
                             ? "Sent today"
@@ -464,7 +464,7 @@ export function DeanApprovals() {
                       href={`/api/v1/dean-approvals/${r.id}/slip`}
                       target="_blank"
                       rel="noreferrer"
-                      className="ml-2 inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-200"
+                      className="ml-2 inline-flex items-center gap-1.5 rounded-lg bg-success-soft px-2.5 py-1 text-xs font-medium text-success hover:opacity-80"
                     >
                       <FileText size={14} aria-hidden="true" />
                       Approval slip (PDF)
@@ -491,13 +491,13 @@ export function DeanApprovals() {
                   )}
                   <ol className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                     <li className="inline-flex items-center gap-1.5">
-                      <span className="size-2 rounded-full bg-sky-500" aria-hidden="true" />
+                      <span className="size-2 rounded-full bg-info" aria-hidden="true" />
                       Sent by {r.requested_by_name ?? "the system"} · {day(r.created_at)}
                     </li>
                     <li aria-hidden="true" className="h-px w-6 bg-border" />
                     <li className="inline-flex items-center gap-1.5">
                       <span
-                        className={`size-2 rounded-full ${r.status === "approved" ? "bg-emerald-500" : r.status === "returned" ? "bg-amber-500" : "bg-muted-foreground/40"}`}
+                        className={`size-2 rounded-full ${r.status === "approved" ? "bg-success" : r.status === "returned" ? "bg-brand" : "bg-muted-foreground/40"}`}
                         aria-hidden="true"
                       />
                       {r.decided_at

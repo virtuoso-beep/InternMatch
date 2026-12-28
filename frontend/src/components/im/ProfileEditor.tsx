@@ -301,7 +301,7 @@ export function ProfileEditor({ role }: { role: RoleKey }) {
           <span
             role="status"
             className={`rounded-lg px-4 py-2 text-sm font-semibold ${
-              dirty ? "bg-warn-soft text-warn" : "bg-brand px-5 text-brand-foreground"
+              dirty ? "bg-warn-soft text-warn" : "bg-brand-solid px-5 text-brand-solid-foreground"
             }`}
           >
             {saving ? "Saving…" : dirty ? "Unsaved changes" : "Saved"}
@@ -464,7 +464,7 @@ export function ProfileEditor({ role }: { role: RoleKey }) {
                 <button
                   type="submit"
                   disabled={!dirty || saving || locating || photoBusy}
-                  className="rounded-lg bg-brand px-5 py-2.5 text-sm font-semibold text-brand-foreground shadow-sm transition-opacity disabled:opacity-50"
+                  className="rounded-lg bg-brand-solid px-5 py-2.5 text-sm font-semibold text-brand-solid-foreground shadow-sm transition-opacity disabled:opacity-50"
                 >
                   {saving ? "Saving…" : "Save changes"}
                 </button>
@@ -524,7 +524,7 @@ export function ProfileEditor({ role }: { role: RoleKey }) {
                   className="h-20 w-20 rounded-full object-cover ring-4 ring-brand/10"
                 />
               ) : (
-                <span className="flex h-20 w-20 items-center justify-center rounded-full bg-brand text-xl font-bold text-brand-foreground ring-4 ring-brand/10">
+                <span className="flex h-20 w-20 items-center justify-center rounded-full bg-brand-solid text-xl font-bold text-brand-solid-foreground ring-4 ring-brand/10">
                   {initials(profile.name)}
                 </span>
               )}
@@ -620,7 +620,7 @@ export function ProfileEditor({ role }: { role: RoleKey }) {
                   className="h-11 w-11 rounded-full object-cover"
                 />
               ) : (
-                <span className="flex h-11 w-11 items-center justify-center rounded-full bg-brand text-sm font-bold text-brand-foreground">
+                <span className="flex h-11 w-11 items-center justify-center rounded-full bg-brand-solid text-sm font-bold text-brand-solid-foreground">
                   {initials(profile.name)}
                 </span>
               )}
@@ -760,7 +760,7 @@ function LocationPreferences({
                 className={
                   "rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors " +
                   (on
-                    ? "bg-brand text-brand-foreground shadow-xs"
+                    ? "bg-brand-solid text-brand-solid-foreground shadow-xs"
                     : "text-muted-foreground hover:bg-background hover:text-foreground")
                 }
               >

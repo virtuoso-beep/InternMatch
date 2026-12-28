@@ -226,7 +226,7 @@ function StudentSemesters({ enrollments }: { enrollments: Enrollment[] }) {
                   className={cx(
                     "rounded-full px-3 py-1 text-xs font-medium transition-colors",
                     filter === value
-                      ? "bg-brand text-brand-foreground shadow-xs"
+                      ? "bg-brand-solid text-brand-solid-foreground shadow-xs"
                       : "bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground",
                   )}
                 >

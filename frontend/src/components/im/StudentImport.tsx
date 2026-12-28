@@ -347,7 +347,7 @@ export function StudentImport() {
             type="file"
             accept=".xlsx,.xls"
             disabled={!!busy || !program || !term}
-            className="mt-1 block w-full max-w-sm cursor-pointer rounded-md border border-dashed border-border bg-background p-2 text-sm file:mr-3 file:cursor-pointer file:rounded-md file:border-0 file:bg-brand file:px-4 file:py-2 file:text-sm file:font-semibold file:text-brand-foreground"
+            className="mt-1 block w-full max-w-sm cursor-pointer rounded-md border border-dashed border-border bg-background p-2 text-sm file:mr-3 file:cursor-pointer file:rounded-md file:border-0 file:bg-brand-solid file:px-4 file:py-2 file:text-sm file:font-semibold file:text-brand-solid-foreground"
             onChange={(e) => {
               const file = e.target.files?.[0];
               e.target.value = "";

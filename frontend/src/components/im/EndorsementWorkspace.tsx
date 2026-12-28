@@ -630,7 +630,7 @@ export function LetterForm({
                         key={person.name}
                         type="button"
                         onClick={() => setReceivedBy(person.name)}
-                        className={`rounded-full border px-2.5 py-1 text-xs ${receivedBy === person.name ? "border-brand bg-brand text-brand-foreground" : "border-input bg-card hover:bg-muted"}`}
+                        className={`rounded-full border px-2.5 py-1 text-xs ${receivedBy === person.name ? "border-brand bg-brand-solid text-brand-solid-foreground" : "border-input bg-card hover:bg-muted"}`}
                       >
                         {person.name}{" "}
                         <span

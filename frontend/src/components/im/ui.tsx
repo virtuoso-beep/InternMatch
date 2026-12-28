@@ -118,10 +118,10 @@ export function CardTitle({ children, right }: { children: ReactNode; right?: Re
 
 /** Badge colours by tone (the system's existing status colours). */
 const toneMap = {
-  brand: "bg-brand-soft text-brand",
+  brand: "bg-brand-solid text-brand-solid-foreground",
   success: "bg-success-soft text-success",
   warn: "bg-warn-soft text-warn",
-  danger: "bg-brand-soft text-brand",
+  danger: "bg-brand-solid text-brand-solid-foreground",
   info: "bg-info-soft text-info",
   muted: "bg-muted text-muted-foreground",
 } as const;
@@ -130,7 +130,7 @@ const dotMap = {
   brand: "bg-brand",
   success: "bg-success",
   warn: "bg-warn",
-  danger: "bg-brand",
+  danger: "bg-brand-solid-foreground",
   info: "bg-info",
   muted: "bg-muted-foreground/40",
 } as const;
@@ -234,7 +234,7 @@ export function Button({
   "data-discard-keep"?: boolean;
 }) {
   const styles = {
-    primary: "bg-brand text-brand-foreground shadow-xs hover:opacity-90",
+    primary: "bg-brand-solid text-brand-solid-foreground shadow-xs hover:opacity-90",
     outline: "border border-input bg-card text-foreground shadow-xs hover:bg-muted",
     ghost: "text-brand hover:bg-brand-soft",
     danger: "bg-destructive text-destructive-foreground shadow-xs hover:opacity-90",
@@ -398,7 +398,7 @@ export function Modal({
   const host = typeof document === "undefined" ? null : document.body;
   const content = (
     <div
-      className="fixed inset-0 z-50 flex items-stretch justify-center bg-foreground/30 animate-in fade-in-0 duration-150 sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-stretch justify-center bg-foreground/30 dark:bg-background/75 animate-in fade-in-0 duration-150 sm:items-center sm:p-4"
       role="presentation"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && closeOnBackdrop) requestClose();
@@ -1194,7 +1194,7 @@ export function FilterChips({
           className={cx(
             "rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors",
             o === value
-              ? "border-brand bg-brand text-brand-foreground"
+              ? "border-brand bg-brand-solid text-brand-solid-foreground"
               : "border-input bg-card text-foreground hover:bg-muted",
           )}
         >

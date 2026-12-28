@@ -18,8 +18,8 @@ const CoordinatorStudents = lazy(() =>
   import("@/components/im/CoordinatorRecords").then((m) => ({ default: m.CoordinatorStudents })),
 );
 const CoordinatorRecommendations = lazy(() =>
-  import("@/components/im/CoordinatorRecords").then((m) => ({
-    default: m.CoordinatorRecommendations,
+  import("@/components/im/RecommendationsPage").then((m) => ({
+    default: m.RecommendationsPage,
   })),
 );
 const ChatWorkspace = lazy(() =>

@@ -152,7 +152,7 @@ export function CoordinatorAnalytics() {
               valueLabel="Enrollment records"
               unit="records"
               series={[
-                { key: "enrollments", label: "Enrolled", color: SERIES_COLORS[0]! },
+                { key: "enrollments", label: "Enrolled", color: SERIES_COLORS[4]! },
                 { key: "placed", label: "Placed", color: TONE_COLOR.info },
                 { key: "completed", label: "Completed", color: TONE_COLOR.success },
               ]}

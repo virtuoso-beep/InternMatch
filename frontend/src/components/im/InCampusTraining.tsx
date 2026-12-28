@@ -299,7 +299,7 @@ export function CoordinatorInCampusTraining({
               className={
                 "rounded-full border px-4 py-1.5 text-sm font-medium " +
                 (status === tab.key
-                  ? "border-brand bg-brand text-brand-foreground"
+                  ? "border-brand bg-brand-solid text-brand-solid-foreground"
                   : "border-border bg-card hover:bg-muted")
               }
             >

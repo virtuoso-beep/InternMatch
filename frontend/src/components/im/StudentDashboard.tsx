@@ -324,9 +324,9 @@ function EnrollmentDashboard({ enrollment }: { enrollment: Enrollment }) {
     });
 
   const requirementSlices = [
-    { label: "Done", value: finished, color: "var(--success)" },
-    { label: "Waiting for review", value: waiting, color: "var(--warn)" },
-    { label: "To do", value: Math.max(0, todo), color: "var(--brand)" },
+    { label: "Done", value: finished, color: "var(--chart-1)" },
+    { label: "Waiting for review", value: waiting, color: "var(--chart-3)" },
+    { label: "To do", value: Math.max(0, todo), color: "var(--chart-5)" },
   ];
 
   return (
@@ -519,7 +519,7 @@ function EnrollmentDashboard({ enrollment }: { enrollment: Enrollment }) {
                     className="block h-full rounded-xl border border-border p-4 transition-colors hover:border-brand/40 hover:bg-brand-soft/30"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="flex size-7 items-center justify-center rounded-full bg-brand text-xs font-semibold text-brand-foreground">
+                      <span className="flex size-7 items-center justify-center rounded-full bg-brand-solid text-xs font-semibold text-brand-solid-foreground">
                         {item.rank}
                       </span>
                       <span className="text-xs text-muted-foreground">

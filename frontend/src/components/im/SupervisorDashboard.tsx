@@ -82,9 +82,9 @@ export function SupervisorDashboard() {
     });
 
   const status = [
-    { label: "Pending", value: stat("Pending placements"), color: "var(--warn)" },
-    { label: "Active", value: active, color: "var(--info)" },
-    { label: "Completed", value: stat("Completed placements"), color: "var(--success)" },
+    { label: "Pending", value: stat("Pending placements"), color: "var(--chart-3)" },
+    { label: "Active", value: active, color: "var(--chart-4)" },
+    { label: "Completed", value: stat("Completed placements"), color: "var(--chart-1)" },
   ];
   const interns = placements.data?.data ?? [];
   // Hours toward the requirement, one bar per intern (certified hours only).
@@ -191,7 +191,7 @@ export function SupervisorDashboard() {
               unit="hours"
               height={250}
               series={[
-                { key: "certified", label: "Certified", color: "var(--success)" },
+                { key: "certified", label: "Certified", color: "var(--chart-1)" },
                 { key: "required", label: "Required", color: "var(--muted)" },
               ]}
             />

@@ -190,7 +190,7 @@ export function MatchingCurve({ curve, points }: { curve: Curve; points: Point[]
                   x={64}
                   y={17}
                   textAnchor="middle"
-                  fill="var(--ai-on-line)"
+                  fill="var(--brand-foreground)"
                   fontSize={12}
                   fontWeight={600}
                 >

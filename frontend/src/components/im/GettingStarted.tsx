@@ -117,9 +117,9 @@ export function GettingStarted({
                     className={cx(
                       "flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold",
                       step.done
-                        ? "bg-success text-white"
+                        ? "bg-brand-solid text-brand-solid-foreground"
                         : current
-                          ? "bg-brand text-brand-foreground"
+                          ? "bg-brand-solid text-brand-solid-foreground"
                           : "bg-muted text-muted-foreground",
                     )}
                   >

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { cx } from "@/components/im/ui";
 import { Reveal } from "./motion";
 
-/** Section number and label above a serif heading, with a fine gold rule. */
+/** Section number and label above a serif heading, with a fine rose rule. */
 export function Eyebrow({
   number,
   label,

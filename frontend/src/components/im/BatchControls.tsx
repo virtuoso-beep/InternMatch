@@ -60,7 +60,7 @@ export function TestDataSwitch() {
             aria-hidden="true"
             className={cx(
               "relative h-4 w-7 rounded-full transition-colors duration-200",
-              testData ? "bg-brand" : "bg-muted-foreground/30",
+              testData ? "bg-brand-solid" : "bg-muted-foreground/30",
             )}
           >
             <span

@@ -27,6 +27,8 @@
   --color-brand: var(--brand);
   --color-brand-foreground: var(--brand-foreground);
   --color-brand-soft: var(--brand-soft);
+  --color-brand-solid: var(--brand-solid);
+  --color-brand-solid-foreground: var(--brand-solid-foreground);
   --color-success: var(--success);
   --color-success-soft: var(--success-soft);
   --color-warn: var(--warn);
@@ -82,12 +84,15 @@
   --brand: oklch(0.35 0.11 18);
   --brand-foreground: oklch(0.99 0.005 60);
   --brand-soft: oklch(0.955 0.018 20);
-  --success: oklch(0.48 0.11 165);
-  --success-soft: oklch(0.95 0.03 165);
-  --warn: oklch(0.62 0.13 70);
-  --warn-soft: oklch(0.96 0.045 85);
-  --info: oklch(0.55 0.13 250);
-  --info-soft: oklch(0.95 0.03 250);
+  /* Filled maroon (buttons, chosen tabs): maroon with white text in light and dark mode. */
+  --brand-solid: oklch(0.35 0.11 18);
+  --brand-solid-foreground: oklch(0.99 0.005 60);
+  --success: oklch(0.35 0.11 18);
+  --success-soft: oklch(0.93 0.032 18);
+  --warn: oklch(0.5 0.125 18);
+  --warn-soft: oklch(0.968 0.013 18);
+  --info: oklch(0.47 0.045 18);
+  --info-soft: oklch(0.95 0.008 18);
   --surface: oklch(0.968 0.003 250);
   --background: oklch(0.968 0.003 250);
   --foreground: oklch(0.22 0.01 260);
@@ -103,16 +108,16 @@
   --muted-foreground: oklch(0.53 0.015 258);
   --accent: oklch(0.955 0.018 20);
   --accent-foreground: oklch(0.35 0.11 18);
-  --destructive: oklch(0.55 0.2 27);
+  --destructive: oklch(0.45 0.155 20);
   --destructive-foreground: oklch(0.99 0.005 60);
   --border: oklch(0.915 0.006 255);
   --input: oklch(0.915 0.006 255);
   --ring: oklch(0.35 0.11 18);
   --chart-1: oklch(0.35 0.11 18);
-  --chart-2: oklch(0.48 0.11 165);
-  --chart-3: oklch(0.62 0.13 70);
-  --chart-4: oklch(0.55 0.13 250);
-  --chart-5: oklch(0.7 0.05 260);
+  --chart-2: oklch(0.46 0.12 18);
+  --chart-3: oklch(0.72 0.095 18);
+  --chart-4: oklch(0.57 0.125 18);
+  --chart-5: oklch(0.86 0.045 18);
 
   --sidebar: oklch(0.984 0.003 247.858);
   --sidebar-foreground: oklch(0.129 0.042 264.695);
@@ -192,9 +197,9 @@
 @utility brand-gradient {
   background: linear-gradient(
     160deg,
-    color-mix(in oklab, var(--brand) 75%, black) 0%,
-    var(--brand) 45%,
-    color-mix(in oklab, var(--brand) 60%, black) 100%
+    color-mix(in oklab, var(--brand-solid) 75%, black) 0%,
+    var(--brand-solid) 45%,
+    color-mix(in oklab, var(--brand-solid) 60%, black) 100%
   );
 }
 
@@ -306,18 +311,21 @@
   --brand: oklch(0.78 0.1 18);
   --brand-foreground: oklch(0.2 0.04 18);
   --brand-soft: oklch(0.3 0.06 18);
-  --success: oklch(0.74 0.14 165);
-  --success-soft: oklch(0.3 0.06 165);
-  --warn: oklch(0.8 0.13 80);
-  --warn-soft: oklch(0.32 0.06 80);
-  --info: oklch(0.76 0.12 250);
-  --info-soft: oklch(0.3 0.06 250);
+  --brand-solid: oklch(0.42 0.12 18);
+  --primary: oklch(0.78 0.1 18);
+  --primary-foreground: oklch(0.2 0.04 18);
+  --success: oklch(0.82 0.08 18);
+  --success-soft: oklch(0.32 0.065 18);
+  --warn: oklch(0.73 0.11 18);
+  --warn-soft: oklch(0.27 0.035 18);
+  --info: oklch(0.78 0.025 18);
+  --info-soft: oklch(0.29 0.014 18);
   --ring: oklch(0.78 0.1 18);
   --chart-1: oklch(0.78 0.1 18);
-  --chart-2: oklch(0.74 0.14 165);
-  --chart-3: oklch(0.8 0.13 80);
-  --chart-4: oklch(0.76 0.12 250);
-  --chart-5: oklch(0.7 0.05 260);
+  --chart-2: oklch(0.67 0.12 18);
+  --chart-3: oklch(0.46 0.1 18);
+  --chart-4: oklch(0.57 0.125 18);
+  --chart-5: oklch(0.36 0.05 18);
 }
 
 /* Dark mode surfaces: warm charcoal with a slight maroon tint instead of the template's navy. */
@@ -337,13 +345,13 @@
   --accent-foreground: oklch(0.92 0.03 18);
   --border: oklch(1 0 0 / 11%);
   --input: oklch(1 0 0 / 16%);
-  --destructive: oklch(0.7 0.17 25);
+  --destructive: oklch(0.72 0.14 20);
   --destructive-foreground: oklch(0.2 0.03 25);
 }
 
 /*
  * Landing page tokens. Colours are the existing palette only: --header (maroon, stays maroon in dark
- * mode), --warn (gold), --brand-foreground and the neutrals, with tints via opacity and color-mix.
+ * mode), --warn (rose), --brand-foreground and the neutrals, with tints via opacity and color-mix.
  */
 @theme inline {
   /* One font for the whole system (the landing page used a serif before). */
@@ -364,7 +372,7 @@
   --duration-base: 300ms;
   --duration-slow: 600ms;
   --duration-kenburns: 24s;
-  /* Shades of the existing gold for small text: on light surfaces and on maroon. */
+  /* Rose for small text: on light surfaces and on maroon. */
   --color-warn-ink: var(--warn-ink);
   --color-warn-light: var(--warn-light);
   /* Measure for reading text. */
@@ -372,8 +380,8 @@
 }
 
 :root {
-  --warn-ink: color-mix(in oklab, var(--warn) 62%, black);
-  --warn-light: color-mix(in oklab, var(--warn) 55%, white);
+  --warn-ink: var(--warn);
+  --warn-light: oklch(0.86 0.055 18);
 }
 .dark {
   --warn-ink: var(--warn);
@@ -497,35 +505,25 @@ input::-ms-clear {
   filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.9);
 }
 
-/* AI Matching Model: its own chart colours, because the maroon and green are too dark on the dark cards. */
+/* AI Matching Model: names for its chart parts. Every value is a shared colour. */
 .im-ai {
-  --ai-hero: var(--brand);
-  --ai-on-hero: var(--brand-foreground);
   --ai-line: var(--brand);
-  --ai-on-line: var(--brand-foreground);
-  --ai-yes: var(--success);
-  --ai-bad: oklch(0.52 0.13 60);
-  --ai-good-soft: var(--success-soft);
-  --ai-bad-soft: var(--warn-soft);
-}
-.dark .im-ai {
-  --ai-hero: oklch(0.33 0.1 18);
-  --ai-on-hero: oklch(0.98 0.005 60);
-  --ai-line: oklch(0.72 0.14 18);
-  --ai-on-line: oklch(0.18 0.03 18);
-  --ai-yes: oklch(0.72 0.14 165);
-  --ai-bad: oklch(0.78 0.13 75);
-  --ai-good-soft: oklch(0.32 0.05 165);
-  --ai-bad-soft: oklch(0.33 0.05 65);
+  --ai-yes: var(--chart-4);
 }
 
 /* Accessibility Map: a quiet base map, so the markers and the distance rings carry the information. */
 .im-map {
-  --map-near: oklch(0.52 0.12 165);
-  --map-mid: oklch(0.63 0.13 70);
-  --map-far: oklch(0.4 0.13 18);
-  --map-none: oklch(0.55 0.03 257);
-  --map-home: oklch(0.45 0.16 262);
+  /* Maroon, lighter with distance. Pins carry white numbers, so none is pale. */
+  --map-near: oklch(0.35 0.11 18);
+  --map-mid: oklch(0.49 0.125 18);
+  --map-far: oklch(0.62 0.115 18);
+  --map-none: oklch(0.55 0.012 18);
+  --map-home: oklch(0.22 0.02 18);
+}
+.dark .im-map {
+  --map-near: oklch(0.42 0.12 18);
+  --map-mid: oklch(0.54 0.125 18);
+  --map-far: oklch(0.66 0.11 18);
 }
 .im-map .leaflet-container {
   background: var(--color-muted);
@@ -577,8 +575,8 @@ input::-ms-clear {
 }
 .im-map .im-group > span {
   background: #fff;
-  border-color: var(--map-far);
-  color: var(--map-far);
+  border-color: var(--map-near);
+  color: var(--map-near);
   font-size: 13px;
 }
 .im-map .im-home > span,
@@ -834,8 +832,8 @@ body[data-loading] .im-toolbar ~ * {
   }
   input[type="checkbox"]:checked,
   input[type="checkbox"]:indeterminate {
-    border-color: var(--brand);
-    background-color: var(--brand);
+    border-color: var(--brand-solid);
+    background-color: var(--brand-solid);
     animation: im-tick-pop 180ms ease-out;
   }
   input[type="checkbox"]:checked {
@@ -843,12 +841,6 @@ body[data-loading] .im-toolbar ~ * {
   }
   input[type="checkbox"]:indeterminate {
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M4 8h8'/%3E%3C/svg%3E");
-  }
-  .dark input[type="checkbox"]:checked {
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23301a1c' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-7'/%3E%3C/svg%3E");
-  }
-  .dark input[type="checkbox"]:indeterminate {
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23301a1c' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M4 8h8'/%3E%3C/svg%3E");
   }
   input[type="checkbox"]:focus-visible {
     outline: 2px solid var(--ring);

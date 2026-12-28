@@ -159,8 +159,8 @@ export function TimeLogTable({
   const NextIcon = next.icon;
   const toneClass = {
     warn: "border-warn/40 bg-warn-soft",
-    info: "border-sky-300/60 bg-sky-50 dark:bg-sky-950/30",
-    success: "border-emerald-300/60 bg-emerald-50 dark:bg-emerald-950/30",
+    info: "border-info/40 bg-info-soft",
+    success: "border-success/40 bg-success-soft",
   }[next.tone];
 
   const weeks = new Map<string, TimeLog[]>();
@@ -173,9 +173,9 @@ export function TimeLogTable({
     <div className="space-y-4">
       <div className="grid gap-2 sm:grid-cols-4">
         {[
-          ["Approved hours", hours(certified), "text-emerald-700 dark:text-emerald-400"],
-          ["Pending", String(count("pending")), "text-sky-700 dark:text-sky-400"],
-          ["Needs correction", String(fix), "text-amber-700 dark:text-amber-400"],
+          ["Approved hours", hours(certified), "text-success"],
+          ["Pending", String(count("pending")), "text-warn"],
+          ["Needs correction", String(fix), "text-brand"],
           ["Disputed", String(count("disputed")), "text-brand"],
         ].map(([label, value, color]) => (
           <div
@@ -269,7 +269,7 @@ export function TimeLogTable({
                                 {alerts.map((alert) => (
                                   <span
                                     key={alert}
-                                    className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+                                    className="inline-flex items-center gap-1 rounded-full bg-warn-soft px-2 py-0.5 text-xs font-medium text-warn"
                                   >
                                     <AlertTriangle size={12} aria-hidden="true" />
                                     {alert}

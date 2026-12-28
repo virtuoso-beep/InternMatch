@@ -1,14 +1,6 @@
-import {
-  CircleCheck,
-  CircleX,
-  ListChecks,
-  SearchX,
-  TriangleAlert,
-  type LucideIcon,
-} from "lucide-react";
 import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api } from "@/lib/api";
-import { usePhone, useShortTablet } from "@/lib/smallScreen";
+import { usePhone } from "@/lib/smallScreen";
 import { withSynthetic } from "@/lib/synthetic";
 import type { LabelSource } from "@/lib/wording";
 import { ErrorState, LoadingBlock } from "./ds";
@@ -133,7 +125,6 @@ export function AiMatchingModel() {
   const [model, setModel] = useState<Model | null>(null);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const short = useShortTablet();
   useEffect(() => {
     let active = true;
     setModel(null);
@@ -182,9 +173,8 @@ export function AiMatchingModel() {
           <LoadingBlock label="Loading the matching model" rows={5} />
         </Card>
       ) : (
-        // One screen on a computer or tablet: the two parts share the height that is left under the header.
-        <div className="flex flex-col gap-4 md:h-[calc(100dvh-13.5rem)] md:min-h-[27rem] xl:grid xl:max-h-[48rem] xl:grid-cols-[20rem_minmax(0,1fr)]">
-          {!short && <MainResult model={model} className="shrink-0 shadow-md xl:min-h-0" />}
+        <div className="flex flex-col gap-4 md:gap-0 md:rounded-xl md:border md:bg-card md:shadow-xs">
+          <MainResult model={model} />
           <Views model={model} />
         </div>
       )}
@@ -192,141 +182,79 @@ export function AiMatchingModel() {
   );
 }
 
-function MainResult({ model, className }: { model: Model; className?: string }) {
-  return (
-    <section
-      data-card
-      aria-label="Main result"
-      className={cx("min-w-0 rounded-xl bg-(--ai-hero) p-5 text-(--ai-on-hero)", className)}
-    >
-      {model.metrics ? <Scorecard model={model} m={model.metrics} /> : <Waiting model={model} />}
-    </section>
-  );
+function MainResult({ model }: { model: Model }) {
+  return model.metrics ? <Headline model={model} m={model.metrics} /> : <Waiting model={model} />;
 }
 
-/** The result people ask about first, one dot per student, always beside plain guessing. */
-function Scorecard({ model, m }: { model: Model; m: Metrics }) {
-  const words = WORDS[model.label_source];
-  const rows = [
-    [words.precision, "Precision", m.precision],
-    [words.recall, "Recall", m.recall],
-    ["Both together", "F1-score", m.f1],
-  ] as const;
-  return (
-    <div className="flex h-full flex-col gap-3 md:max-xl:grid md:max-xl:grid-cols-2 md:max-xl:gap-8">
-      <Headline model={model} m={m} />
-      <dl className="mt-auto divide-y divide-(--ai-on-hero)/15 border-t border-(--ai-on-hero)/15 md:max-xl:mt-0 md:max-xl:border-t-0">
-        {rows.map(([text, name, value]) => (
-          <div key={name} className="flex items-center justify-between gap-4 py-1.5 last:pb-0">
-            <dt className="min-w-0 text-sm leading-snug">
-              {text}
-              <span className="block text-xs opacity-75">{name}</span>
-            </dt>
-            <dd className="text-xl font-semibold tabular-nums">{percent(value)}</dd>
-          </div>
-        ))}
-      </dl>
-    </div>
-  );
-}
-
+/** The result in one sentence, always beside plain guessing. The scores are in the Accuracy tab. */
 function Headline({ model, m }: { model: Model; m: Metrics }) {
   const words = WORDS[model.label_source];
   const students = m.top3_students ?? 0;
-  if (m.top3 === undefined || m.top3_guess === undefined || !students) {
-    // Models trained before the first 3 were measured: how many of the picks were right.
-    return (
-      <div>
-        <h2 className="text-sm opacity-85">{words.precision}</h2>
-        <p className="mt-1 text-4xl font-semibold tracking-tight tabular-nums">
-          {percent(m.precision)}
-        </p>
-        {m.outcomes && (
-          <p className="mt-2 text-sm leading-relaxed">
-            {count(m.outcomes.right)} of the {count(m.outcomes.right + m.outcomes.wrong)} companies
-            the AI picked.
-          </p>
-        )}
-        {!model.active && <p className="mt-2 text-sm leading-relaxed">{why(model)}</p>}
-      </div>
-    );
-  }
-  const found = Math.round(m.top3 * students);
-  const guess = Math.round(m.top3_guess * students);
-  const better = m.top3 - m.top3_guess >= 0.1;
+  const measured = m.top3 !== undefined && m.top3_guess !== undefined && students > 0;
+  const guess = Math.round((m.top3_guess ?? 0) * students);
+  const close = measured && m.top3! - m.top3_guess! < 0.1;
+  const unused = model.active
+    ? ""
+    : model.reason === "not_better"
+      ? "It is not better than similarity alone, so it is not used."
+      : why(model);
   return (
-    <div>
-      <h2 className="text-sm opacity-85">{words.top3}</h2>
-      <p className="mt-1 flex items-baseline gap-2">
-        <span className="text-5xl font-semibold tracking-tight tabular-nums">{found}</span>
-        <span className="text-lg opacity-85">of {students}</span>
-      </p>
-      <p className="mt-1 text-sm leading-snug">{words.top3Text}.</p>
-      {students <= 200 && (
-        <div className="mt-2.5 flex flex-wrap gap-[3px]" aria-hidden="true">
-          {Array.from({ length: students }, (_, i) => (
-            <span
-              key={i}
-              className={cx(
-                "size-2 rounded-full",
-                i >= found
-                  ? "border border-(--ai-on-hero)/50"
-                  : i < guess
-                    ? "bg-(--ai-on-hero)/55"
-                    : "bg-(--ai-on-hero)",
-              )}
-            />
+    <section
+      aria-label="Main result"
+      className="max-md:rounded-xl max-md:border max-md:bg-card max-md:p-5 md:px-6 md:py-4"
+    >
+      <h2 className="text-xl leading-snug font-normal text-foreground">
+        {measured ? (
+          <>
+            <strong className="font-semibold text-brand">
+              {Math.round(m.top3! * students)} of {students}
+            </strong>{" "}
+            {words.top3Text}.
+          </>
+        ) : (
+          // Models trained before the first 3 were measured: how many of the picks were right.
+          <>
+            <strong className="font-semibold text-brand">
+              {m.outcomes
+                ? `${count(m.outcomes.right)} of ${count(m.outcomes.right + m.outcomes.wrong)}`
+                : percent(m.precision)}
+            </strong>{" "}
+            {m.outcomes ? "companies the AI picked were right." : "of its picks were right."}
+          </>
+        )}
+      </h2>
+      <p className="mt-1 text-sm text-muted-foreground">
+        {measured && `Guessing would find about ${guess}. `}
+        {unused ||
+          (close && (
+            <span className="font-medium text-foreground">
+              That is almost the same, so do not rely on the order yet.
+            </span>
           ))}
-        </div>
-      )}
-      <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
-        <li className="flex items-center gap-1.5">
-          <span className="size-2 rounded-full bg-(--ai-on-hero)/55" aria-hidden="true" />
-          Guessing finds about {guess}
-        </li>
-        {found > guess && (
-          <li className="flex items-center gap-1.5">
-            <span className="size-2 rounded-full bg-(--ai-on-hero)" aria-hidden="true" />
-            The AI finds {found - guess} more
-          </li>
-        )}
-      </ul>
-      {!model.active ? (
-        <Caution>
-          {model.reason === "not_better" ? "Not better than similarity, so not used." : why(model)}
-        </Caution>
-      ) : (
-        !better && <Caution>Almost the same as guessing. Do not rely on the order yet.</Caution>
-      )}
-    </div>
-  );
-}
-
-function Caution({ children }: { children: ReactNode }) {
-  return (
-    <p className="mt-2 flex gap-2 rounded-lg bg-(--ai-on-hero)/12 px-2.5 py-1.5 text-xs leading-snug font-medium">
-      <TriangleAlert className="size-4 shrink-0" aria-hidden="true" />
-      {children}
-    </p>
+      </p>
+    </section>
   );
 }
 
 /** No results yet: why, and how far the first training is. */
 function Waiting({ model }: { model: Model }) {
-  const rotation = model.reason === "rotation";
-  const progress: Progress | null = rotation
-    ? model.judgments
-    : model.label_source === "judgments"
-      ? (model.judgments ?? model)
-      : null;
+  const progress: Progress | null =
+    model.reason === "rotation"
+      ? model.judgments
+      : model.label_source === "judgments"
+        ? (model.judgments ?? model)
+        : null;
   return (
-    <div className="flex h-full flex-col gap-4">
+    <section
+      aria-label="Main result"
+      className="grid gap-x-12 gap-y-5 max-md:rounded-xl max-md:border max-md:bg-card max-md:p-5 md:grid-cols-2 md:items-center md:px-6 md:py-3"
+    >
       <div>
-        <h2 className="text-xl font-semibold tracking-tight">No results yet</h2>
-        <p className="mt-2 text-sm leading-relaxed">{why(model)}</p>
+        <h2 className="text-xl font-semibold text-foreground">No results yet</h2>
+        <p className="mt-1.5 text-sm text-muted-foreground">{why(model)}</p>
       </div>
-      {progress && <TeachingBars progress={progress} onBrand />}
-    </div>
+      {progress && <TeachingBars progress={progress} />}
+    </section>
   );
 }
 
@@ -359,13 +287,13 @@ function why(model: Model): string {
   }
 }
 
-function TeachingBars({ progress, onBrand }: { progress: Progress; onBrand?: boolean }) {
+function TeachingBars({ progress }: { progress: Progress }) {
   const bars = [
     ["Suitable judgments", progress.suitable],
     ["Not suitable judgments", progress.not_suitable],
   ] as const;
   return (
-    <dl className="space-y-2.5 text-sm">
+    <dl className="space-y-1.5 text-sm">
       {bars.map(([label, value]) => (
         <div key={label}>
           <div className="flex justify-between gap-3">
@@ -374,31 +302,16 @@ function TeachingBars({ progress, onBrand }: { progress: Progress; onBrand?: boo
               {count(value)} of {progress.required}
             </dd>
           </div>
-          <Bar
-            share={value / progress.required}
-            className={onBrand ? "bg-(--ai-on-hero)" : "bg-(--ai-yes)"}
-            track={onBrand ? "bg-(--ai-on-hero)/20" : undefined}
-          />
+          <Bar share={value / progress.required} className="bg-(--ai-line)" />
         </div>
       ))}
     </dl>
   );
 }
 
-function Bar({
-  share,
-  className,
-  track,
-}: {
-  share: number;
-  className: string;
-  track?: string | undefined;
-}) {
+function Bar({ share, className }: { share: number; className: string }) {
   return (
-    <div
-      className={cx("mt-1 h-2 overflow-hidden rounded-full", track ?? "bg-muted")}
-      aria-hidden="true"
-    >
+    <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
       <div
         className={cx("h-full rounded-full", className)}
         style={{ width: `${100 * Math.min(1, Math.max(0, share))}%` }}
@@ -410,11 +323,9 @@ function Bar({
 /** The details: tabs on a computer or tablet, one after another on a phone. */
 function Views({ model }: { model: Model }) {
   const phone = usePhone();
-  const short = useShortTablet();
   const id = useId();
   const [chosen, setChosen] = useState("");
   const views: { key: string; label: string; body: ReactNode }[] = [];
-  if (short) views.push({ key: "result", label: "Result", body: <MainResult model={model} /> });
   if (model.curve && model.points.length)
     views.push({ key: "picks", label: "How it picks", body: <Picks model={model} /> });
   if (model.metrics)
@@ -458,13 +369,13 @@ function Views({ model }: { model: Model }) {
     event.currentTarget.querySelectorAll<HTMLElement>("[role=tab]")[to]?.focus();
   };
   return (
-    <Card className="flex min-h-0 flex-1 flex-col">
+    <section aria-label="Details" className="border-t">
       {views.length > 1 && (
         <div
           role="tablist"
           aria-label="About the model"
           onKeyDown={move}
-          className="flex w-fit shrink-0 gap-1 rounded-lg bg-muted p-1"
+          className="flex gap-6 border-b px-6"
         >
           {views.map((view, i) => (
             <button
@@ -477,10 +388,10 @@ function Views({ model }: { model: Model }) {
               tabIndex={i === at ? 0 : -1}
               onClick={() => setChosen(view.key)}
               className={cx(
-                "rounded-md px-3.5 py-1.5 whitespace-nowrap text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "-mb-px border-b-2 py-3 text-sm font-medium whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 i === at
-                  ? "bg-card text-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground",
+                  ? "border-brand text-foreground"
+                  : "border-transparent text-muted-foreground hover:text-foreground",
               )}
             >
               {view.label}
@@ -492,11 +403,11 @@ function Views({ model }: { model: Model }) {
         role={views.length > 1 ? "tabpanel" : undefined}
         id={`${id}-panel`}
         aria-labelledby={views.length > 1 ? `${id}-${views[at]!.key}` : undefined}
-        className="mt-4 flex first:mt-0 min-h-0 flex-1 flex-col"
+        className="px-6 pt-5 pb-4"
       >
         {views[at]!.body}
       </div>
-    </Card>
+    </section>
   );
 }
 
@@ -516,7 +427,7 @@ function Picks({ model }: { model: Model }) {
     ["size-2.5 rounded-full bg-muted-foreground/50", `${words.no} (${count(model.not_suitable)})`],
   ] as const;
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3">
+    <div className="flex flex-col gap-3 md:h-[clamp(14rem,calc(100dvh-26.5rem),28rem)] xl:h-[clamp(14rem,calc(100dvh-23rem),28rem)]">
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
         <p className="text-sm text-foreground">
           The better the fit, the higher the chance. At 50% or more, the AI picks the company.
@@ -554,11 +465,11 @@ function Accuracy({ model, m }: { model: Model; m: Metrics }) {
   const [chosen, setChosen] = useState<Measure | null>(null);
   const alone = model.similarity_only;
   const o = m.outcomes;
-  const cells: [keyof Outcomes, string, LucideIcon, boolean][] = [
-    ["right", words.right, CircleCheck, true],
-    ["wrong", words.wrong, CircleX, false],
-    ["missed", words.missed, SearchX, false],
-    ["left_out", words.leftOut, ListChecks, true],
+  const cells: [keyof Outcomes, string][] = [
+    ["right", words.right],
+    ["wrong", words.wrong],
+    ["missed", words.missed],
+    ["left_out", words.leftOut],
   ];
   const measures: [Measure, string, string][] = [
     ["precision", words.precision, "Precision"],
@@ -572,27 +483,22 @@ function Accuracy({ model, m }: { model: Model; m: Metrics }) {
   const lit = chosen ? PARTS[chosen] : [];
 
   return (
-    <div className="grid min-h-0 flex-1 content-start gap-x-8 gap-y-6 md:grid-cols-2">
+    <div className="grid content-start gap-x-8 gap-y-6 md:grid-cols-2">
       {o && (
         <div className="flex flex-col gap-3">
           <Title>{count(m.checked ?? 0)} student and company pairs checked</Title>
-          <dl className="grid grid-cols-2 gap-2">
-            {cells.map(([key, label, Icon, good]) => (
+          <dl className="divide-y divide-border text-sm">
+            {cells.map(([key, label]) => (
               <div
                 key={key}
                 className={cx(
-                  "flex flex-col-reverse justify-end rounded-lg p-3 transition-opacity motion-reduce:transition-none",
-                  good ? "bg-(--ai-good-soft)" : "bg-(--ai-bad-soft)",
+                  "flex items-baseline justify-between gap-4 py-1.5 transition-opacity motion-reduce:transition-none",
                   lit.length > 0 && !lit.includes(key) && "opacity-35",
                 )}
               >
-                <dt className="mt-0.5 text-xs leading-snug text-foreground">{label}</dt>
-                <dd className="flex items-center justify-between text-2xl font-semibold text-foreground tabular-nums">
+                <dt className="text-foreground">{label}</dt>
+                <dd className="text-base font-semibold text-foreground tabular-nums">
                   {count(o[key])}
-                  <Icon
-                    className={cx("size-4.5", good ? "text-(--ai-yes)" : "text-(--ai-bad)")}
-                    aria-hidden="true"
-                  />
                 </dd>
               </div>
             ))}
@@ -693,7 +599,7 @@ function Suggestions({ model }: { model: Model }) {
   const total = model.looks_at.reduce((sum, input) => sum + Math.abs(input.influence), 0);
   const s = model.suggestions;
   return (
-    <div className="grid min-h-0 flex-1 content-start gap-x-8 gap-y-6 md:grid-cols-2">
+    <div className="grid content-start gap-x-8 gap-y-6 md:grid-cols-2">
       {total > 0 && (
         <div className="flex flex-col gap-3">
           <Title>What the AI looks at</Title>
@@ -798,7 +704,7 @@ function Training({ model }: { model: Model }) {
     [words.no, count(model.not_suitable)],
   ];
   return (
-    <div className="grid min-h-0 flex-1 content-start gap-x-8 gap-y-6 md:grid-cols-2">
+    <div className="grid content-start gap-x-8 gap-y-6 md:grid-cols-2">
       <div className="flex flex-col gap-3">
         <Title>What it learns from</Title>
         <dl className="divide-y divide-border text-sm">
@@ -811,9 +717,8 @@ function Training({ model }: { model: Model }) {
         </dl>
         {model.active && model.label_source === "final_list" && model.judgments && (
           <div className="flex flex-col gap-2 text-foreground">
-            <Title>Next: learn from judgments</Title>
+            <Title>Next: learn from judgments (all ranked programs)</Title>
             <TeachingBars progress={model.judgments} />
-            <Note>All ranked programs together. Judge students in Recommendations.</Note>
           </div>
         )}
       </div>

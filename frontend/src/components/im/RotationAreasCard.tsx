@@ -57,10 +57,10 @@ export function RotationAreasCard({
           return (
             <li
               key={area}
-              className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm ${ok ? "border-emerald-300 bg-emerald-50 dark:border-emerald-800 dark:bg-emerald-950/30" : "border-border"}`}
+              className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm ${ok ? "border-success/40 bg-success-soft" : "border-border"}`}
             >
               {ok ? (
-                <CheckCircle2 size={16} className="shrink-0 text-emerald-600" aria-hidden="true" />
+                <CheckCircle2 size={16} className="shrink-0 text-success" aria-hidden="true" />
               ) : (
                 <Circle size={16} className="shrink-0 text-muted-foreground" aria-hidden="true" />
               )}

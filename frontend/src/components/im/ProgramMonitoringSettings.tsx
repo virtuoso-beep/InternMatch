@@ -403,7 +403,7 @@ function Settings({
                             >
                               <span className="min-w-0">{RULE_TEXT[key]?.(value, current)}</span>
                               <span
-                                className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ${changed ? "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200" : "bg-muted text-muted-foreground"}`}
+                                className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ${changed ? "bg-warn-soft text-warn" : "bg-muted text-muted-foreground"}`}
                                 title={changed ? `Standard is ${rule.value}` : "Standard value"}
                               >
                                 {value} {rule.unit === "working days" ? "days" : rule.unit}

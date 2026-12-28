@@ -143,9 +143,9 @@ export function DeanDashboard() {
   ).filter((task) => task.count > 0);
 
   const status = [
-    { label: "Pending decision", value: stat("Pending placements"), color: "var(--warn)" },
-    { label: "Active", value: stat("Active placements"), color: "var(--info)" },
-    { label: "Completed", value: stat("Completed placements"), color: "var(--success)" },
+    { label: "Pending decision", value: stat("Pending placements"), color: "var(--chart-3)" },
+    { label: "Active", value: stat("Active placements"), color: "var(--chart-4)" },
+    { label: "Completed", value: stat("Completed placements"), color: "var(--chart-1)" },
   ];
   const comparison = programs.map((p) => ({
     program: p.code,
@@ -275,14 +275,14 @@ export function DeanDashboard() {
                 max={100}
                 height={240}
                 series={[
-                  { key: "placement", label: "Placement rate", color: "var(--info)" },
-                  { key: "completion", label: "Completion rate", color: "var(--success)" },
+                  { key: "placement", label: "Placement rate", color: "var(--chart-4)" },
+                  { key: "completion", label: "Completion rate", color: "var(--chart-1)" },
                 ]}
               />
               <Legend
                 items={[
-                  { label: "Placement rate", color: "var(--info)" },
-                  { label: "Completion rate", color: "var(--success)" },
+                  { label: "Placement rate", color: "var(--chart-4)" },
+                  { label: "Completion rate", color: "var(--chart-1)" },
                 ]}
               />
             </>

@@ -98,9 +98,9 @@ export function AdminOverview() {
 
   const roles = ROLES.map(([role, label, color]) => ({ label, value: count(role), color }));
   const status = [
-    { label: "Pending decision", value: stat("Pending placements") ?? 0, color: "var(--warn)" },
-    { label: "Active", value: stat("Active placements") ?? 0, color: "var(--info)" },
-    { label: "Completed", value: stat("Completed placements") ?? 0, color: "var(--success)" },
+    { label: "Pending decision", value: stat("Pending placements") ?? 0, color: "var(--chart-3)" },
+    { label: "Active", value: stat("Active placements") ?? 0, color: "var(--chart-4)" },
+    { label: "Completed", value: stat("Completed placements") ?? 0, color: "var(--chart-1)" },
   ];
 
   return (

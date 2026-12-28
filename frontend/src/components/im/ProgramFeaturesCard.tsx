@@ -274,7 +274,7 @@ function FeatureTile({
           aria-checked={on}
           aria-label={`${title}: ${on ? "On" : "Off"}`}
           onClick={onToggle}
-          className={`relative h-6 w-11 shrink-0 rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand ${on ? "bg-brand" : "bg-slate-300 dark:bg-slate-600"}`}
+          className={`relative h-6 w-11 shrink-0 rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand ${on ? "bg-brand-solid" : "bg-muted-foreground/40"}`}
         >
           <span
             className={`absolute top-0.5 left-0.5 size-5 rounded-full bg-white shadow transition-transform ${on ? "translate-x-5" : ""}`}

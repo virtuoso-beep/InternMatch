@@ -314,10 +314,10 @@ function AuthenticatedShell({ role }: { role: RoleKey }) {
                       "flex items-center gap-3 overflow-hidden rounded-lg px-[15px] py-2 text-sm transition-colors duration-200 ease-in-out",
                       active
                         ? rail
-                          ? "bg-[#d2e3fc] font-semibold text-[#17385e] dark:bg-brand-soft dark:text-brand"
+                          ? "bg-brand-soft font-semibold text-brand"
                           : "bg-brand-soft font-semibold text-brand"
                         : rail
-                          ? "text-[#17385e] hover:bg-white dark:text-foreground dark:hover:bg-muted"
+                          ? "text-foreground hover:bg-muted"
                           : "text-foreground hover:bg-muted",
                     )}
                   >
@@ -399,7 +399,7 @@ function AuthenticatedShell({ role }: { role: RoleKey }) {
       <aside
         className={cx(
           "fixed inset-y-0 left-0 z-30 hidden flex-col overflow-hidden shadow-[inset_-1px_0_0_var(--color-border)] transition-[width,background-color] duration-300 ease-in-out lg:flex",
-          collapsed ? "w-[4.5rem] bg-[#e8eff8] dark:bg-card" : "w-64 bg-card",
+          collapsed ? "w-[4.5rem] bg-card" : "w-64 bg-card",
         )}
       >
         <div className="flex h-16 shrink-0 items-center bg-header px-[18px]">
@@ -440,7 +440,7 @@ function AuthenticatedShell({ role }: { role: RoleKey }) {
           <button
             type="button"
             aria-label="Close navigation"
-            className="absolute inset-0 bg-foreground/30 animate-in fade-in-0"
+            className="absolute inset-0 bg-foreground/30 dark:bg-background/75 animate-in fade-in-0"
             onClick={() => setDrawerOpen(false)}
           />
           <aside
@@ -807,7 +807,7 @@ function AuthenticatedShell({ role }: { role: RoleKey }) {
           aria-modal="false"
           aria-label="Chat"
           className={cx(
-            "fixed right-3 bottom-3 z-50 flex flex-col overflow-hidden rounded-2xl border border-blue-100 bg-white shadow-2xl animate-in fade-in-0 slide-in-from-bottom-2 duration-150 dark:border-border dark:bg-popover dark:text-popover-foreground",
+            "fixed right-3 bottom-3 z-50 flex flex-col overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-2xl animate-in fade-in-0 slide-in-from-bottom-2 duration-150",
             chatBig
               ? "h-[calc(100dvh-5rem)] w-[min(1100px,calc(100vw-24px))]"
               : "h-[min(640px,calc(100dvh-5rem))] w-[min(420px,calc(100vw-24px))]",
@@ -815,10 +815,8 @@ function AuthenticatedShell({ role }: { role: RoleKey }) {
         >
           <header className="flex items-center justify-between border-b border-border px-4 py-3">
             <div>
-              <h2 className="font-semibold text-[#17385e] dark:text-foreground">Chat</h2>
-              <p className="text-xs text-slate-500 dark:text-muted-foreground">
-                InternMatch messages
-              </p>
+              <h2 className="font-semibold text-foreground">Chat</h2>
+              <p className="text-xs text-muted-foreground">InternMatch messages</p>
             </div>
             <div className="flex items-center gap-1">
               <button
@@ -911,7 +909,7 @@ function ActivityBar() {
         busy ? "opacity-100" : "opacity-0",
       )}
     >
-      <div className="im-activity h-full w-1/3 bg-amber-300" />
+      <div className="im-activity h-full w-1/3 bg-warn-light" />
     </div>
   );
 }

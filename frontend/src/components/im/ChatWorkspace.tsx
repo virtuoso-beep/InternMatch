@@ -234,7 +234,7 @@ export function ChatWorkspace({ compact = false }: { compact?: boolean }) {
                   className={cx(
                     "rounded-full px-2.5 py-1 text-xs font-medium",
                     filter === value
-                      ? "bg-brand text-brand-foreground"
+                      ? "bg-brand-solid text-brand-solid-foreground"
                       : "bg-muted/70 text-muted-foreground hover:text-foreground",
                   )}
                 >
@@ -303,7 +303,7 @@ export function ChatWorkspace({ compact = false }: { compact?: boolean }) {
                                 : "No messages yet"}
                           </span>
                           {unread > 0 && (
-                            <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-brand px-1.5 text-[11px] font-bold text-brand-foreground">
+                            <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-brand-solid px-1.5 text-[11px] font-bold text-brand-solid-foreground">
                               {unread > 99 ? "99+" : unread}
                             </span>
                           )}
@@ -539,7 +539,7 @@ function ThreadView({
                       className={cx(
                         "rounded-2xl px-3 py-2 text-sm shadow-xs",
                         mine
-                          ? "rounded-br-md bg-brand text-brand-foreground"
+                          ? "rounded-br-md bg-brand-solid text-brand-solid-foreground"
                           : "rounded-bl-md bg-card",
                       )}
                     >

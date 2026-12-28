@@ -135,7 +135,7 @@ export function StoredRecommendations({ enrollmentId }: { enrollmentId: number }
               className={
                 "rounded-full border px-5 py-2 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand " +
                 (filter === option
-                  ? "border-brand bg-brand text-brand-foreground"
+                  ? "border-brand bg-brand-solid text-brand-solid-foreground"
                   : "border-border bg-card hover:bg-muted")
               }
             >

@@ -2,7 +2,7 @@
 
 The rules every redesigned page follows. Tokens live in `frontend/src/styles.css`; shared components in `frontend/src/components/im/ui.tsx`, `ds.tsx` and `charts.tsx`; status colours in `frontend/src/lib/status.ts`.
 
-**Colours are the system's existing colours.** The redesign changes layout, components, states and charts, not the palette. No colour value in `styles.css` was changed.
+**One colour: maroon.** Status is shown by how deep the maroon is, and always by a label. No green, amber or blue. Every screen uses the tokens below; pages do not define their own colours or use Tailwind's palette classes (`bg-sky-500`). Exceptions: the paper forms and signature pad (white paper, blue ink) and the university seal.
 
 ## 1. Principles
 
@@ -18,29 +18,29 @@ The rules every redesigned page follows. Tokens live in `frontend/src/styles.css
 |---|---|---|
 | Brand (UM maroon) | `--brand` | `oklch(0.35 0.11 18)` |
 | Brand soft | `--brand-soft` | `oklch(0.955 0.018 20)` |
+| Filled maroon (buttons, chosen tabs, ticked boxes) | `--brand-solid` / `--brand-solid-foreground` | same maroon with white text; `oklch(0.42 0.12 18)` in dark mode |
 | Page background | `--background` | `oklch(0.968 0.003 250)` |
 | Card | `--card` | white |
 | Text | `--foreground` | `oklch(0.22 0.01 260)` |
 | Secondary text | `--muted-foreground` | `oklch(0.53 0.015 258)` |
 | Border | `--border` | `oklch(0.915 0.006 255)` |
-| Success | `--success` / `--success-soft` | `oklch(0.48 0.11 165)` / `oklch(0.95 0.03 165)` |
-| Warning | `--warn` / `--warn-soft` | `oklch(0.62 0.13 70)` / `oklch(0.96 0.045 85)` |
-| Info | `--info` / `--info-soft` | `oklch(0.55 0.13 250)` / `oklch(0.95 0.03 250)` |
-| Destructive actions | `--destructive` | `oklch(0.55 0.2 27)` |
-| Navigation rail (collapsed) | fixed values | `#e8eff8`, active `#d2e3fc`, text `#17385e` |
+| Success (deep maroon) | `--success` / `--success-soft` | `oklch(0.35 0.11 18)` / `oklch(0.93 0.032 18)` |
+| Waiting (rose) | `--warn` / `--warn-soft` | `oklch(0.5 0.125 18)` / `oklch(0.968 0.013 18)` |
+| Info (greyed maroon) | `--info` / `--info-soft` | `oklch(0.47 0.045 18)` / `oklch(0.95 0.008 18)` |
+| Destructive actions | `--destructive` | `oklch(0.45 0.155 20)` |
 
 Dark mode uses the existing `.dark` token set (already defined in `styles.css`). The theme menu in the header offers Light, Dark and Match device; the choice is stored per browser and applied before the first paint (`lib/theme.ts`).
 
 ## 3. Status colours
 
-One mapping, `statusTone()` in `lib/status.ts`, used by badges (`Pill`) and charts (`TONE_COLOR`), so a chart segment always matches its badge. The rules are the existing ones:
+One mapping, `statusTone()` in `lib/status.ts`, used by badges (`Pill`) and charts (`TONE_COLOR`). In charts, the deeper the maroon, the more complete:
 
 | Tone | Statuses | Badge | Chart colour |
 |---|---|---|---|
-| success | approved, active, verified, deployed, on track, submitted, published, completed | green on light green | `--success` |
-| warn | pending, draft, expiring, under review, flagged | amber on light amber | `--warn` |
-| brand (problem) | missing, disabled, at risk, closed, failed, unplaced, expired, terminated | maroon on light maroon | `--brand` |
-| info | used explicitly for "in progress" chart parts | blue on light blue | `--info` |
+| success | approved, active, verified, deployed, on track, submitted, published, completed | deep maroon on light maroon | `--chart-1` (deepest) |
+| warn | pending, draft, expiring, under review, flagged | rose on very light rose | `--chart-3` |
+| brand (problem) | missing, disabled, at risk, closed, failed, unplaced, expired, terminated | white on solid maroon | `--chart-5` (palest: not done) |
+| info | used explicitly for "in progress" chart parts | greyed maroon | `--chart-4` |
 | muted | anything else | grey | `--muted-foreground` |
 
 Badges always show a text label (and a coloured dot), so status is never conveyed by colour alone. `"danger"` is accepted as an alias of the brand problem tone.

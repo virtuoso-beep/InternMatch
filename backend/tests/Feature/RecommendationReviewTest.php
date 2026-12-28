@@ -99,6 +99,17 @@ class RecommendationReviewTest extends TestCase
         $together = $rows->where('opportunity_id', $first[0]->opportunity_id);
         $this->assertSame($first->pluck('id')->reverse()->values()->all(), $together->pluck('id')->values()->all());
         $this->assertSame(4, $together->keys()->last() - $together->keys()->first());
+
+        // The page asks for every company first, then for the students of the one that is open.
+        $overview = $this->getJson('/api/v1/recommendation-reviews?overview=1&status=unreviewed')->assertOk()->assertJsonPath('counts.all', 12)->json('companies');
+        $this->assertCount(8, $overview);
+        $company = collect($overview)->firstWhere('opportunity_id', $first[0]->opportunity_id);
+        $this->assertSame([5, 3], [$company['students'], $company['suggested']]); // ranks 1 to 5: three are top matches
+        $this->assertNotContains($hidden->opportunity_id, collect($overview)->pluck('opportunity_id'));
+        $one = $this->getJson("/api/v1/recommendation-reviews?by_company=1&opportunity_id={$company['opportunity_id']}&program_term_id={$company['program_term_id']}")->assertOk()->json('data');
+        $this->assertSame($first->pluck('id')->reverse()->values()->all(), collect($one)->pluck('id')->all());
+        $this->getJson("/api/v1/recommendation-reviews?by_company=1&opportunity_id={$hidden->opportunity_id}")->assertOk()->assertJsonCount(0, 'data');
+        $this->getJson('/api/v1/recommendation-reviews?overview=1&status=reviewed')->assertOk()->assertJsonCount(0, 'companies');
     }
 
     public function test_answers_are_saved_one_student_at_a_time_and_say_if_they_match_the_suggestion(): void

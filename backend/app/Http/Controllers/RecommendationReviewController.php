@@ -3,11 +3,15 @@
 namespace App\Http\Controllers;
 
 use App\Enums\Role;
+use App\Models\AcademicTerm;
+use App\Models\User;
 use App\Services\OpportunityEligibility;
 use App\Services\RecommendationReview;
 use App\Support\AcademicCalendar;
 use App\Support\SyntheticData;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 class RecommendationReviewController extends Controller
@@ -16,7 +20,9 @@ class RecommendationReviewController extends Controller
     {
         abort_unless($request->user()->role === Role::Coordinator, 403);
         // Tabs, search and program apply to every recommendation, not one page; the tab counts cover them all.
-        $filters = $request->validate(['status' => ['nullable', 'in:unreviewed,reviewed'], 'search' => ['nullable', 'string', 'max:100'], 'program' => ['nullable', 'string', 'max:20'], 'by_company' => ['nullable', 'boolean']]);
+        $filters = $request->validate(['status' => ['nullable', 'in:unreviewed,reviewed'], 'search' => ['nullable', 'string', 'max:100'], 'program' => ['nullable', 'string', 'max:20'], 'by_company' => ['nullable', 'boolean'],
+            // The page lists every company first (overview), then asks for the students of the one that is open.
+            'overview' => ['nullable', 'boolean'], 'opportunity_id' => ['nullable', 'integer'], 'program_term_id' => ['nullable', 'integer']]);
         $judged = fn ($query) => $query->select(DB::raw(1))->from('placement_judgments')->whereNull('placement_judgments.set_aside_at')
             ->join('recommendations as jr', 'jr.id', '=', 'placement_judgments.recommendation_id')
             ->whereColumn('jr.student_enrollment_id', 'recommendations.student_enrollment_id')->whereColumn('jr.opportunity_id', 'recommendations.opportunity_id');
@@ -33,6 +39,8 @@ class RecommendationReviewController extends Controller
             // Male-only or female-only companies are left out for students they do not accept.
             ->whereRaw(OpportunityEligibility::SAVED_SEX_FILTER)
             ->when($filters['program'] ?? null, fn ($q, $code) => $q->whereHas('studentEnrollment.programTerm.program', fn ($p) => $p->where('code', $code)))
+            ->when($filters['opportunity_id'] ?? null, fn ($q, $id) => $q->where('recommendations.opportunity_id', $id))
+            ->when($filters['program_term_id'] ?? null, fn ($q, $id) => $q->whereHas('studentEnrollment', fn ($e) => $e->where('program_term_id', $id)))
             ->when(trim($filters['search'] ?? ''), fn ($q, $search) => $q->where(fn ($q) => $q
                 ->whereHas('studentEnrollment.student.user', fn ($u) => $u->withTrashed()->where('name', 'like', "%{$search}%"))
                 ->orWhere('snapshot->host_name', 'like', "%{$search}%")
@@ -43,6 +51,10 @@ class RecommendationReviewController extends Controller
             ->when(($filters['status'] ?? null) === 'reviewed', fn ($q) => $q->whereExists($judged))
             ->when(($filters['status'] ?? null) === 'unreviewed', fn ($q) => $q->whereNotExists($judged))
             ->with(['studentEnrollment.student.user', 'studentEnrollment.programTerm.program', 'studentEnrollment.programTerm.academicTerm', 'studentEnrollment.student.studentCompetencies.competency', 'opportunity.competencies']);
+        if ($request->boolean('overview')) {
+            return response()->json(['companies' => $this->companies($filtered()->select('recommendations.id')), 'counts' => $counts,
+                'programs' => $this->programs($request->user())], headers: ['Cache-Control' => 'no-store']);
+        }
         // The page lists companies, each with the batch of students matched to it. A page holds whole companies, newest
         // semester first; inside a company, the students who have it nearest the top of their own list come first.
         $companies = null;
@@ -68,9 +80,7 @@ class RecommendationReviewController extends Controller
             ->whereIn('pl.student_enrollment_id', $records->pluck('student_enrollment_id')->unique())->whereIn('pl.status', ['approved', 'active', 'completed'])
             ->orderByRaw("pl.status = 'completed'")->orderByDesc('pl.starts_on')->orderByDesc('pl.id')
             ->get(['pl.student_enrollment_id', 'pl.status', 'h.name'])->unique('student_enrollment_id')->keyBy('student_enrollment_id');
-        $programs = RecommendationReview::query($request->user())->join('student_enrollments as e', 'e.id', '=', 'recommendations.student_enrollment_id')
-            ->join('program_terms as t', 't.id', '=', 'e.program_term_id')->join('programs as p', 'p.id', '=', 't.program_id')
-            ->distinct()->orderBy('p.code')->pluck('p.code');
+        $programs = $this->programs($request->user());
         // Judgments follow the student and the company, so a list generated again still shows them.
         $history = DB::table('placement_judgments as j')->join('recommendations as r', 'r.id', '=', 'j.recommendation_id')->leftJoin('users as u', 'u.id', '=', 'j.coordinator_id')->whereNull('j.set_aside_at')
             ->whereIn('r.student_enrollment_id', $records->pluck('student_enrollment_id')->unique())
@@ -104,6 +114,30 @@ class RecommendationReviewController extends Controller
         $page = $companies ? [...$companies->toArray(), 'data' => $records->map($rows)->all()] : $records->through($rows)->toArray();
 
         return response()->json([...$page, 'counts' => $counts, 'programs' => $programs], headers: ['Cache-Control' => 'no-store']);
+    }
+
+    /** Every company of the chosen recommendations, newest semester first, with how many students it has. */
+    private function companies(Builder $ids): array
+    {
+        $rows = DB::table('recommendations as r')->join('student_enrollments as e', 'e.id', '=', 'r.student_enrollment_id')
+            ->join('program_terms as t', 't.id', '=', 'e.program_term_id')->join('programs as p', 'p.id', '=', 't.program_id')
+            ->join('academic_terms as a', 'a.id', '=', 't.academic_term_id')->join('opportunities as o', 'o.id', '=', 'r.opportunity_id')
+            ->join('host_establishments as h', 'h.id', '=', 'o.host_establishment_id')->whereIn('r.id', $ids)
+            ->groupBy('t.id', 'a.id', 'o.id', 'a.starts_on', 'p.code', 'h.name', 'o.title')
+            ->orderByDesc('a.starts_on')->orderBy('p.code')->orderBy('h.name')->orderBy('t.id')->orderBy('o.id')
+            ->selectRaw('t.id as program_term_id, a.id as term_id, o.id as opportunity_id, p.code as program, h.name as host_name, o.title as opportunity_title, count(*) as students, sum(r.`rank` <= 3) as suggested, max(r.similarity_score) as best')->get();
+        $terms = AcademicTerm::findMany($rows->pluck('term_id')->unique())->keyBy('id');
+
+        return $rows->map(fn ($row) => ['program_term_id' => $row->program_term_id, 'opportunity_id' => $row->opportunity_id, 'host_name' => $row->host_name,
+            'opportunity_title' => $row->opportunity_title, 'batch' => $row->program.' · '.AcademicCalendar::label($terms[$row->term_id]),
+            'students' => (int) $row->students, 'suggested' => (int) $row->suggested, 'best' => round((float) $row->best, 4)])->all();
+    }
+
+    private function programs(User $user): Collection
+    {
+        return RecommendationReview::query($user)->join('student_enrollments as e', 'e.id', '=', 'recommendations.student_enrollment_id')
+            ->join('program_terms as t', 't.id', '=', 'e.program_term_id')->join('programs as p', 'p.id', '=', 't.program_id')
+            ->distinct()->orderBy('p.code')->pluck('p.code');
     }
 
     /** The coordinator checked the students on one short page (up to 5, each set to its suggestion) and saves them. */

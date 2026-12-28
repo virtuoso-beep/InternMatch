@@ -355,7 +355,7 @@ function SupervisorButtons({
             className={cx(
               "rounded-lg border px-3.5 py-2 text-sm font-medium",
               on
-                ? "border-brand bg-brand text-brand-foreground"
+                ? "border-brand bg-brand-solid text-brand-solid-foreground"
                 : "border-input bg-card hover:bg-muted",
             )}
           >

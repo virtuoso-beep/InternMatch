@@ -86,7 +86,7 @@ function Steps({ stage }: { stage: string }) {
               (i < at
                 ? "bg-success-soft text-success"
                 : i === at
-                  ? "bg-brand text-brand-foreground"
+                  ? "bg-brand-solid text-brand-solid-foreground"
                   : "bg-muted text-muted-foreground")
             }
             aria-current={i === at ? "step" : undefined}

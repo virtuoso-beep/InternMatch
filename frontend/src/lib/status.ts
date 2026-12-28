@@ -51,13 +51,13 @@ export function statusTone(status: string): Tone {
   return "muted";
 }
 
-/** Solid colour for a tone (chart segments, dots). Same colours as the badges. */
+/** Solid colour for a tone in charts: one maroon, deeper the more complete it is. */
 export const TONE_COLOR: Record<Tone, string> = {
-  brand: "var(--brand)",
-  danger: "var(--brand)",
-  success: "var(--success)",
-  warn: "var(--warn)",
-  info: "var(--info)",
+  brand: "var(--chart-5)",
+  danger: "var(--chart-5)",
+  success: "var(--chart-1)",
+  warn: "var(--chart-3)",
+  info: "var(--chart-4)",
   muted: "var(--muted-foreground)",
 };
 

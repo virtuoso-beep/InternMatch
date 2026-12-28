@@ -203,7 +203,7 @@ function RatingSummary({ item }: { item: Evaluation }) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-4 rounded-xl border bg-gradient-to-br from-brand/5 to-transparent p-4">
-        <div className="grid size-16 place-items-center rounded-full bg-brand text-xl font-bold text-white">
+        <div className="grid size-16 place-items-center rounded-full bg-brand-solid text-xl font-bold text-brand-solid-foreground">
           {overall === null ? "—" : overall.toFixed(1)}
         </div>
         <div className="min-w-0">
@@ -519,7 +519,7 @@ export function EvaluationPanel({
                   </SignButton>
                 )}
               <a
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand px-3 text-sm font-medium text-white"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand-solid px-3 text-sm font-medium text-brand-solid-foreground"
                 href={pdfUrl(placementId, viewing.id)}
               >
                 <Download size={16} aria-hidden="true" />
@@ -639,7 +639,7 @@ function EvaluationRow({
         )}
       </div>
       {item.status === "draft" && item.form_details?.returned_reason && (
-        <p className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
+        <p className="rounded-lg border border-warn/40 bg-warn-soft p-2 text-foreground">
           {item.form_details.returned_by ?? "The coordinator"} asked for a correction:{" "}
           {item.form_details.returned_reason}
         </p>
@@ -851,7 +851,7 @@ function EvaluationModal({
                               onClick={() => setScore(item.id, String(value))}
                               className={`h-9 min-w-9 rounded-lg border px-3 text-sm font-semibold transition-colors ${
                                 chosen
-                                  ? "border-brand bg-brand text-white"
+                                  ? "border-brand bg-brand-solid text-brand-solid-foreground"
                                   : "border-border bg-card hover:bg-muted"
                               }`}
                             >
@@ -991,7 +991,7 @@ function OfficialEditor({
       }}
     >
       {returned && (
-        <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
+        <p className="rounded-lg border border-warn/40 bg-warn-soft p-3 text-sm text-foreground">
           {returned.by ?? "The coordinator"} asked for a correction: {returned.reason}
         </p>
       )}

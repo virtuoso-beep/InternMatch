@@ -2,6 +2,28 @@
 
 Records every page and component changed by the UI redesign. Colours are unchanged in light mode. Dark mode uses a dedicated palette (see DESIGN_SYSTEM.md). No backend code, route, API response or business rule was changed.
 
+## 2026-12-29: Simpler AI Matching Model page
+
+- The maroon scorecard (big number, dots, legend, warning box) is now one sentence with the guessing comparison, above the tabs in the same card.
+- Precision, recall and F1 are only in the Accuracy tab, beside similarity alone. The four coloured boxes there are a plain list.
+
+## 2026-12-29: One colour, maroon
+
+- Green, amber, gold and blue are replaced by shades of maroon on every page, in light and dark mode, including the management panel.
+- Badges: deep maroon on light maroon for good or finished, rose for waiting, white on solid maroon for problems. Charts: the deeper, the more complete. Labels are unchanged.
+- Accessibility Map: maroon that gets lighter with distance. Rotation timetable: one shade of maroon per platoon.
+- Dark mode: buttons stay maroon with white text, and the shade behind pop-up boxes is dark (it was white).
+- Kept: the university seal, and the paper forms and signatures (white paper, blue ink).
+
+## 2026-12-29: Recommendations page
+
+- One screen: companies on the left, the students who fit the chosen company on the right, with their score, skills and quick answers. On a phone, tapping a company opens its students.
+- Suggested students first, or All. The full review (with Unsure and earlier reviews) opens from the student's name.
+- Removed from the page: the review-progress card, the green notice bar and the long explanations. The score help tip stays.
+- The judging box shows 10 students per page instead of 5, so there are half as many Next clicks. Answers are still sent five at a time.
+- `GET /recommendation-reviews` also accepts `overview=1`, `opportunity_id` and `program_term_id`. Ranking and saved data are unchanged.
+- New: `RecommendationsPage.tsx`, `RecommendationDialogs.tsx`. Removed: `RankingSummary.tsx`.
+
 ## 2026-12-29: Faster loading
 
 - Port 8080 now serves the built app instead of the development server: about 80 files per page instead of 230. After a frontend change, run `docker compose restart frontend`; `FRONTEND_MODE=dev` brings live reload back. (`docker-compose.yml`, `frontend/serve-local.mjs`)

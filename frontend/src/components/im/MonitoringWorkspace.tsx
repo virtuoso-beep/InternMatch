@@ -645,7 +645,7 @@ export function PlacementMonitoring({
               type="button"
               aria-pressed={tab === name}
               onClick={() => setTab(name)}
-              className={`rounded-full border px-4 py-2 text-sm font-medium ${tab === name ? "border-brand bg-brand text-brand-foreground" : "bg-card hover:bg-muted"}`}
+              className={`rounded-full border px-4 py-2 text-sm font-medium ${tab === name ? "border-brand bg-brand-solid text-brand-solid-foreground" : "bg-card hover:bg-muted"}`}
             >
               {name === "Time logs" ? "Attendance" : name}
             </button>
@@ -1182,7 +1182,7 @@ const niceDate = (value: string | null | undefined) =>
 const formatHours = (minutes: number) => String(Math.round((minutes / 60) * 10) / 10);
 const JOURNAL_STATE: Record<string, { label: string; tone: Tone }> = {
   draft: { label: "Draft (not sent yet)", tone: "muted" },
-  submitted: { label: "Sent, waiting for review", tone: "info" },
+  submitted: { label: "Sent, waiting for review", tone: "warn" },
   approved: { label: "Approved", tone: "success" },
   rejected: { label: "Returned for correction", tone: "warn" },
 };

@@ -226,7 +226,7 @@ export function ProgramAnalytics({
                 valueLabel="Enrollment records"
                 unit="records"
                 series={[
-                  { key: "enrolled", label: "Enrolled", color: SERIES_COLORS[0]! },
+                  { key: "enrolled", label: "Enrolled", color: SERIES_COLORS[4]! },
                   { key: "placed", label: "Placed", color: TONE_COLOR.info },
                   { key: "completed", label: "Completed", color: TONE_COLOR.success },
                 ]}
@@ -527,7 +527,7 @@ export function ProgramAnalytics({
               valueLabel="Enrollment records"
               unit="records"
               series={[
-                { key: "enrolled", label: "Enrolled", color: SERIES_COLORS[0]! },
+                { key: "enrolled", label: "Enrolled", color: SERIES_COLORS[4]! },
                 { key: "placed", label: "Placed", color: TONE_COLOR.info },
                 { key: "completed", label: "Completed", color: TONE_COLOR.success },
               ]}

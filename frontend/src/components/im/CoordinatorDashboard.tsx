@@ -178,9 +178,9 @@ export function CoordinatorDashboard() {
   const awaiting = stat("Students awaiting placement");
   const status = [
     { label: "Awaiting placement", value: awaiting, color: "var(--muted-foreground)" },
-    { label: "Pending decision", value: stat("Pending placements"), color: "var(--warn)" },
-    { label: "Active", value: stat("Active placements"), color: "var(--info)" },
-    { label: "Completed", value: stat("Completed placements"), color: "var(--success)" },
+    { label: "Pending decision", value: stat("Pending placements"), color: "var(--chart-3)" },
+    { label: "Active", value: stat("Active placements"), color: "var(--chart-4)" },
+    { label: "Completed", value: stat("Completed placements"), color: "var(--chart-1)" },
   ];
   const programs = analytics.data?.programs ?? [];
   const enrolled = programs.reduce((n, p) => n + p.enrollments, 0);
@@ -358,7 +358,7 @@ export function CoordinatorDashboard() {
               xKey="band"
               unit="recommendations"
               height={240}
-              series={[{ key: "students", label: "Recommendations", color: "var(--info)" }]}
+              series={[{ key: "students", label: "Recommendations", color: "var(--chart-4)" }]}
             />
           )}
         </Panel>

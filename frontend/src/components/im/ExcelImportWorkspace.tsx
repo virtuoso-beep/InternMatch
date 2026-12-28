@@ -253,7 +253,7 @@ export function ExcelImportWorkspace({ module }: { module: ImportModule }) {
             <input
               type="file"
               accept=".xlsx,.xls"
-              className="my-3 block w-full max-w-md cursor-pointer rounded-md border border-dashed border-border bg-background p-2 text-sm file:mr-3 file:cursor-pointer file:rounded-md file:border-0 file:bg-brand file:px-4 file:py-2 file:text-sm file:font-semibold file:text-brand-foreground hover:border-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+              className="my-3 block w-full max-w-md cursor-pointer rounded-md border border-dashed border-border bg-background p-2 text-sm file:mr-3 file:cursor-pointer file:rounded-md file:border-0 file:bg-brand-solid file:px-4 file:py-2 file:text-sm file:font-semibold file:text-brand-solid-foreground hover:border-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
               onChange={(e) => setFile(e.target.files?.[0] ?? null)}
             />
           </label>

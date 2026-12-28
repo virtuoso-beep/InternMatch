@@ -479,7 +479,7 @@ export function AccessibilityMap({
                 <button
                   type="button"
                   onClick={() => change("all")}
-                  className="mt-3 h-9 rounded-lg bg-brand px-3.5 text-sm font-semibold text-brand-foreground"
+                  className="mt-3 h-9 rounded-lg bg-brand-solid px-3.5 text-sm font-semibold text-brand-solid-foreground"
                 >
                   {student ? "See companies I can apply to" : "See all companies"}
                 </button>
@@ -641,7 +641,7 @@ function Row({
           aria-hidden="true"
           className={cx(
             "grid shrink-0 place-items-center rounded-full text-xs font-semibold text-white tabular-nums",
-            byStudents ? "im-bg-far size-8" : `size-3 im-bg-${bandOf(host.distance_km)}`,
+            byStudents ? "im-bg-near size-8" : `size-3 im-bg-${bandOf(host.distance_km)}`,
           )}
         >
           {byStudents ? (host.interns_count ?? 0) : null}
