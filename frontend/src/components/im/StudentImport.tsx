@@ -231,7 +231,7 @@ export function StudentImport() {
         </p>
         <p className="mt-1 text-sm text-muted-foreground">
           {sent > 0
-            ? `${sent} activation ${sent === 1 ? "e-mail was" : "e-mails were"} sent. Each student opens the link to set their own password.`
+            ? `${sent} activation ${sent === 1 ? "e-mail is" : "e-mails are"} being sent. Each student opens the link to set their own password.`
             : "No new accounts, so no activation e-mails were needed."}
           {result.activation_email_failed
             ? ` ${result.activation_email_failed} e-mail(s) could not be sent; re-send from the student's profile.`
@@ -347,7 +347,7 @@ export function StudentImport() {
             type="file"
             accept=".xlsx,.xls"
             disabled={!!busy || !program || !term}
-            className="mt-1 block w-full max-w-sm cursor-pointer rounded-md border border-dashed border-border bg-background p-2 text-sm file:mr-3 file:cursor-pointer file:rounded-md file:border-0 file:bg-brand file:px-4 file:py-2 file:text-sm file:font-semibold file:text-brand-foreground"
+            className="mt-1 block w-full max-w-sm cursor-pointer rounded-md border border-dashed border-border bg-background p-2 text-sm file:mr-3 file:cursor-pointer file:rounded-md file:border-0 file:bg-brand-solid file:px-4 file:py-2 file:text-sm file:font-semibold file:text-brand-solid-foreground"
             onChange={(e) => {
               const file = e.target.files?.[0];
               e.target.value = "";

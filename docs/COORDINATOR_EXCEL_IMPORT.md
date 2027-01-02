@@ -70,7 +70,8 @@ The archived BSA HTEs are linked to BSA only when both their prefixed source cod
 - Every endpoint requires an active coordinator; batches are private to their uploader. Imports are restricted to the coordinator’s assigned active programs.
 - Confirmation rechecks ownership, program assignment, preview revision and current database conflicts. Confirming a completed batch returns its original result.
 - Imports are serialized with a database advisory lock; each row saves transactionally. Successful results are audited. No outgoing emails are sent by import.
-- Limits: 10 MB upload, 25 sheets, 100 columns, 10,000 nonempty workbook rows, 10,000 physical rows per sheet, 25,000 physical rows total, 1,000 records per confirmed batch, 50 MB expanded XLSX content. Split larger workbooks/batches.
+- Limits: 10 MB upload, 25 sheets, 100 columns, 10,000 nonempty workbook rows, 10,000 physical rows per sheet, 25,000 physical rows total, 1,000 records per confirmed batch, 50 MB expanded XLSX content. Split larger workbooks/batches. When a workbook with several sheets is over the row limits, its largest sheets (normally time logs and evaluation scores, which are not imported here) are left out and the rest is read.
+- Activation e-mails are sent by the queue worker after the import is confirmed, so a whole class does not wait for the mail server.
 - Formula cells must be replaced with verified values; import does not evaluate formulas. Date formats and zero-padded Student IDs are retained.
 - PHPSpreadsheet is declared in Composer. `backend/Dockerfile` installs GD and loads `imports.ini` (10 MB upload, 12 MB POST, 256 MB memory). Rebuild backend/worker/scheduler images for fresh deployments, then run the additive migrations.
 - Database tests use `internmatch_docker_testing`. Never run reset migrations against the live database.

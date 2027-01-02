@@ -26,7 +26,7 @@ class ProgramFeatureController extends Controller
     public function update(Request $request, ProgramTerm $programTerm)
     {
         $user = $request->user();
-        abort_unless($user->hasPermission(Permission::ManageAcademicRecords)
+        abort_unless(($user->role === Role::Admin && $user->hasPermission(Permission::ManageAcademicRecords))
             || ($user->role === Role::Coordinator && $user->programs()->where('programs.id', $programTerm->program_id)->exists()), 403);
         $data = $request->validate([
             'report_every_weeks' => ['required', 'integer', Rule::in([1, 2])],

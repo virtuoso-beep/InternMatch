@@ -55,3 +55,42 @@ export function timeLabel(iso: string | undefined) {
       })
     : null;
 }
+
+export type Counted = { note: string; state: "done" | "wait" | "idle" };
+
+/** The note and state of a dashboard step that counts up to a total: "28 of 30 placed". */
+export function counted(loaded: boolean, done: number, of: number, word: string): Counted {
+  if (!loaded) return { note: "Not loaded", state: "idle" };
+  if (!of) return { note: "None yet", state: "idle" };
+  return {
+    note: `${num(Math.min(done, of))} of ${num(of)} ${word}`,
+    state: done >= of ? "done" : done > 0 ? "wait" : "idle",
+  };
+}
+
+/** Every page of a list, for figures that must cover all of it. */
+export function useAllPages<T>(path: string | null, revision: number) {
+  const [state, setState] = useState<{ rows: T[] | null; error: string }>({
+    rows: null,
+    error: "",
+  });
+  useEffect(() => {
+    let active = true;
+    setState({ rows: null, error: "" });
+    if (!path) return;
+    const page = (n: number) =>
+      api<{ data: T[]; last_page: number }>(`${path}${path.includes("?") ? "&" : "?"}page=${n}`);
+    const load = async () => {
+      const first = await page(1);
+      const rest = await Promise.all(
+        Array.from({ length: first.last_page - 1 }, (_, i) => page(i + 2)),
+      );
+      if (active) setState({ rows: [first, ...rest].flatMap((p) => p.data), error: "" });
+    };
+    load().catch((cause: Error) => active && setState({ rows: null, error: cause.message }));
+    return () => {
+      active = false;
+    };
+  }, [path, revision]);
+  return state;
+}

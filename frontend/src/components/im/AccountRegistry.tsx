@@ -1,8 +1,10 @@
+import { useSimpleLook } from "./look";
+import { MoreMenu } from "./MoreMenu";
 import { capitalizeName } from "@/lib/personName";
 import { Select } from "./Select";
 import { RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { api, mutate } from "@/lib/api";
+import { listApi, api, mutate } from "@/lib/api";
 import type { PlacementReference } from "@/lib/placement";
 import { useSessionUser } from "./SessionGuard";
 import { Plus } from "lucide-react";
@@ -18,6 +20,9 @@ import {
   FormSection,
   Modal,
   PageHeader,
+  Pill,
+  Row,
+  Table,
   ListPager,
 } from "./ui";
 import { ConfirmButton } from "./actions";
@@ -83,7 +88,7 @@ export function AccountRegistry({ studentsOnly = false }: { studentsOnly?: boole
     // Keep what is on screen until the new results arrive, so nothing jumps.
     setLoadError("");
     Promise.all([
-      api<{
+      listApi<{
         data: Account[];
         last_page: number;
         total?: number;
@@ -110,33 +115,176 @@ export function AccountRegistry({ studentsOnly = false }: { studentsOnly?: boole
     };
   }, [page, revision, search, roleFilter, statusFilter, studentsOnly]);
   const visible = items;
+  const simple = useSimpleLook();
+  const addButton = (
+    <Button
+      onClick={() => {
+        setFormError(null);
+        setCreating(true);
+      }}
+    >
+      <Plus size={16} aria-hidden="true" />
+      {studentsOnly ? "Add student" : "Add user"}
+    </Button>
+  );
+  const accessActions = (account: Account) => (
+    <>
+      {account.role && actor.id !== account.id && account.status === "active" && (
+        <ConfirmButton
+          size="sm"
+          tone="danger"
+          title={`Disable ${account.name}?`}
+          description={`${account.email} can no longer sign in. Records are kept, and you can enable the account again.`}
+          confirmLabel="Disable"
+          success="Account disabled"
+          onConfirm={() =>
+            mutate(
+              `/users/${account.id}/access`,
+              { role: account.role, status: "disabled" },
+              "PATCH",
+            )
+          }
+          onDone={() => setRevision((value) => value + 1)}
+        >
+          Disable
+        </ConfirmButton>
+      )}
+      {account.role && actor.id !== account.id && account.status === "disabled" && (
+        <ConfirmButton
+          size="sm"
+          title={`Enable ${account.name}?`}
+          description={`${account.email} can sign in again with the same role and access.`}
+          confirmLabel="Enable"
+          success="Account enabled"
+          onConfirm={() =>
+            mutate(`/users/${account.id}/access`, { role: account.role, status: "active" }, "PATCH")
+          }
+          onDone={() => setRevision((value) => value + 1)}
+        >
+          Enable
+        </ConfirmButton>
+      )}
+      {account.status === "pending" && account.email && (
+        <ConfirmButton
+          size="sm"
+          title={`Send an activation link to ${account.name}?`}
+          description={`A one-time link goes to ${account.email} so the person can set their own password. It expires in 72 hours, and any earlier unused link stops working.`}
+          confirmLabel="Send link"
+          success="Activation link sent"
+          onConfirm={() => mutate(`/users/${account.id}/activation`, {}, "POST")}
+          onDone={() => setRevision((value) => value + 1)}
+        >
+          Send activation link
+        </ConfirmButton>
+      )}
+    </>
+  );
+  const toolbar = (
+    <ListToolbar
+      tabs={
+        !studentsOnly && (
+          <FilterTabs
+            label="Account roles"
+            value={roleFilter}
+            onChange={(value) => {
+              setRoleFilter(value);
+              setPage(1);
+            }}
+            options={[
+              [
+                "",
+                "All users",
+                counts ? Object.values(counts?.roles ?? {}).reduce((x, y) => x + y, 0) : undefined,
+              ],
+              ...roles.map(
+                ([value, label]) =>
+                  [value ?? "", label ?? "", counts?.roles[value ?? ""] ?? 0] as const,
+              ),
+            ]}
+          />
+        )
+      }
+      search={{
+        value: search,
+        onChange: (value) => {
+          setPage(1);
+          setSearch(value);
+        },
+        placeholder: simple
+          ? "Search by name, email or student ID"
+          : "Find a name, email or student ID",
+      }}
+      filtered={
+        statusFilter ? `${statusFilter[0]!.toUpperCase()}${statusFilter.slice(1)}` : undefined
+      }
+    >
+      <Select
+        aria-label="Account status"
+        className={selectClass}
+        value={statusFilter}
+        onChange={(event) => {
+          setStatusFilter(event.target.value);
+          setPage(1);
+        }}
+      >
+        <option value="">
+          Any status
+          {counts ? ` (${Object.values(counts.statuses).reduce((x, y) => x + y, 0)})` : ""}
+        </option>
+        {(
+          [
+            ["active", "Active"],
+            ["pending", "Pending"],
+            ["disabled", "Disabled"],
+          ] as const
+        ).map(([value, label]) => (
+          <option key={value} value={value}>
+            {label} ({counts?.statuses[value] ?? 0})
+          </option>
+        ))}
+      </Select>
+      {(search || statusFilter || (!studentsOnly && roleFilter)) && (
+        <Button
+          variant="ghost"
+          className="h-9 min-h-0"
+          onClick={() => {
+            setSearch("");
+            setRoleFilter(studentsOnly ? "student" : "");
+            setPage(1);
+            setStatusFilter("");
+          }}
+        >
+          Clear
+        </Button>
+      )}
+    </ListToolbar>
+  );
   return (
     <>
       <PageHeader
         title={studentsOnly ? "Students" : "User accounts"}
-        subtitle="Provision accounts and assign program or host access."
+        subtitle={
+          simple
+            ? "Everyone who can sign in to InternMatch."
+            : "Provision accounts and assign program or host access."
+        }
+        action={simple && addButton}
       />
       {message && (
         <p role="status" className="mb-3">
           {message}
         </p>
       )}
-      <div className="mb-5 flex gap-3">
-        <Button
-          onClick={() => {
-            setFormError(null);
-            setCreating(true);
-          }}
-        >
-          <Plus size={16} aria-hidden="true" />
-          {studentsOnly ? "Add student" : "Add user"}
-        </Button>
-        {studentsOnly && (
-          <a className="rounded border px-4 py-2 text-sm" href="/admin/student-import">
-            Import Students
-          </a>
-        )}
-      </div>
+      {!simple && (
+        <div className="mb-5 flex gap-3">
+          {addButton}
+          {studentsOnly && (
+            <a className="rounded border px-4 py-2 text-sm" href="/admin/student-import">
+              Import Students
+            </a>
+          )}
+        </div>
+      )}
       <FormModal
         open={creating}
         onClose={closeCreate}
@@ -234,195 +382,110 @@ export function AccountRegistry({ studentsOnly = false }: { studentsOnly?: boole
           </FormGrid>
         </FormSection>
       </FormModal>
+      {simple && toolbar}
       <Card>
-        <ListToolbar
-          tabs={
-            !studentsOnly && (
-              <FilterTabs
-                label="Account roles"
-                value={roleFilter}
-                onChange={(value) => {
-                  setRoleFilter(value);
-                  setPage(1);
-                }}
-                options={[
-                  [
-                    "",
-                    "All users",
-                    counts
-                      ? Object.values(counts?.roles ?? {}).reduce((x, y) => x + y, 0)
-                      : undefined,
-                  ],
-                  ...roles.map(
-                    ([value, label]) =>
-                      [value ?? "", label ?? "", counts?.roles[value ?? ""] ?? 0] as const,
-                  ),
-                ]}
-              />
-            )
-          }
-          search={{
-            value: search,
-            onChange: (value) => {
-              setPage(1);
-              setSearch(value);
-            },
-            placeholder: "Find a name, email or student ID",
-          }}
-        >
-          <Select
-            aria-label="Account status"
-            className={selectClass}
-            value={statusFilter}
-            onChange={(event) => {
-              setStatusFilter(event.target.value);
-              setPage(1);
-            }}
-          >
-            <option value="">
-              Any status
-              {counts ? ` (${Object.values(counts.statuses).reduce((x, y) => x + y, 0)})` : ""}
-            </option>
-            {(
-              [
-                ["active", "Active"],
-                ["pending", "Pending"],
-                ["disabled", "Disabled"],
-              ] as const
-            ).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label} ({counts?.statuses[value] ?? 0})
-              </option>
-            ))}
-          </Select>
-          {(search || statusFilter || (!studentsOnly && roleFilter)) && (
-            <Button
-              variant="ghost"
-              className="h-9 min-h-0"
-              onClick={() => {
-                setSearch("");
-                setRoleFilter(studentsOnly ? "student" : "");
-                setPage(1);
-                setStatusFilter("");
-              }}
-            >
-              Clear
-            </Button>
-          )}
-        </ListToolbar>
+        {!simple && toolbar}
         {loadError && <p role="alert">{loadError} Use Refresh accounts to retry.</p>}
         {!items && !loadError && <p role="status">Loading accounts…</p>}
         {items && (
           <>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b text-xs text-muted-foreground">
-                  <tr>
-                    <th className="p-3">Name / email</th>
-                    <th className="p-3 max-sm:hidden">Role</th>
-                    <th className="p-3 max-sm:hidden">Status</th>
-                    <th className="p-3">Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visible?.map((account) => (
-                    <tr key={account.id} className="border-b">
-                      <td className="p-3">
-                        <span className="font-semibold">
-                          {account.name} · {account.program_label}
-                        </span>
-                        <div className="text-muted-foreground">{account.email}</div>
-                        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs sm:hidden">
-                          <span>
-                            {roles.find(([value]) => value === account.role)?.[1] ?? "Unassigned"}
-                          </span>
-                          <span className={statusTone(account.status)}>{account.status}</span>
-                        </div>
-                      </td>
-                      <td className="p-3 max-sm:hidden">
-                        {roles.find(([value]) => value === account.role)?.[1] ?? "Unassigned"}
-                      </td>
-                      <td className="p-3 max-sm:hidden">
-                        <span className={statusTone(account.status)}>{account.status}</span>
-                      </td>
-                      <td className="p-3">
-                        <div className="flex flex-wrap gap-2">
-                          <Button size="sm" onClick={() => setSelected(account.id)}>
-                            Manage access <span className="sr-only">{account.email}</span>
-                          </Button>
-                          {account.role &&
-                            actor.id !== account.id &&
-                            account.status === "active" && (
-                              <ConfirmButton
-                                size="sm"
-                                tone="danger"
-                                title={`Disable ${account.name}?`}
-                                description={`${account.email} can no longer sign in. Records are kept, and you can enable the account again.`}
-                                confirmLabel="Disable"
-                                success="Account disabled"
-                                onConfirm={() =>
-                                  mutate(
-                                    `/users/${account.id}/access`,
-                                    { role: account.role, status: "disabled" },
-                                    "PATCH",
-                                  )
-                                }
-                                onDone={() => setRevision((value) => value + 1)}
-                              >
-                                Disable
-                              </ConfirmButton>
-                            )}
-                          {account.role &&
-                            actor.id !== account.id &&
-                            account.status === "disabled" && (
-                              <ConfirmButton
-                                size="sm"
-                                title={`Enable ${account.name}?`}
-                                description={`${account.email} can sign in again with the same role and access.`}
-                                confirmLabel="Enable"
-                                success="Account enabled"
-                                onConfirm={() =>
-                                  mutate(
-                                    `/users/${account.id}/access`,
-                                    { role: account.role, status: "active" },
-                                    "PATCH",
-                                  )
-                                }
-                                onDone={() => setRevision((value) => value + 1)}
-                              >
-                                Enable
-                              </ConfirmButton>
-                            )}
-                          {account.status === "pending" && account.email && (
-                            <ConfirmButton
-                              size="sm"
-                              title={`Send an activation link to ${account.name}?`}
-                              description={`A one-time link goes to ${account.email} so the person can set their own password. It expires in 72 hours, and any earlier unused link stops working.`}
-                              confirmLabel="Send link"
-                              success="Activation link sent"
-                              onConfirm={() =>
-                                mutate(`/users/${account.id}/activation`, {}, "POST")
-                              }
-                              onDone={() => setRevision((value) => value + 1)}
-                            >
-                              Send activation link
-                            </ConfirmButton>
-                          )}
-                        </div>
-                      </td>
+            {simple && visible && (
+              <Table head={["Name", "Role", "Status", ""]}>
+                {visible.map((account) => (
+                  <Row key={account.id}>
+                    <td>
+                      <div>
+                        <span className="font-semibold">{account.name}</span>
+                        <span className="block text-xs text-muted-foreground">{account.email}</span>
+                      </div>
+                    </td>
+                    <td>
+                      {roles.find(([value]) => value === account.role)?.[1] ?? "Unassigned"}
+                      {["student", "coordinator"].includes(account.role ?? "") &&
+                        account.program_label &&
+                        `, ${account.program_label}`}
+                    </td>
+                    <td>
+                      <Pill
+                        tone={
+                          account.status === "active"
+                            ? "success"
+                            : account.status === "pending"
+                              ? "warn"
+                              : "danger"
+                        }
+                      >
+                        {account.status}
+                      </Pill>
+                    </td>
+                    <td>
+                      <div className="flex items-center gap-1 md:justify-end">
+                        <Button size="sm" variant="outline" onClick={() => setSelected(account.id)}>
+                          Manage <span className="sr-only">{account.email}</span>
+                        </Button>
+                        {((account.role && actor.id !== account.id) ||
+                          (account.status === "pending" && account.email)) && (
+                          <MoreMenu icon size="sm" label={`More for ${account.name}`}>
+                            {accessActions(account)}
+                          </MoreMenu>
+                        )}
+                      </div>
+                    </td>
+                  </Row>
+                ))}
+              </Table>
+            )}
+            {!simple && (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="border-b text-xs text-muted-foreground">
+                    <tr>
+                      <th className="p-3">Name / email</th>
+                      <th className="p-3 max-sm:hidden">Role</th>
+                      <th className="p-3 max-sm:hidden">Status</th>
+                      <th className="p-3">Action</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {visible?.map((account) => (
+                      <tr key={account.id} className="border-b">
+                        <td className="p-3">
+                          <span className="font-semibold">
+                            {account.name} · {account.program_label}
+                          </span>
+                          <div className="text-muted-foreground">{account.email}</div>
+                          <div className="mt-2 flex flex-wrap items-center gap-2 text-xs sm:hidden">
+                            <span>
+                              {roles.find(([value]) => value === account.role)?.[1] ?? "Unassigned"}
+                            </span>
+                            <span className={statusTone(account.status)}>{account.status}</span>
+                          </div>
+                        </td>
+                        <td className="p-3 max-sm:hidden">
+                          {roles.find(([value]) => value === account.role)?.[1] ?? "Unassigned"}
+                        </td>
+                        <td className="p-3 max-sm:hidden">
+                          <span className={statusTone(account.status)}>{account.status}</span>
+                        </td>
+                        <td className="p-3">
+                          <div className="flex flex-wrap gap-2">
+                            <Button size="sm" onClick={() => setSelected(account.id)}>
+                              Manage access <span className="sr-only">{account.email}</span>
+                            </Button>
+                            {accessActions(account)}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
             {!visible?.length && (
               <p className="py-5" role="status">
                 No accounts match these filters.
               </p>
             )}
-            <p className="mt-3 text-sm text-muted-foreground">
-              Showing {visible?.length} of {total} accounts.
-            </p>
           </>
         )}
       </Card>
@@ -443,7 +506,7 @@ export function AccountRegistry({ studentsOnly = false }: { studentsOnly?: boole
               />
             ))}
       </div>
-      {last > 1 && (
+      {!!total && (
         <ListPager
           page={page}
           lastPage={last}

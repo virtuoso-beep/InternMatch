@@ -70,6 +70,20 @@ class AccountActivationTest extends TestCase
         $this->getJson('/api/v1/activation/'.$second)->assertStatus(410);
     }
 
+    public function test_a_first_link_does_not_lock_the_links_of_other_new_accounts(): void
+    {
+        $admin = User::factory()->withRole(Role::Admin)->create();
+        $student = User::factory()->withRole(Role::Student)->create(['status' => AccountStatus::Pending]);
+        $updates = 0;
+        DB::listen(function ($query) use (&$updates) {
+            $updates += (int) str_starts_with($query->sql, 'update `account_activations`');
+        });
+        $this->issue($admin, $student);
+        $this->assertSame(0, $updates); // an update that matches nothing makes two simultaneous first links deadlock
+        $this->issue($admin, $student);
+        $this->assertSame(1, $updates);
+    }
+
     public function test_coordinators_only_reach_their_programs_students_and_disabled_accounts_are_refused(): void
     {
         $enrollment = StudentEnrollment::factory()->create();

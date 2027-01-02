@@ -68,14 +68,14 @@ class EndorsementController extends Controller
     /** Coordinator and dean: letters of their programs, for one host or (without a host) all hosts. */
     public function index(Request $request, ?int $host = null)
     {
-        $hideTest = SyntheticData::excluded($request);
+        // Letters belong to a semester: only the letters of the viewer's environment, with its students only.
+        $test = SyntheticData::testView($request);
         $letters = Endorsements::visible($request->user())->when($host, fn ($q) => $q->where('host_establishment_id', $host))
-            ->when($hideTest, fn ($q) => $q->whereHas('hostEstablishment', fn ($h) => $h->where('is_synthetic', false))
-                ->whereHas('students', fn ($s) => $s->where('student_enrollments.is_synthetic', false)))
+            ->when(! $test, fn ($q) => $q->whereHas('hostEstablishment', fn ($h) => $h->where('is_synthetic', false)))
+            ->where(fn ($q) => $q->whereHas('academicTerm', fn ($t) => $t->where('is_synthetic', $test))
+                ->orWhereHas('students', fn ($s) => $s->where('student_enrollments.is_synthetic', $test)))
             ->with($this->load())->latest('received_on')->latest('id')->get();
-        if ($hideTest) {
-            $letters->each(fn ($e) => $e->setRelation('students', $e->students->where('is_synthetic', false)->values()));
-        }
+        $letters->each(fn ($e) => $e->setRelation('students', $e->students->where('is_synthetic', $test)->values()));
 
         return response()->json(['data' => $letters->map(fn ($e) => $this->present($e))->values()], headers: ['Cache-Control' => 'no-store']);
     }
@@ -83,24 +83,30 @@ class EndorsementController extends Controller
     /** Coordinator: choices for the upload form (own programs, terms, and the students the letter can cover). */
     /**
      * Upload endorsement letter → the PDF is read and the students it names are found (by Student ID, or by first and
-     * last name close together, e.g. "BUAL, Kenneth R." or "1Kenneth R. Bual"). All the coordinator's students of the
+     * last name close together, e.g. "SAMPLE, Rico R." or "1Rico R. Sample"). All the coordinator's students of the
      * program are searched, not only the chosen term: when the letter's students are in another term, that term is
      * suggested. The company the letter is addressed to is reported when it is not the chosen one. Nothing is saved.
      */
     public function scan(Request $request, int $host)
     {
         $record = $this->host($request, $host);
-        $data = $request->validate(['file' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:10240'],
+        $data = $request->validate(['file' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png,docx', 'max:10240'],
             'program_id' => ['required', 'integer'], 'academic_term_id' => ['required', 'integer']]);
         abort_unless(Endorsements::coordinatorPrograms($request->user())->contains((int) $data['program_id']), 403);
-        $test = (bool) $record->is_synthetic;
-        $withTest = ! SyntheticData::excluded($request);
-        // A typed PDF is read directly; a scanned PDF or a photo of the letter is read with OCR.
-        $text = DocumentText::read($request->file('file')->getRealPath(), $request->file('file')->getMimeType());
+        $test = SyntheticData::testView($request);
+        $withTest = false;
+        // A PDF is read both ways (its own text and its page pictures), so a student list pasted as a picture is found too.
+        $text = DocumentText::readForNames($request->file('file')->getRealPath(), $request->file('file')->getMimeType(), $request->file('file')->getClientOriginalExtension());
         $words = self::words($text);
         $positions = [];
         foreach ($words as $i => $word) {
             $positions[$word][] = $i;
+            // A scan sometimes splits a name ("BAY LOSIS"): two neighbouring letter words also count joined,
+            // at the place of the first one.
+            $next = $words[$i + 1] ?? null;
+            if ($next !== null && ! ctype_digit($word) && ! ctype_digit($next) && mb_strlen($word.$next) >= 5) {
+                $positions[$word.$next][] = $i;
+            }
         }
         // Where a name part appears, allowing small reading mistakes of a blurry scan: one wrong letter in a word of
         // 4-6 letters, two in longer words ("Dagatain" still finds "Dagatan").
@@ -119,29 +125,30 @@ class EndorsementController extends Controller
 
             return $found;
         };
-        $near = function (string $a, string $b) use ($where): bool {
-            foreach ($where($a) as $i) {
-                foreach ($where($b) as $j) {
-                    if ($i !== $j && abs($i - $j) <= 5) {
-                        return true;
-                    }
-                }
-            }
-
-            return false;
-        };
         // Student IDs as read, and with the usual OCR mix-ups fixed inside number-like words (O->0, l/I->1, S->5, B->8).
         $digits = preg_replace_callback('/(?<![\p{L}\p{N}])[0-9OoIlSB]{6}(?![\p{L}\p{N}])/u',
             fn ($m) => strtr($m[0], ['O' => '0', 'o' => '0', 'I' => '1', 'l' => '1', 'S' => '5', 'B' => '8']), $text);
-        // A letter with a Student ID column: a student found only by name must have every part of the name there
-        // (initials too), so "Kyle F. Tan" is not ticked because of "Ivan Kyle T. Dagatan".
-        $hasIds = (bool) preg_match('/(?<!\p{N})\d{6}(?!\p{N})/u', $text.' '.$digits);
         $whole = function (array $parts) use ($where, $positions): bool {
             foreach ($where($parts[0]) as $i) {
                 $ok = true;
-                foreach (array_slice($parts, 1) as $part) {
+                foreach (array_slice($parts, 1, null, true) as $k => $part) {
                     $hits = mb_strlen($part) >= 4 ? $where($part) : ($positions[$part] ?? []);
-                    if (! array_filter($hits, fn ($j) => $j !== $i && $j >= $i - 3 && $j <= $i + count($parts) + 3)) {
+                    // A scan often glues the middle initial to the name before it ("JOAN T." read as "JOANT."):
+                    // the glued word counts exactly (no spelling allowance), and may be the same word as the first name.
+                    $glued = [];
+                    if (mb_strlen($part) === 1 && isset($parts[$k - 1])) {
+                        $glued = $positions[$parts[$k - 1].$part] ?? [];
+                    }
+                    if (mb_strlen($part) < 4 && isset($parts[$k + 1]) && mb_strlen($parts[$k + 1]) === 1) {
+                        $glued = array_merge($glued, $positions[$part.$parts[$k + 1]] ?? []);
+                    }
+                    // A middle name kept in full here ("Larica") may be only its initial in the letter ("L.").
+                    if ($k < count($parts) - 1 && mb_strlen($part) >= 2) {
+                        $initial = mb_substr($part, 0, 1);
+                        $glued = array_merge($glued, $positions[$initial] ?? [], $positions[$parts[$k - 1].$initial] ?? []);
+                    }
+                    $inWindow = fn ($j) => $j >= $i - 3 && $j <= $i + count($parts) + 3;
+                    if (! array_filter($hits, fn ($j) => $j !== $i && $inWindow($j)) && ! array_filter($glued, $inWindow)) {
                         $ok = false;
                         break;
                     }
@@ -153,23 +160,29 @@ class EndorsementController extends Controller
 
             return false;
         };
-        $named = function (string $name, string $number) use ($text, $digits, $near, $hasIds, $whole): bool {
+        $named = function (string $name, string $number) use ($text, $digits, $whole): bool {
             $number = trim($number);
-            if ($number !== '' && preg_match('/(?<!\p{N})'.preg_quote($number, '/').'(?!\p{N})/u', $text.' '.$digits)) {
-                return true;
+            // The number as stored, and its digits alone ("T-146140" is written 146140 in a letter).
+            $plain = preg_replace('/\D/', '', $number);
+            foreach (array_unique(array_filter([$number, strlen($plain) >= 6 ? $plain : ''])) as $candidate) {
+                if (preg_match('/(?<!\p{N})'.preg_quote($candidate, '/').'(?!\p{N})/u', $text.' '.$digits)) {
+                    return true;
+                }
             }
             $parts = self::words($name);
             if (count($parts) < 2) {
                 return false;
             }
 
-            return $hasIds ? $whole($parts) : $near($parts[0], $parts[count($parts) - 1]);
+            // Every part of the name must be there, the middle initial too, so "Rico Paul C. Specimen" is not
+            // ticked for "SPECIMEN, RICO PAUL G." (a different person).
+            return $whole($parts);
         };
 
         // Every student of the program in the terms this window offers (same test-data rule as the term list).
-        $termIds = AcademicTerm::query()->when(! $test && ! $withTest, fn ($q) => $q->where('is_synthetic', false))->whereNull('archived_at')->pluck('id');
+        $termIds = AcademicTerm::query()->where('is_synthetic', $test)->whereNull('archived_at')->pluck('id');
         $found = StudentEnrollment::query()
-            ->when(! ($withTest && ! $test), fn ($q) => $q->where('student_enrollments.is_synthetic', $test))
+            ->where('student_enrollments.is_synthetic', $test)
             ->where('student_enrollments.status', 'enrolled')
             ->whereHas('programTerm', fn ($q) => $q->where('program_id', (int) $data['program_id'])->whereIn('academic_term_id', $termIds))
             ->with(['student.user' => fn ($q) => $q->withTrashed(), 'programTerm.academicTerm'])->get()
@@ -188,7 +201,8 @@ class EndorsementController extends Controller
         }
         // Student IDs written in the letter that belong to no student here.
         preg_match_all('/(?<!\p{N})(\d{6})(?!\p{N})/u', $text, $ids);
-        $unknown = array_values(array_diff(array_unique($ids[1]), $found->pluck('student_number')->map(fn ($n) => (string) $n)->all()));
+        $known = $found->pluck('student_number')->map(fn ($n) => preg_replace('/\D/', '', (string) $n))->all();
+        $unknown = array_values(array_diff(array_unique($ids[1]), $known));
         // The company the letter is addressed to, when it is another of the coordinator's companies.
         $flat = ' '.implode(' ', $words).' ';
         $addressed = HostAccess::query($request->user())->whereNull('archived_at')->get(['id', 'name'])
@@ -208,6 +222,12 @@ class EndorsementController extends Controller
     /** Lower-case words; a number stuck to a name ("1Kenneth") is split from it. */
     private static function words(string $text): array
     {
+        // Accents do not matter: a scan often reads "OPEÑA" as "OPENA".
+        static $plain = null;
+        $plain ??= class_exists(\Transliterator::class) ? \Transliterator::create('NFD; [:Nonspacing Mark:] Remove; NFC') : false;
+        if ($plain) {
+            $text = (string) $plain->transliterate($text);
+        }
         $text = preg_replace('/(?<=\p{N})(?=\p{L})|(?<=\p{L})(?=\p{N})/u', ' ', mb_strtolower($text));
 
         return preg_split('/\s+/u', trim(preg_replace('/[^\p{L}\p{N}]+/u', ' ', $text)), -1, PREG_SPLIT_NO_EMPTY);
@@ -217,11 +237,10 @@ class EndorsementController extends Controller
     {
         $record = $this->host($request, $host);
         $programs = Endorsements::coordinatorPrograms($request->user());
-        // A test company goes with test terms and test students; a real company with real ones.
-        $test = (bool) $record->is_synthetic;
-        // With "Include test data" on, test students (and their terms) can be endorsed to a real company as well.
-        $withTest = ! SyntheticData::excluded($request);
-        $terms = AcademicTerm::query()->when(! $test && ! $withTest, fn ($q) => $q->where('is_synthetic', false))->whereNull('archived_at')
+        // Companies are shared; the semesters and students offered are those of the viewer's environment only.
+        $test = SyntheticData::testView($request);
+        $withTest = false;
+        $terms = AcademicTerm::query()->where('is_synthetic', $test)->whereNull('archived_at')
             ->orderByDesc('is_active')->orderByDesc('starts_on')->get(['id', 'name', 'academic_year', 'starts_on', 'ends_on', 'dates_approximate', 'is_active', 'is_synthetic'])
             ->map(fn (AcademicTerm $t) => [...$t->only(['id', 'name', 'is_active', 'is_synthetic']), 'label' => AcademicCalendar::label($t), 'label_with_dates' => AcademicCalendar::label($t, true)]);
         $program = (int) ($request->integer('program_id') ?: $programs->first());
@@ -234,11 +253,12 @@ class EndorsementController extends Controller
             'host_name' => $record->name,
             // Who usually receives letters here: the company contact, its supervisors, names on earlier letters.
             'people' => collect([['name' => $record->contact_name, 'role' => 'Company contact']])
-                ->concat($record->supervisors()->where('users.status', 'active')->orderBy('users.name')->pluck('users.name')->map(fn ($n) => ['name' => $n, 'role' => 'Supervisor']))
-                ->concat(Endorsement::where('host_establishment_id', $record->id)->latest('id')->limit(5)->pluck('received_by')->map(fn ($n) => ['name' => $n, 'role' => 'Earlier letter']))
+                ->concat($record->supervisors()->where('users.status', 'active')->where('users.is_synthetic', $test)->orderBy('users.name')->pluck('users.name')->map(fn ($n) => ['name' => $n, 'role' => 'Supervisor']))
+                ->concat(Endorsement::where('host_establishment_id', $record->id)
+                    ->whereIn('academic_term_id', AcademicTerm::query()->where('is_synthetic', $test)->select('id'))->latest('id')->limit(5)->pluck('received_by')->map(fn ($n) => ['name' => $n, 'role' => 'Earlier letter']))
                 ->filter(fn ($p) => filled($p['name']))->unique(fn ($p) => mb_strtolower(trim($p['name'])))->values(),
             'students' => $term ? Endorsements::candidates($record->id, $program, $term, $test, $withTest) : [],
-            'not_listed' => Endorsements::notListed($record->id, $program, $term),
+            'not_listed' => Endorsements::notListed($record->id, $program, $term, $test),
         ], headers: ['Cache-Control' => 'no-store']);
     }
 
@@ -247,7 +267,7 @@ class EndorsementController extends Controller
         return $request->validate([
             'program_id' => [$creating ? 'required' : 'prohibited', 'integer'],
             'academic_term_id' => [$creating ? 'required' : 'prohibited', 'integer'],
-            'file' => [$creating ? 'required' : 'nullable', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:10240'],
+            'file' => [$creating ? 'required' : 'nullable', 'file', 'mimes:pdf,jpg,jpeg,png,docx', 'max:10240'],
             'received_by' => ['required', 'string', 'max:255'],
             'received_on' => ['required', 'date_format:Y-m-d', 'before_or_equal:'.now(config('internmatch.timezone', 'Asia/Manila'))->toDateString()],
             'student_enrollment_ids' => ['required', 'array', 'min:1'],
@@ -284,10 +304,9 @@ class EndorsementController extends Controller
         $data = $this->validated($request, true);
         abort_unless(Endorsements::coordinatorPrograms($request->user())->contains((int) $data['program_id']), 403);
         // Test students can sit in a real term (Batch 3), so a test company accepts any term; its students stay test only.
-        abort_unless(AcademicTerm::query()->when(! $record->is_synthetic && SyntheticData::excluded($request), fn ($q) => $q->where('is_synthetic', false))
+        abort_unless(AcademicTerm::query()->where('is_synthetic', SyntheticData::testView($request))
             ->whereKey($data['academic_term_id'])->exists(), 422, 'Choose a term.');
-        $students = $this->students($record->id, (int) $data['program_id'], (int) $data['academic_term_id'], $data['student_enrollment_ids'], (bool) $record->is_synthetic,
-            ! SyntheticData::excluded($request));
+        $students = $this->students($record->id, (int) $data['program_id'], (int) $data['academic_term_id'], $data['student_enrollment_ids'], SyntheticData::testView($request));
         $letter = DB::transaction(function () use ($request, $record, $data, $students) {
             $letter = Endorsement::create(['host_establishment_id' => $record->id, 'program_id' => $data['program_id'], 'academic_term_id' => $data['academic_term_id'],
                 'document_id' => $this->storeFile($request)->id, 'received_by' => $data['received_by'], 'received_on' => $data['received_on'], 'uploaded_by' => $request->user()->id]);
@@ -308,7 +327,7 @@ class EndorsementController extends Controller
         $letter = $this->managed($request, $endorsement);
         $data = $this->validated($request, false);
         $students = $this->students($letter->host_establishment_id, $letter->program_id, $letter->academic_term_id, $data['student_enrollment_ids'],
-            (bool) DB::table('host_establishments')->where('id', $letter->host_establishment_id)->value('is_synthetic'), ! SyntheticData::excluded($request));
+            SyntheticData::testView($request));
         $old = $letter->document;
         DB::transaction(function () use ($request, $letter, $data, $students) {
             $fields = ['received_by' => $data['received_by'], 'received_on' => $data['received_on']];

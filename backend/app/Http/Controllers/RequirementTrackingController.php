@@ -6,9 +6,11 @@ use App\Enums\Role;
 use App\Models\EventAttendance;
 use App\Models\ProgramTermRequirement;
 use App\Models\RequirementSubmission;
+use App\Models\RequirementType;
 use App\Models\StudentEnrollment;
 use App\Services\Endorsements;
 use App\Services\StudentAccess;
+use App\Services\WeeklyReports;
 use App\Support\AcademicCalendar;
 use App\Support\SyntheticData;
 use Illuminate\Http\Request;
@@ -36,7 +38,7 @@ class RequirementTrackingController extends Controller
         ]);
         $hideSynthetic = SyntheticData::excluded($request);
         $scope = fn () => AcademicCalendar::scope($request, StudentAccess::enrollments($user))
-            ->when($hideSynthetic, fn ($query) => $query->where('student_enrollments.is_synthetic', false))
+            ->where('student_enrollments.is_synthetic', ! $hideSynthetic)
             ->when($filters['program_term_id'] ?? null, fn ($query, $id) => $query->where('program_term_id', $id))
             ->when(trim($filters['search'] ?? ''), fn ($query, $search) => $query->whereHas('student', fn ($student) => $student
                 ->where('student_number', 'like', "%{$search}%")
@@ -52,7 +54,7 @@ class RequirementTrackingController extends Controller
                 'programTerm:id,program_id,academic_term_id',
                 'programTerm.program:id,code',
                 'programTerm.academicTerm:id,code,name',
-                'programTerm.requirements.requirementType:id,name,kind,coordinator_provided',
+                'programTerm.requirements.requirementType:id,code,name,kind,coordinator_provided',
                 'requirementSubmissions' => fn ($query) => $query->orderByDesc('revision'),
                 'requirementSubmissions.document:id,original_name,mime_type',
                 'currentPlacement:id,student_enrollment_id,host_establishment_id,status',
@@ -64,12 +66,14 @@ class RequirementTrackingController extends Controller
 
         $attendances = EventAttendance::whereIn('student_enrollment_id', $page->getCollection()->modelKeys())->get()->groupBy('student_enrollment_id');
         $endorsed = Endorsements::receivedOn($page->getCollection()->modelKeys());
+        $waiting = Endorsements::waitingOn($page->getCollection()->modelKeys());
+        $reports = $facts[6];
         // The letter itself (newest one covering the student), so the review dialog can preview it.
         $letters = DB::table('endorsement_student as s')->join('endorsements as e', 'e.id', '=', 's.endorsement_id')
             ->leftJoin('documents as d', 'd.id', '=', 'e.document_id')
             ->whereIn('s.student_enrollment_id', $page->getCollection()->modelKeys())
             ->orderBy('e.received_on')->orderBy('e.id')
-            ->get(['s.student_enrollment_id', 'e.id', 'd.original_name', 'd.mime_type'])->keyBy('student_enrollment_id');
+            ->get(['s.student_enrollment_id', 'e.id', 'e.host_establishment_id', 'd.original_name', 'd.mime_type'])->keyBy('student_enrollment_id');
         $page->through(fn (StudentEnrollment $enrollment) => [
             'id' => $enrollment->id,
             'is_synthetic' => (bool) $enrollment->is_synthetic,
@@ -80,7 +84,12 @@ class RequirementTrackingController extends Controller
             'attendances' => $attendances->get($enrollment->id, collect())->values(),
             // Received date of the endorsement letter covering this student (coordinator-provided requirement).
             'endorsement_received_on' => $endorsed[$enrollment->id] ?? null,
-            'endorsement_letter' => ($l = $letters->get($enrollment->id)) ? ['id' => $l->id, 'file_name' => $l->original_name, 'file_mime' => $l->mime_type] : null,
+            // Finished internship with every weekly report approved (see WeeklyReports).
+            'weekly_reports_done_on' => $reports[$enrollment->id] ?? null,
+            'internship_completed' => isset($facts[5][$enrollment->id]),
+            // A letter uploaded but still waiting for the Dean (it counts only after the Dean approves it).
+            'endorsement_waiting_on' => isset($endorsed[$enrollment->id]) ? null : ($waiting[$enrollment->id] ?? null),
+            'endorsement_letter' => ($l = $letters->get($enrollment->id)) ? ['id' => $l->id, 'host_id' => $l->host_establishment_id, 'file_name' => $l->original_name, 'file_mime' => $l->mime_type] : null,
             // The company the student is placed at (approved or active), for uploading the endorsement letter.
             'placement_host' => in_array($enrollment->currentPlacement?->status?->value, ['approved', 'active'], true)
                 ? $enrollment->currentPlacement->hostEstablishment?->only(['id', 'name']) : null,
@@ -95,14 +104,14 @@ class RequirementTrackingController extends Controller
     }
 
     /**
-     * Everything the counts need about every student in scope, loaded once (five queries, whatever the number
+     * Everything the counts need about every student in scope, loaded once (seven queries, whatever the number
      * of students): enrollments, requirements, latest submission status, event attendance, endorsement letters.
      */
     private function facts(\Closure $scope): array
     {
         $enrollments = $scope()->pluck('program_term_id', 'student_enrollments.id');
         $requirements = ProgramTermRequirement::query()->whereIn('program_term_id', $enrollments->unique()->values())
-            ->with('requirementType:id,name,kind,coordinator_provided')
+            ->with('requirementType:id,code,name,kind,coordinator_provided')
             ->get(['id', 'program_term_id', 'requirement_type_id', 'is_required'])->groupBy('program_term_id');
         $latest = [];
         RequirementSubmission::query()->whereIn('student_enrollment_id', $scope()->select('student_enrollments.id'))->orderBy('revision')
@@ -110,6 +119,16 @@ class RequirementTrackingController extends Controller
             ->each(function ($s) use (&$latest) {
                 $latest[$s->student_enrollment_id.':'.$s->program_term_requirement_id] = $s->status->value ?? $s->status;
             });
+        // Every weekly report approved after a finished internship counts, when no separate file was sent.
+        $weekly = $requirements->flatten()->where('requirementType.code', RequirementType::WEEKLY_REPORT);
+        $reports = $weekly->isEmpty() ? [] : WeeklyReports::completedOn($enrollments->keys()->all());
+        if ($weekly->isNotEmpty()) {
+            foreach ($reports as $id => $date) {
+                foreach ($weekly->where('program_term_id', $enrollments[$id]) as $requirement) {
+                    $latest[$id.':'.$requirement->id] ??= 'approved';
+                }
+            }
+        }
         $attended = [];
         EventAttendance::query()->whereIn('student_enrollment_id', $scope()->select('student_enrollments.id'))
             ->get(['student_enrollment_id', 'program_term_requirement_id', 'confirmed_at'])
@@ -117,7 +136,12 @@ class RequirementTrackingController extends Controller
                 $attended[$a->student_enrollment_id.':'.$a->program_term_requirement_id] = $a->confirmed_at !== null;
             });
 
-        return [$enrollments, $requirements, $latest, $attended, Endorsements::receivedOn($enrollments->keys()->all())];
+        // Internships already completed (nothing pending or running).
+        $finished = DB::table('placements')->whereIn('student_enrollment_id', $scope()->select('student_enrollments.id'))->groupBy('student_enrollment_id')
+            ->havingRaw("sum(status in ('pending', 'approved', 'active')) = 0 and sum(status = 'completed') > 0")
+            ->pluck('student_enrollment_id')->flip()->all();
+
+        return [$enrollments, $requirements, $latest, $attended, Endorsements::receivedOn($enrollments->keys()->all()), $finished, $reports];
     }
 
     /**
@@ -130,7 +154,7 @@ class RequirementTrackingController extends Controller
      */
     private function studentStates(array $facts): array
     {
-        [$enrollments, $requirements, $latest, $attended, $endorsed] = $facts;
+        [$enrollments, $requirements, $latest, $attended, $endorsed, $finished] = $facts;
         $states = [];
         foreach ($enrollments as $id => $programTermId) {
             $cells = [];
@@ -151,7 +175,8 @@ class RequirementTrackingController extends Controller
                 in_array('missing', $cells, true) => 'missing',
                 in_array('review', $cells, true) => 'needs_review',
                 in_array('no_letter', $cells, true) => 'no_letter',
-                $cells !== [] => 'complete',
+                // No requirement list was set for the term: a finished student has nothing left to submit.
+                $cells !== [] || isset($finished[$id]) => 'complete',
                 default => 'missing',
             };
             $states[$id] = ['needs_review' => $stage === 'needs_review', 'missing' => $stage === 'missing',

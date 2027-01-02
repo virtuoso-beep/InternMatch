@@ -120,7 +120,7 @@ class OfficialFormsBatchesAndBsaUpdateTest extends TestCase
         $this->postJson("/api/v1/placements/{$placement->id}/time-logs", ['time_in' => '2026-09-17T08:00:00+08:00', 'time_out' => '2026-09-17T17:00:00+08:00', 'break_minutes' => 60])->assertCreated();
     }
 
-    public function test_dashboard_batches_open_on_the_current_real_term_and_follow_the_test_data_switch(): void
+    public function test_dashboard_batches_open_on_the_current_term_of_each_environment(): void
     {
         $this->travelTo(now()->setDate(2026, 11, 28)->setTime(9, 0));
         $current = AcademicTerm::factory()->create(['academic_year' => '2026-2027', 'name' => 'First Semester', 'starts_on' => '2026-08-10', 'ends_on' => '2026-12-19']);
@@ -129,16 +129,18 @@ class OfficialFormsBatchesAndBsaUpdateTest extends TestCase
         $next = AcademicTerm::factory()->create(['academic_year' => '2026-2027', 'name' => 'Second Semester', 'starts_on' => '2027-01-11', 'ends_on' => '2027-05-14']);
         $this->actingAs(User::factory()->withRole(Role::Coordinator)->create());
 
-        $this->getJson('/api/v1/batches')->assertOk()->assertJsonPath('current_id', $current->id)
-            ->assertJsonPath('data.0.id', $next->id)->assertJsonCount(2, 'data');
-        $all = $this->getJson('/api/v1/batches?include_synthetic=1')->assertOk()->assertJsonPath('current_id', $current->id)->json('data');
-        $this->assertEqualsCanonicalizing([$current->id, $test->id, $past->id, $next->id], array_column($all, 'id'));
-        $this->assertSame('AY 2025–2026 · 1st Semester · Aug – Dec 18, 2025', collect($all)->firstWhere('id', $past->id)['label_with_dates']);
-        $this->assertSame('AY 2026–2027 · 2nd Semester', collect($all)->firstWhere('id', $next->id)['label']);
+        // Switch off: real semesters only, opening on the current real one.
+        $real = $this->getJson('/api/v1/batches')->assertOk()->assertJsonPath('current_id', $current->id)
+            ->assertJsonPath('data.0.id', $next->id)->assertJsonCount(2, 'data')->json('data');
+        // Switch on: test semesters only (never the real ones), opening on the current test one.
+        $tests = $this->getJson('/api/v1/batches?include_synthetic=1')->assertOk()->assertJsonPath('current_id', $test->id)->json('data');
+        $this->assertEqualsCanonicalizing([$test->id, $past->id], array_column($tests, 'id'));
+        $this->assertSame('AY 2025–2026 · 1st Semester · Aug – Dec 18, 2025', collect($tests)->firstWhere('id', $past->id)['label_with_dates']);
+        $this->assertSame('AY 2026–2027 · 2nd Semester', collect($real)->firstWhere('id', $next->id)['label']);
         $this->assertSame([$past->id], array_column($this->getJson('/api/v1/batches?closed=1&include_synthetic=1')->json('data'), 'id'));
         $this->assertSame('AY 2025–2026 · 1st Semester · Nov 2025 – Mar 27, 2026', AcademicCalendar::label(new AcademicTerm(['academic_year' => '2025-2026', 'name' => 'First semester', 'starts_on' => '2025-11-27', 'ends_on' => '2026-03-27']), true));
-        // A bracket tag keeps two terms of the same semester apart; an unknown name is shown as it is.
-        $this->assertSame('AY 2025–2026 · 1st Semester (Real history)', AcademicCalendar::label(new AcademicTerm(['academic_year' => '2025-2026', 'name' => 'First Semester (Real history)'])));
+        // Plain names: a bracket tag in the stored name is not shown; an unknown name is shown as it is.
+        $this->assertSame('AY 2025–2026 · 1st Semester', AcademicCalendar::label(new AcademicTerm(['academic_year' => '2025-2026', 'name' => 'First Semester (Real history)'])));
         $this->assertSame('AY 2025–2026 · Bridging (A)', AcademicCalendar::label(new AcademicTerm(['academic_year' => '2025-2026', 'name' => 'Bridging (A)'])));
     }
 
@@ -154,11 +156,17 @@ class OfficialFormsBatchesAndBsaUpdateTest extends TestCase
 
         $this->assertSame(1, $count('?academic_term_id='.$now->programTerm->academic_term_id));
         $this->assertSame(1, $count('?academic_term_id='.$old->programTerm->academic_term_id));
-        // Each batch says how many students it has, real and test apart (an empty batch is easy to tell).
+        // Each batch says how many students it has. The old batch becomes a test semester with a test student:
+        // it is listed only with the switch on, the real one only with it off.
         StudentEnrollment::whereKey($old->id)->update(['is_synthetic' => true]);
-        $batches = collect($this->getJson('/api/v1/batches?include_synthetic=1')->assertOk()->json('data'))->keyBy('id');
-        $this->assertSame([1, 0], [$batches[$now->programTerm->academic_term_id]['students'], $batches[$now->programTerm->academic_term_id]['test_students']]);
-        $this->assertSame([0, 1], [$batches[$old->programTerm->academic_term_id]['students'], $batches[$old->programTerm->academic_term_id]['test_students']]);
+        AcademicTerm::whereKey($old->programTerm->academic_term_id)->update(['is_synthetic' => true]);
+        ProgramTerm::whereKey($old->program_term_id)->update(['is_synthetic' => true]);
+        $real = collect($this->getJson('/api/v1/batches')->assertOk()->json('data'))->keyBy('id');
+        $tests = collect($this->getJson('/api/v1/batches?include_synthetic=1')->assertOk()->json('data'))->keyBy('id');
+        $this->assertSame([1, 0], [$real[$now->programTerm->academic_term_id]['students'], $real[$now->programTerm->academic_term_id]['test_students']]);
+        $this->assertSame([0, 1], [$tests[$old->programTerm->academic_term_id]['students'], $tests[$old->programTerm->academic_term_id]['test_students']]);
+        $this->assertFalse($tests->has($now->programTerm->academic_term_id));
+        $this->assertFalse($real->has($old->programTerm->academic_term_id));
         $analytics = $this->getJson('/api/v1/program-analytics?include_synthetic=1&academic_term_id='.$old->programTerm->academic_term_id)->assertOk()->json('programs');
         $this->assertSame(1, collect($analytics)->sum('enrollments'));
     }

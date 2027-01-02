@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Rules\PhilippinePhone;
 use App\Support\AcademicCalendar;
 use App\Support\PhoneNumber;
+use App\Support\SyntheticData;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -34,6 +35,7 @@ class HostManagement
             $host = HostEstablishment::create($data);
             self::saveCapacity($host, $capacity);
             Audit::record($actor, 'host.created', $host, ['fields' => array_keys($data)]);
+            AutoOpenings::syncHost($host, $actor);
 
             return $host;
         });
@@ -45,9 +47,11 @@ class HostManagement
             $record = HostAccess::query($actor)->lockForUpdate()->findOrFail($host->id);
             abort_if($record->archived_at !== null, 409, 'Restore the archived host before changing it.');
             $data = self::validateHost($input, $record);
-            abort_if($actor->role === Role::Supervisor && array_key_exists('is_active', $data), 403);
+            abort_if($actor->role === Role::Supervisor && (array_key_exists('is_active', $data) || array_key_exists('in_campus', $data) || array_key_exists('accepts_sex', $data)), 403);
             $record->update($data);
             Audit::record($actor, 'host.updated', $record, ['fields' => array_keys($data)]);
+            // Name, description or active state show on the automatic openings.
+            AutoOpenings::syncHost($record, $actor, false);
 
             return $record;
         });
@@ -62,6 +66,7 @@ class HostManagement
             abort_if($record->archived_at !== null, 409, 'Restore the archived host before changing it.');
             self::saveCapacity($record, $capacity);
             Audit::record($actor, 'host.capacity_updated', $record, ['capacities' => $capacity]);
+            AutoOpenings::syncHost($record, $actor);
         });
     }
 
@@ -74,7 +79,9 @@ class HostManagement
         }
 
         // Semesters that were archived (not part of the schedule) are not listed.
+        // Only the semesters of the environment being viewed (Test data switch).
         $rows = $query->whereNotIn('academic_term_id', DB::table('academic_terms')->whereNotNull('archived_at')->select('id'))
+            ->whereIn('academic_term_id', DB::table('academic_terms')->where('is_synthetic', SyntheticData::testView(request()))->select('id'))
             ->get(['program_id', 'academic_term_id', 'capacity']);
         $programs = DB::table('programs')->whereIn('id', $rows->pluck('program_id'))->pluck('code', 'id');
         $terms = AcademicTerm::query()->whereIn('id', $rows->pluck('academic_term_id'))->get()->keyBy('id');
@@ -124,6 +131,9 @@ class HostManagement
             'name' => [$required, 'string', 'max:255'], 'address' => [$required, 'string', 'max:255'],
             'city' => [$required, 'string', 'max:255'], 'industry' => ['sometimes', 'nullable', 'string', 'max:255'],
             'description' => ['sometimes', 'nullable', 'string', 'max:10000'],
+            'in_campus' => ['sometimes', 'boolean'],
+            // Who the company accepts: empty = all students, or male / female students only.
+            'accepts_sex' => ['sometimes', 'nullable', 'in:male,female'],
             'contact_name' => ['sometimes', 'nullable', 'string', 'max:255'],
             'contact_email' => ['sometimes', 'nullable', 'email', 'max:255'],
             'contact_number' => ['sometimes', 'nullable', 'string', 'max:20', PhilippinePhone::any()],
@@ -144,6 +154,10 @@ class HostManagement
         $keys = array_map(fn ($row) => $row['program_id'].':'.$row['academic_term_id'], $data);
         if (count(array_unique($keys)) !== count($keys)) {
             throw ValidationException::withMessages(['capacities' => 'Each program and term may appear only once.']);
+        }
+        // Slots are set per semester: only for semesters of the environment being worked in.
+        foreach (array_unique(array_column($data, 'academic_term_id')) as $termId) {
+            SyntheticData::ensureSameEnvironment($termId);
         }
 
         return $data;

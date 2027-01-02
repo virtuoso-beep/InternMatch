@@ -97,11 +97,10 @@ class PlaceProposalTest extends TestCase
         $this->assertDatabaseHas('host_program_capacity', ['host_establishment_id' => $host->id, 'program_id' => $program, 'capacity' => 2]);
         $this->assertSame('register_agreement', $stage());
 
+        // Saving the company's slots made its opening automatically, so once the agreement is in, the student can be
+        // placed (no separate "create opportunity" step).
+        $opportunity = Opportunity::where('host_establishment_id', $host->id)->where('source_id', 'like', 'AUTO-%')->sole();
         Moa::factory()->create(['host_establishment_id' => $host->id])->programs()->attach($program);
-        $this->assertSame('create_opportunity', $stage());
-
-        $opportunity = Opportunity::factory()->create(['host_establishment_id' => $host->id, 'academic_term_id' => $enrollment->programTerm->academic_term_id]);
-        $opportunity->programs()->attach($program, ['capacity' => 1]);
         $this->assertSame('approve_placement', $stage());
 
         Placement::factory()->create(['student_enrollment_id' => $enrollment->id, 'opportunity_id' => $opportunity->id, 'host_establishment_id' => $host->id]);

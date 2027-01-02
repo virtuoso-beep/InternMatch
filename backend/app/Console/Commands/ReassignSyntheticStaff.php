@@ -61,7 +61,7 @@ class ReassignSyntheticStaff extends Command
                 Role::Dean => $this->option('dean'),
                 default => $programs->count() === 1 ? ($coordinators[strtoupper((string) $programs->first())] ?? null) : null,
             };
-            $target = $email ? User::where('email', $email)->first() : null;
+            $target = $email ? User::where('email', $email)->where('is_synthetic', false)->first() : null;
             $label = "{$user->source_id} {$user->role->value} {$user->email}";
             if (! $target) {
                 $errors[] = "{$label}: no real target account given or found".($user->role === Role::Coordinator ? ' (use --coordinator='.($programs->first() ?? 'PROGRAM').'=email)' : '');

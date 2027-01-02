@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Link, useRouter } from "@tanstack/react-router";
 import { ChevronRight, CircleAlert, Inbox, RotateCw, type LucideIcon } from "lucide-react";
 import { cx, Button } from "./ui";
@@ -318,5 +318,49 @@ export function IconButton({
         {label}
       </span>
     </span>
+  );
+}
+
+/** A card that stays closed until it is needed. */
+export function Fold({
+  title,
+  children,
+  plain = false,
+}: {
+  title: ReactNode;
+  children: ReactNode;
+  /** The content brings its own cards. */
+  plain?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <section>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen(!open)}
+        className={cx(
+          "flex w-full items-center gap-3 border border-border bg-card px-6 py-4 text-left font-semibold transition-colors hover:bg-muted",
+          open && !plain ? "rounded-t-xl" : "rounded-xl",
+        )}
+      >
+        <ChevronRight
+          size={18}
+          aria-hidden="true"
+          className={cx("shrink-0 transition-transform", open && "rotate-90")}
+        />
+        {title}
+      </button>
+      {/* Filled when it is opened, so a closed card costs nothing. */}
+      <div
+        id={id}
+        hidden={!open}
+        className={plain ? "pt-4" : "rounded-b-xl border border-t-0 border-border bg-card p-6"}
+      >
+        {open && children}
+      </div>
+    </section>
   );
 }

@@ -19,6 +19,7 @@ class Competency extends Model
     {
         return [
             'is_active' => 'boolean',
+            'is_synthetic' => 'boolean',
         ];
     }
 
@@ -35,6 +36,12 @@ class Competency extends Model
     }
 
     /** @return HasMany<StudentCompetency, $this> */
+    /** The name used to compare skills: "Numerical skills" and "Numerical Skills" are the same skill. */
+    public static function nameKey(string $name): string
+    {
+        return mb_strtolower(trim($name));
+    }
+
     public function studentCompetencies(): HasMany
     {
         return $this->hasMany(StudentCompetency::class);

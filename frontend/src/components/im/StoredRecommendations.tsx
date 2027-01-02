@@ -1,3 +1,5 @@
+import { expiryText } from "@/lib/agreement";
+import { scheduleText, type OpportunitySchedule } from "@/lib/opportunitySchedule";
 import { Paged } from "./Paged";
 import { useEffect, useState } from "react";
 import { api, mutate } from "@/lib/api";
@@ -5,7 +7,7 @@ import { Button, Card, Field, Pill, ViewModal, formatSimilarity } from "./ui";
 import { ConfirmButton } from "./actions";
 import { SimilarityScoreLabel } from "./SimilarityScoreLabel";
 
-type Skill = { name: string; level: number | null; minimum_level: number };
+type Skill = { name: string; listed?: boolean; level: number | null; minimum_level: number };
 type Recommendation = {
   id: number;
   rank: number;
@@ -28,13 +30,16 @@ type Recommendation = {
     qualifications?: string | null;
   };
 };
-type Available = {
+type Available = OpportunitySchedule & {
   id: number;
   eligibility: { capacity_remaining: number; moa_expires_on: string };
 };
 type Sort = "Highest similarity" | "Nearest" | "Most slots";
 type Freshness = { state: "current" | "outdated" | "missing" | "no_skills"; reasons: string[] };
 type RecommendationList = { data: Recommendation[]; freshness?: Freshness; why_empty?: string[] };
+
+/** Imported skills have no level; lists saved before `listed` existed only kept the level. */
+const hasSkill = (skill: Skill) => skill.listed ?? skill.level !== null;
 
 export function StoredRecommendations({ enrollmentId }: { enrollmentId: number }) {
   const [items, setItems] = useState<Recommendation[] | null>(null);
@@ -130,7 +135,7 @@ export function StoredRecommendations({ enrollmentId }: { enrollmentId: number }
               className={
                 "rounded-full border px-5 py-2 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand " +
                 (filter === option
-                  ? "border-brand bg-brand text-brand-foreground"
+                  ? "border-brand bg-brand-solid text-brand-solid-foreground"
                   : "border-border bg-card hover:bg-muted")
               }
             >
@@ -141,7 +146,7 @@ export function StoredRecommendations({ enrollmentId }: { enrollmentId: number }
         <ConfirmButton
           disabled={loading}
           title={items?.length ? "Refresh your recommendations?" : "Generate your recommendations?"}
-          description="InternMatch compares your saved competencies with every opportunity you are eligible for. The new list replaces the current one; earlier lists stay in your history."
+          description="InternMatch compares your saved skills with every opportunity you are eligible for. The new list replaces the current one; earlier lists stay in your history."
           confirmLabel={items?.length ? "Refresh recommendations" : "Generate recommendations"}
           success="Recommendations updated"
           onConfirm={regenerate}
@@ -194,7 +199,7 @@ export function StoredRecommendations({ enrollmentId }: { enrollmentId: number }
             Recommendations compare your skills with each internship, so they cannot be made without
             them.{" "}
             <a className="font-semibold underline" href="/student/competencies">
-              Go to Competencies
+              Go to Skills
             </a>
           </p>
         </div>
@@ -207,7 +212,7 @@ export function StoredRecommendations({ enrollmentId }: { enrollmentId: number }
               ? "Previously recommended opportunities no longer meet current eligibility. Refresh recommendations to check again."
               : freshness?.state === "missing"
                 ? "You have not generated recommendations yet. Click Generate recommendations."
-                : "Complete your competencies, then generate recommendations. Only opportunities with a valid agreement and available program capacity qualify."}
+                : "Add your skills, then get suggestions. Only companies with a valid agreement and free slots are listed."}
           </p>
           {whyEmpty.length > 0 && (
             <ul className="mt-2 list-disc pl-5 text-sm">
@@ -218,7 +223,7 @@ export function StoredRecommendations({ enrollmentId }: { enrollmentId: number }
           )}
           <div className="mt-4 flex flex-wrap gap-4 text-sm font-semibold text-brand">
             <a className="underline" href="/student/competencies">
-              Review competencies
+              Review my skills
             </a>
             <a className="underline" href="/student/opportunities">
               Browse eligible opportunities
@@ -226,21 +231,22 @@ export function StoredRecommendations({ enrollmentId }: { enrollmentId: number }
           </div>
         </Card>
       )}
-      {!loading && (
-        <Paged items={sorted} noun="recommendations" perPage={6}>
+      {!loading && sorted.length > 0 && (
+        <Paged items={sorted} noun="suggestions" perPage={6} loose>
           {(shown) => (
             <div className="grid gap-5 xl:grid-cols-2">
               {shown.map((item) => {
                 const skills = item.snapshot.competencies;
-                const recorded = skills?.filter((skill) => skill.level !== null) ?? [];
-                const average = recorded.length
-                  ? recorded.reduce((sum, skill) => sum + (skill.level ?? 0), 0) / recorded.length
+                const recorded = skills?.filter(hasSkill) ?? [];
+                const rated = recorded.filter((skill) => skill.level !== null);
+                const average = rated.length
+                  ? rated.reduce((sum, skill) => sum + (skill.level ?? 0), 0) / rated.length
                   : null;
                 const eligible = availability.get(item.opportunity_id)!;
                 const sent = interested.includes(item.opportunity_id);
                 return (
                   <Card key={item.id} className="flex flex-col p-6">
-                    <div className="flex items-start justify-between gap-4">
+                    <div className="flex flex-col items-start justify-between gap-4 sm:flex-row">
                       <div className="min-w-0">
                         <h3 className="text-xl font-semibold">
                           {item.snapshot.host_name ?? "Opportunity " + item.opportunity_id}
@@ -267,7 +273,7 @@ export function StoredRecommendations({ enrollmentId }: { enrollmentId: number }
                       </div>
                       <span className="shrink-0">
                         <Pill tone="muted">
-                          Rank {item.rank} · <SimilarityScoreLabel />{" "}
+                          Rank {item.rank} · <SimilarityScoreLabel align="end" />{" "}
                           {formatSimilarity(item.similarity_score)}
                         </Pill>
                       </span>
@@ -280,13 +286,10 @@ export function StoredRecommendations({ enrollmentId }: { enrollmentId: number }
                         </p>
                         <div className="mt-2 flex flex-wrap gap-2">
                           {skills.map((skill) => (
-                            <Pill
-                              key={skill.name}
-                              tone={skill.level === null ? "muted" : "success"}
-                            >
-                              {skill.level === null
-                                ? `${skill.name} · you do not have it yet`
-                                : skill.name}
+                            <Pill key={skill.name} tone={hasSkill(skill) ? "success" : "muted"}>
+                              {hasSkill(skill)
+                                ? skill.name
+                                : `${skill.name} · you do not have it yet`}
                             </Pill>
                           ))}
                         </div>
@@ -314,7 +317,7 @@ export function StoredRecommendations({ enrollmentId }: { enrollmentId: number }
                       />
                       <Field
                         label="Memorandum of Agreement valid through"
-                        value={eligible.moa_expires_on}
+                        value={expiryText(eligible.moa_expires_on)}
                       />
                       <Field
                         label="Available program slots"
@@ -366,12 +369,26 @@ export function StoredRecommendations({ enrollmentId }: { enrollmentId: number }
           )}
         </Paged>
       )}
-      {details && <RecommendationDetails item={details} onClose={() => setDetails(null)} />}
+      {details && (
+        <RecommendationDetails
+          item={details}
+          schedule={available.find((entry) => entry.id === details.opportunity_id)}
+          onClose={() => setDetails(null)}
+        />
+      )}
     </div>
   );
 }
 
-function RecommendationDetails({ item, onClose }: { item: Recommendation; onClose: () => void }) {
+function RecommendationDetails({
+  item,
+  schedule,
+  onClose,
+}: {
+  item: Recommendation;
+  schedule?: OpportunitySchedule | undefined;
+  onClose: () => void;
+}) {
   const place = `${item.snapshot.host_name ?? ""}${item.snapshot.city ? " · " + item.snapshot.city : ""}`;
   return (
     <ViewModal
@@ -388,6 +405,8 @@ function RecommendationDetails({ item, onClose }: { item: Recommendation; onClos
       <p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">
         {item.snapshot.tasks || "No tasks recorded."}
       </p>
+      <h3 className="mt-5 font-semibold">Schedule</h3>
+      <p className="mt-2 text-sm text-muted-foreground">{scheduleText(schedule ?? {})}</p>
       {item.snapshot.qualifications ? (
         <>
           <h3 className="mt-5 font-semibold">Company qualifications</h3>

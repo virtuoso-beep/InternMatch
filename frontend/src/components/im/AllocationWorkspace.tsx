@@ -1,7 +1,11 @@
+import { MoreMenu } from "./MoreMenu";
+import { useSemester } from "./useSemester";
+import { pageRows } from "@/lib/smallScreen";
 import { termName, termWithDates } from "@/lib/term";
 import { Select } from "./Select";
 import { type ReactNode, useEffect, useState } from "react";
 import {
+  Check,
   CheckCircle2,
   CircleAlert,
   ClipboardCheck,
@@ -13,6 +17,7 @@ import {
 import { toast } from "sonner";
 import { api, mutate } from "@/lib/api";
 import {
+  ListPager,
   Button,
   Card,
   CurrentTerm,
@@ -30,16 +35,11 @@ import {
   type Tone,
 } from "./ui";
 import { inputClass, selectClass } from "./formUtils";
+import { Outcomes, runEach, type Outcome } from "./BulkActions";
+import { CoordinatorInCampusTraining } from "./InCampusTraining";
 import { endAfter, type Plan as SchedulePlan } from "@/lib/schedule";
 
 const PAGE_SIZE = 15;
-const STATUS_TABS: Array<[string, string]> = [
-  ["pending", "Needs decision"],
-  ["nocompany", "No company yet"],
-  ["history", "History"],
-];
-const yearLabel = (y?: number | null) =>
-  y ? `${y}${y === 1 ? "st" : y === 2 ? "nd" : y === 3 ? "rd" : "th"} year` : "Year not set";
 const STATUS_LABEL: Record<string, [string, Tone]> = {
   pending: ["Needs decision", "warn"],
   approved: ["Approved", "success"],
@@ -69,7 +69,14 @@ const splitReasons = (text: string) =>
 const isAcademic = (r: string) => r.startsWith("Coordinator academic eligibility");
 const isDocument = (r: string) => / requires approval or confirmed attendance\.?$/.test(r);
 const isPlaced = (r: string) => r.includes("already has a current or completed placement");
+const isInCampus = (r: string) => r.startsWith("In-campus training is not complete");
 
+const PLACEMENT_LABEL: Record<string, string> = {
+  pending: "Pending",
+  approved: "Approved, not started",
+  active: "Active",
+  completed: "Completed",
+};
 /** What the coordinator checks in the department's records before a student may be placed. */
 const academicChecks = (program?: string) => [
   "Enrolled in the practicum (OJT) course this term",
@@ -124,47 +131,6 @@ function whatIsMissing(reasons: string[]): string {
   return `Needs ${parts.length ? `${parts.join(", ")} and ${last}` : last}`;
 }
 
-function Pager({
-  label,
-  page,
-  total,
-  onPage,
-}: {
-  label: string;
-  page: number;
-  total: number;
-  onPage: (page: number) => void;
-}) {
-  if (total <= PAGE_SIZE) return null;
-  const last = Math.ceil(total / PAGE_SIZE);
-  return (
-    <nav
-      aria-label={label}
-      className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3 text-sm"
-    >
-      <p className="text-muted-foreground">
-        Showing {(page - 1) * PAGE_SIZE + 1}–{Math.min(total, page * PAGE_SIZE)} of {total}
-      </p>
-      <div className="flex items-center gap-2">
-        <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => onPage(page - 1)}>
-          Previous
-        </Button>
-        <span aria-live="polite">
-          Page {page} of {last}
-        </span>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={page >= last}
-          onClick={() => onPage(page + 1)}
-        >
-          Next
-        </Button>
-      </div>
-    </nav>
-  );
-}
-
 type Item = {
   id: number;
   student_name: string;
@@ -188,10 +154,20 @@ type Student = {
   program_term_id: number;
   academic_eligibility_confirmed: boolean | null;
   reasons: string[];
+  /** Company and real status of the open placement, else the latest one; count = stations so far. */
+  placement?: { host_name: string; status: string; count: number } | null;
   is_synthetic?: boolean;
   /** Hours already certified at earlier placements, and the program's required hours. */
   hours_done?: number;
   hours_required?: number | null;
+  /** The company the coordinator marked Suitable on the Recommendations page. */
+  suitable_opportunity_id?: number | null;
+  /** Every company marked Suitable for the student, newest first: listed first in Select company. */
+  suitable_opportunity_ids?: number[];
+  /** The batch has an in-campus training (BSCRIM): Review hours opens the student's logged days. */
+  in_campus?: boolean;
+  /** As recorded by the school: male, female, or null when not recorded. */
+  sex?: string | null;
 };
 /** Requirements page filtered to one student (test students need "Include test data"). */
 const documentsLink = (name: string, test?: boolean) =>
@@ -202,6 +178,8 @@ type Opportunity = {
   host_establishment_id: number;
   academic_term_id?: number | null;
   host_name?: string | null;
+  /** Male-only or female-only company; null = accepts all students. */
+  accepts_sex?: string | null;
 };
 type Data = {
   holidays?: string[];
@@ -222,52 +200,6 @@ type Data = {
   opportunities: Opportunity[];
   supervisors: { id: number; name: string; host_establishments: { id: number }[] }[];
 };
-type Outcome = { name: string; ok: boolean; message: string };
-
-/** Runs one request per record, in order, and reports each result (used by the "selected" actions). */
-async function runEach<T>(
-  list: T[],
-  name: (t: T) => string,
-  call: (t: T) => Promise<unknown>,
-  progress: (done: number) => void,
-): Promise<Outcome[]> {
-  const out: Outcome[] = [];
-  for (const t of list) {
-    try {
-      await call(t);
-      out.push({ name: name(t), ok: true, message: "" });
-    } catch (e) {
-      out.push({ name: name(t), ok: false, message: e instanceof Error ? e.message : "Failed." });
-    }
-    progress(out.length);
-  }
-  return out;
-}
-
-function Outcomes({ list }: { list: Outcome[] }) {
-  const failed = list.filter((o) => !o.ok);
-  return (
-    <div className="space-y-3">
-      <p className="flex items-center gap-2 font-medium">
-        <CheckCircle2 size={18} aria-hidden="true" className="text-success" />
-        {list.length - failed.length} of {list.length} done.
-      </p>
-      {failed.length > 0 && (
-        <div className="rounded-lg border border-warn/40 bg-warn-soft p-3 text-sm">
-          <p className="mb-1 font-medium">These could not be saved:</p>
-          <ul className="space-y-1">
-            {failed.map((o) => (
-              <li key={o.name}>
-                <span className="font-medium">{o.name}</span>: {o.message}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-    </div>
-  );
-}
-
 /** Opportunity, supervisor, dates and note: shared by "Review placement" and "Place student manually". */
 type Choice = {
   opportunity: string;
@@ -381,7 +313,7 @@ function SupervisorButtons({
             className={cx(
               "rounded-lg border px-3.5 py-2 text-sm font-medium",
               on
-                ? "border-brand bg-brand text-brand-foreground"
+                ? "border-brand bg-brand-solid text-brand-solid-foreground"
                 : "border-input bg-card hover:bg-muted",
             )}
           >
@@ -595,6 +527,7 @@ function Step({
 }
 
 export function AllocationWorkspace({ studentProposals }: { studentProposals?: ReactNode }) {
+  const semester = useSemester();
   const [data, setData] = useState<Data | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
@@ -612,11 +545,14 @@ export function AllocationWorkspace({ studentProposals }: { studentProposals?: R
     [assessReason, setAssessReason] = useState("");
   const [detail, setDetail] = useState<Item | null>(null);
   const [search, setSearch] = useState("");
-  const [status, setStatus] = useState("pending");
+  const [tab, setTab] = useState("ready");
   const [page, setPage] = useState(1);
-  const [eligPage, setEligPage] = useState(1);
-  const [eligSearch, setEligSearch] = useState("");
-  const [eligFilter, setEligFilter] = useState("not_ready");
+  // The company picked on each ready student's row (student id -> opportunity id).
+  const [companyFor, setCompanyFor] = useState<Record<number, string>>({});
+  // "Approve" on a row: the placement window is for that student only.
+  const [manualFixed, setManualFixed] = useState(false);
+  // Review hours: the BSCRIM student whose in-campus training days are open.
+  const [hoursFor, setHoursFor] = useState<Student | null>(null);
   // Selections for the "selected" actions.
   const [picked, setPicked] = useState<number[]>([]);
   const [pickedStudents, setPickedStudents] = useState<number[]>([]);
@@ -664,7 +600,7 @@ export function AllocationWorkspace({ studentProposals }: { studentProposals?: R
       closeAll();
       toast.success(
         success,
-        placed ? { description: "Next: start the internship in Internship Progress." } : undefined,
+        placed ? { description: "Next: send the Final Placement List to the Dean." } : undefined,
       );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Unable to save the decision.");
@@ -677,6 +613,7 @@ export function AllocationWorkspace({ studentProposals }: { studentProposals?: R
     setRejecting(false);
     setRejectReason("");
     setManual(false);
+    setManualFixed(false);
     setAssessment(null);
     setError("");
   }
@@ -700,59 +637,20 @@ export function AllocationWorkspace({ studentProposals }: { studentProposals?: R
     data?.proposals
       .filter((p) => String(p.program_term_id) === cohort)
       .flatMap((p) => p.items.map((item) => ({ ...item, manual: p.source === "manual" }))) ?? [];
-  // A suggestion left open for a student who has since been placed some other way is not a decision to make.
-  const stateOf = (item: Item) =>
-    item.review_status === "pending" &&
-    !item.host_name &&
-    data?.students.find((s) => s.id === item.student_enrollment_id)?.reasons.some(isPlaced)
-      ? "placed"
-      : item.review_status;
-  // Which tab an entry belongs to.
-  const tabOf = (item: Item) => {
-    const placedNow = stateOf(item) === "placed";
-    if (item.superseded || item.review_status === "approved" || placedNow) return "history";
-    if (item.review_status === "pending" && item.host_name) return "pending";
-    // No company found, or the suggestion was rejected: the student goes into the next batch.
-    return data?.students.some((s) => s.id === item.student_enrollment_id)
-      ? "nocompany"
-      : "history";
-  };
-  const count = (value: string) => allItems.filter((item) => tabOf(item) === value).length;
-  const approvedCount = allItems.filter(
-    (i) => i.review_status === "approved" && !i.superseded,
-  ).length;
-  const term = search.trim().toLowerCase();
-  // Students with a suggested company come first; those the system could not place go last.
-  const visibleItems = allItems
-    .filter(
-      (item) =>
-        tabOf(item) === status &&
-        `${item.student_name} ${item.host_name ?? ""}`.toLowerCase().includes(term),
-    )
-    // Highest year level first, then by name; History shows the newest first.
-    .sort((a, b) =>
-      status === "history"
-        ? b.id - a.id
-        : (b.year_level ?? 0) - (a.year_level ?? 0) || a.student_name.localeCompare(b.student_name),
-    );
-  const pagedItems = visibleItems.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   // What a student without a company still needs, from today's records (not from when the batch was made).
   const nowMissing = (item: Item) => {
     const live = data?.students.find((s) => s.id === item.student_enrollment_id);
     const reasons = live ? live.reasons : splitReasons(item.reason);
     if (reasons.some(isPlaced)) return "Already placed";
-    return reasons.length === 0
-      ? "Ready now: create a new batch or place manually"
-      : whatIsMissing(reasons);
+    return reasons.length === 0 ? "Ready now: select a company" : whatIsMissing(reasons);
   };
-  const canBulk = (item: Item) =>
-    item.review_status === "pending" && !!item.host_name && !item.manual && !item.superseded;
-  const waitingWithCompany = allItems.filter(canBulk);
-  const pickedItems = allItems.filter((i) => !i.manual && picked.includes(i.id));
 
   const cohortStudents = data?.students.filter((s) => String(s.program_term_id) === cohort) ?? [];
   const unplaced = cohortStudents.filter((s) => !s.reasons.some(isPlaced));
   const ready = unplaced.filter((s) => s.reasons.length === 0);
+  const notReady = unplaced.filter((s) => s.reasons.length > 0);
+  const placedStudents = cohortStudents.filter((s) => s.reasons.some(isPlaced));
+  const allPlaced = placedStudents.length > 0 && unplaced.length === 0;
   // Reasons every student shares (for example no requirements set up) are shown once, not per row.
   const shared =
     unplaced.length > 1
@@ -760,25 +658,12 @@ export function AllocationWorkspace({ studentProposals }: { studentProposals?: R
           (r) => !isAcademic(r) && !isDocument(r) && unplaced.every((s) => s.reasons.includes(r)),
         )
       : [];
-  const needReview = unplaced.filter((s) => s.reasons.some(isAcademic));
-  const needDocs = unplaced.filter((s) => s.reasons.some(isDocument));
-  const eligTerm = eligSearch.trim().toLowerCase();
-  const visibleStudents = cohortStudents.filter(
-    (s) =>
-      s.name.toLowerCase().includes(eligTerm) &&
-      (eligFilter === "all"
-        ? true
-        : eligFilter === "ready"
-          ? s.reasons.length === 0
-          : eligFilter === "review"
-            ? s.reasons.some(isAcademic) && !s.reasons.some(isPlaced)
-            : eligFilter === "documents"
-              ? s.reasons.some(isDocument) && !s.reasons.some(isPlaced)
-              : eligFilter === "placed"
-                ? s.reasons.some(isPlaced)
-                : s.reasons.length > 0 && !s.reasons.some(isPlaced)),
-  );
-  const pagedStudents = visibleStudents.slice((eligPage - 1) * PAGE_SIZE, eligPage * PAGE_SIZE);
+  const term = search.trim().toLowerCase();
+  const shownStudents = (
+    tab === "ready" ? ready : tab === "not_ready" ? notReady : placedStudents
+  ).filter((s) => s.name.toLowerCase().includes(term));
+  const pagedStudents = pageRows(shownStudents, page, PAGE_SIZE);
+  const reviewable = shownStudents.filter((s) => tab === "not_ready" && s.reasons.some(isAcademic));
 
   const termOpportunities =
     data?.opportunities.filter(
@@ -787,21 +672,69 @@ export function AllocationWorkspace({ studentProposals }: { studentProposals?: R
         o.academic_term_id == null ||
         o.academic_term_id === current.academic_term.id,
     ) ?? [];
+  // The student's open batch entry (still waiting for a decision), if any.
+  const openItemOf = (id: number) =>
+    allItems.find(
+      (i) =>
+        i.student_enrollment_id === id &&
+        i.review_status === "pending" &&
+        !i.superseded &&
+        !i.manual,
+    );
+  const approvedItemOf = (id: number) =>
+    allItems
+      .filter((i) => i.student_enrollment_id === id && i.review_status === "approved")
+      .sort((a, b) => b.id - a.id)[0];
+  // A male-only or female-only company is offered only to students it accepts (sex on record).
+  const accepts = (s: Student, o: Opportunity) => !o.accepts_sex || o.accepts_sex === s.sex;
+  const optionsFor = (s: Student) => termOpportunities.filter((o) => accepts(s, o));
+  const offered = (s: Student, id?: number | null) =>
+    id != null && optionsFor(s).some((o) => o.id === id) ? String(id) : "";
+  // The company on the row: the one picked here, else the one marked Suitable, else the system's suggestion.
+  const chosenCompany = (s: Student) =>
+    companyFor[s.id] ??
+    ((s.suitable_opportunity_ids ?? []).map((id) => offered(s, id)).find(Boolean) ||
+      offered(s, openItemOf(s.id)?.opportunity_id));
+  // "Approve selected" takes every ready student with a company on the row: marked Suitable, suggested, or picked here.
+  const bulkRows = ready
+    .map((student) => ({
+      student,
+      item: openItemOf(student.id),
+      opportunity: data?.opportunities.find((o) => String(o.id) === chosenCompany(student)),
+    }))
+    .filter((row) => row.opportunity);
+  const pickedRows = bulkRows.filter((row) => picked.includes(row.student.id));
+  const openApprove = (s: Student, company: string) => {
+    const item = openItemOf(s.id);
+    setChoice({ ...EMPTY_CHOICE, opportunity: company });
+    setError("");
+    if (item) {
+      setReview(item);
+      return;
+    }
+    setManual(true);
+    setManualFixed(true);
+    setManualStudent(String(s.id));
+    setStudentFind("");
+    setShowNotReady(false);
+  };
   const studentTerm = studentFind.trim().toLowerCase();
   const manualReady = ready.filter((s) => s.name.toLowerCase().includes(studentTerm));
   const manualNotReady = unplaced
     .filter((s) => s.reasons.length > 0)
     .filter((s) => s.name.toLowerCase().includes(studentTerm));
   const chosenStudent = cohortStudents.find((s) => String(s.id) === manualStudent);
+  const reviewStudent = review
+    ? cohortStudents.find((s) => s.id === review.student_enrollment_id)
+    : undefined;
 
   // Approve selected: one supervisor per company (picked automatically when the company has only one).
-  const hostOf = (item: Item) =>
-    data?.opportunities.find((o) => o.id === item.opportunity_id)?.host_establishment_id ?? 0;
+  const hostOf = (row: (typeof bulkRows)[number]) => row.opportunity!.host_establishment_id;
   const supervisorsAt = (host: number) =>
     data?.supervisors.filter((s) => s.host_establishments.some((h) => h.id === host)) ?? [];
-  const pickedHosts = [...new Set(pickedItems.map(hostOf))];
+  const pickedHosts = [...new Set(pickedRows.map(hostOf))];
   const bulkReady =
-    pickedItems.length > 0 &&
+    pickedRows.length > 0 &&
     pickedHosts.every((h) => !!bulkSupervisors[h]) &&
     !!bulkStart &&
     !!bulkEnd &&
@@ -810,16 +743,15 @@ export function AllocationWorkspace({ studentProposals }: { studentProposals?: R
 
   const resetFilters = () => {
     setSearch("");
-    setStatus("pending");
+    setTab("ready");
     setPage(1);
-    setEligPage(1);
-    setEligSearch("");
-    setEligFilter("not_ready");
+    setCompanyFor({});
     setPicked([]);
     setPickedStudents([]);
   };
   const openManual = () => {
     setManual(true);
+    setManualFixed(false);
     setManualStudent("");
     setStudentFind("");
     setShowNotReady(false);
@@ -883,7 +815,7 @@ export function AllocationWorkspace({ studentProposals }: { studentProposals?: R
       });
       setBatchStep("done");
       setPrep(null);
-      setStatus("pending");
+      setTab("ready");
       setSearch("");
       setPage(1);
       setPicked([]);
@@ -894,27 +826,32 @@ export function AllocationWorkspace({ studentProposals }: { studentProposals?: R
     }
   }
 
+  // Approvals are always for the semester that is open now, whatever the Dashboard shows.
+  const anotherTerm = semester.kind !== "current";
+  const allDone = tab === "ready" && allPlaced && ready.length === 0 && !search;
   return (
     <>
       <PageHeader
-        title="Pending Approvals"
+        title="To approve"
         subtitle="Pick a company for each student, then approve it."
-        aside={<CurrentTerm />}
+        aside={anotherTerm && <CurrentTerm />}
         action={
           <>
-            <Button
-              variant="outline"
-              disabled={busy || !cohort}
-              onClick={() => {
-                void openBatch();
-              }}
-            >
-              <Sparkles size={16} aria-hidden="true" />
-              Create proposal batch
-            </Button>
-            <Button disabled={busy || !cohort} onClick={openManual}>
+            <MoreMenu>
+              <Button
+                variant="outline"
+                disabled={busy || !cohortStudents.length}
+                onClick={() => {
+                  void openBatch();
+                }}
+              >
+                <Sparkles size={16} aria-hidden="true" />
+                Create proposal batch
+              </Button>
+            </MoreMenu>
+            <Button disabled={busy || !cohortStudents.length} onClick={openManual}>
               <UserPlus size={16} aria-hidden="true" />
-              Place student manually
+              Place a student
             </Button>
           </>
         }
@@ -935,10 +872,7 @@ export function AllocationWorkspace({ studentProposals }: { studentProposals?: R
           {/* Program and term: text for one, a dropdown (like the others) for several. */}
           <div className="mb-4 text-sm">
             {data.cohorts.length <= 1 ? (
-              <p>
-                <span className="text-muted-foreground">Program and term: </span>
-                <span className="font-semibold">{cohortLabel || "None assigned"}</span>
-              </p>
+              !data.cohorts.length && <p>No program is assigned to you for this semester.</p>
             ) : (
               <label className="flex flex-wrap items-center gap-2">
                 <span className="text-muted-foreground">Program and term</span>
@@ -962,293 +896,95 @@ export function AllocationWorkspace({ studentProposals }: { studentProposals?: R
             )}
           </div>
 
-          {/* Where things stand, in one line: each number opens its list. */}
-          <div className="mb-4 grid grid-cols-2 overflow-hidden rounded-xl border border-border bg-card text-sm sm:grid-cols-4">
-            {(
-              [
-                [
-                  "Not ready yet",
-                  unplaced.length - ready.length,
-                  "#readiness",
-                  "Documents or academic check missing",
-                ],
-                [
-                  "No company yet",
-                  count("nocompany"),
-                  "nocompany",
-                  "Use Create proposal batch or Place manually",
-                ],
-                ["Needs your decision", count("pending"), "pending", "Review, then approve"],
-                ["Approved", approvedCount, "history", "Next: start them in Internship Progress"],
-              ] as const
-            ).map(([label, value, target, hint], index) => (
-              <button
-                key={label}
-                type="button"
-                onClick={() => {
-                  if (target.startsWith("#")) {
-                    document.querySelector(target)?.scrollIntoView({ behavior: "smooth" });
-                    return;
-                  }
-                  setStatus(target);
-                  setPage(1);
-                }}
-                className={cx(
-                  "border-border px-4 py-3 text-left transition-colors hover:bg-muted/50",
-                  index > 0 && "sm:border-l",
-                  index < 2 && "border-b sm:border-b-0",
-                )}
-              >
-                <span className="block text-xs text-muted-foreground">{label}</span>
-                <span className="block text-xl font-semibold tabular-nums">{value}</span>
-                <span className="block truncate text-xs text-muted-foreground">{hint}</span>
-              </button>
-            ))}
+          {/* One list of the batch's students in three groups: ready to approve, not ready, approved. */}
+          <div className="mb-4">
+            <FilterTabs
+              label="Students"
+              value={tab}
+              onChange={(value) => {
+                setTab(value);
+                setPage(1);
+                setPicked([]);
+                setPickedStudents([]);
+              }}
+              options={[
+                ["ready", "Ready to approve", ready.length],
+                ["not_ready", "Not ready", notReady.length],
+                ["approved", "Approved", placedStudents.length],
+              ]}
+            />
           </div>
-
-          <Card>
-            <h2 className="mb-3 text-base font-semibold">Placements</h2>
-            {allItems.length === 0 ? (
-              <div className="rounded-lg bg-muted/40 p-6 text-center">
-                <p className="font-medium">Nothing here yet</p>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Click Create proposal batch (the system suggests a company for each ready student)
-                  or Place student manually. They will appear here for you to approve.
-                </p>
-              </div>
-            ) : (
-              <>
-                <ListToolbar
-                  tabs={
-                    <FilterTabs
-                      label="Placement decisions"
-                      value={status}
-                      onChange={(value) => {
-                        setStatus(value);
-                        setPage(1);
-                      }}
-                      options={STATUS_TABS.map(
-                        ([value, label]) => [value, label, count(value)] as const,
-                      )}
-                    />
-                  }
-                  search={{
-                    value: search,
-                    onChange: (value) => {
-                      setSearch(value);
-                      setPage(1);
-                    },
-                    placeholder: "Find a student or company",
-                  }}
-                />
-
-                {/* Select several and approve them together. */}
-                {status === "pending" && waitingWithCompany.length > 0 && (
-                  <div className="mb-2 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-muted/40 px-3 py-2 text-sm">
-                    <label className="flex items-center gap-2 font-medium">
-                      <input
-                        type="checkbox"
-                        className="size-4 accent-[var(--brand)]"
-                        checked={
-                          waitingWithCompany.length > 0 &&
-                          waitingWithCompany.every((i) => picked.includes(i.id))
-                        }
-                        onChange={(e) =>
-                          setPicked(e.target.checked ? waitingWithCompany.map((i) => i.id) : [])
-                        }
-                      />
-                      Select all with a suggested company ({waitingWithCompany.length})
-                    </label>
-                    <Button size="sm" disabled={busy || !pickedItems.length} onClick={openBulk}>
-                      Approve selected ({pickedItems.length})
-                    </Button>
-                  </div>
-                )}
-
-                {visibleItems.length === 0 ? (
-                  <div className="rounded-lg bg-muted/40 p-6 text-center">
-                    <CheckCircle2
-                      size={22}
-                      aria-hidden="true"
-                      className="mx-auto mb-2 text-success"
-                    />
-                    <p className="font-medium">
-                      {search
-                        ? "No students match your search."
-                        : status === "pending"
-                          ? "Nothing is waiting for a decision."
-                          : status === "nocompany"
-                            ? "Every student in the list has a company or a decision."
-                            : "No earlier decisions yet."}
-                    </p>
-                  </div>
-                ) : (
-                  <ul className="divide-y divide-border" aria-label="Proposed placements">
-                    {pagedItems.map((item) => {
-                      const placedElsewhere = stateOf(item) === "placed";
-                      const notReady =
-                        item.review_status === "pending" && !item.host_name && !placedElsewhere;
-                      const [label, tone] = item.superseded
-                        ? ["Replaced by a newer batch", "muted" as Tone]
-                        : placedElsewhere
-                          ? ["Already placed", "info" as Tone]
-                          : notReady
-                            ? ["No company yet", "muted" as Tone]
-                            : (STATUS_LABEL[item.review_status] ?? [
-                                item.review_status,
-                                "muted" as Tone,
-                              ]);
-                      const selectable = canBulk(item);
-                      return (
-                        <li
-                          key={`${item.manual ? "m" : "b"}${item.id}`}
-                          className="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-x-2 gap-y-2 py-3 sm:grid-cols-[1.5rem_minmax(0,13rem)_minmax(0,1fr)_auto] sm:items-center sm:gap-x-4"
-                        >
-                          <span>
-                            {selectable && (
-                              <input
-                                type="checkbox"
-                                className="size-4 accent-[var(--brand)]"
-                                aria-label={`Select ${item.student_name}`}
-                                checked={picked.includes(item.id)}
-                                onChange={(e) =>
-                                  setPicked((v) =>
-                                    e.target.checked
-                                      ? [...v, item.id]
-                                      : v.filter((x) => x !== item.id),
-                                  )
-                                }
-                              />
-                            )}
-                          </span>
-                          <div className="min-w-0">
-                            <p className="truncate font-semibold">{item.student_name}</p>
-                            <p className="text-xs text-muted-foreground">
-                              {yearLabel(item.year_level)}
-                            </p>
-                            <Pill tone={tone}>{label}</Pill>
-                          </div>
-                          <div className="col-start-2 min-w-0 text-sm sm:col-start-auto">
-                            {item.host_name ? (
-                              <>
-                                <p className="truncate font-medium">{item.host_name}</p>
-                                <p className="truncate text-xs text-muted-foreground">
-                                  {item.opportunity_title}
-                                  {item.manual
-                                    ? " · Placed manually"
-                                    : item.similarity_score !== null
-                                      ? ` · Score ${formatSimilarity(item.similarity_score)}${item.distance_km === null ? "" : ` · ${Number(item.distance_km).toFixed(1)} km`}`
-                                      : ""}
-                                </p>
-                              </>
-                            ) : (
-                              <p className="text-muted-foreground" title={item.reason}>
-                                {tabOf(item) === "history"
-                                  ? "No company in this batch"
-                                  : nowMissing(item)}
-                              </p>
-                            )}
-                          </div>
-                          <div className="col-start-2 sm:col-start-auto sm:text-right">
-                            {placedElsewhere ? null : item.review_status === "pending" &&
-                              !item.superseded ? (
-                              <Button
-                                size="sm"
-                                variant={notReady ? "ghost" : "primary"}
-                                disabled={busy}
-                                onClick={() => {
-                                  setReview(item);
-                                  setChoice({
-                                    ...EMPTY_CHOICE,
-                                    opportunity: String(item.opportunity_id ?? ""),
-                                  });
-                                  setError("");
-                                }}
-                              >
-                                {notReady ? "Open" : "Review placement"}
-                              </Button>
-                            ) : (
-                              <Button size="sm" variant="outline" onClick={() => setDetail(item)}>
-                                View decision
-                              </Button>
-                            )}
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-                <Pager
-                  label="Proposal pages"
-                  page={page}
-                  total={visibleItems.length}
-                  onPage={setPage}
-                />
-              </>
-            )}
-          </Card>
-
-          {studentProposals && <div className="mt-5">{studentProposals}</div>}
-
-          {/* Step 1 in detail: who is not ready, and what each still needs. */}
-          <Card className="mt-5">
-            <div id="readiness" className="scroll-mt-20">
-              <h2 className="text-base font-semibold">Students not ready yet</h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                A student can be placed when the academic check is done ({needReview.length} to do)
-                and all documents are approved ({needDocs.length} waiting).
+          {allDone && (
+            <div className="rounded-2xl border border-border bg-card px-6 py-14 text-center">
+              <span className="mx-auto grid size-14 place-items-center rounded-full bg-success-soft text-success">
+                <Check size={28} aria-hidden="true" />
+              </span>
+              <h2 className="mt-4 text-xl font-bold">All done</h2>
+              <p className="mt-1 text-[0.9375rem] text-muted-foreground">
+                {placedStudents.length === 1
+                  ? "Your student already has a company."
+                  : `All ${placedStudents.length} students already have a company.`}
               </p>
-              <details className="mt-2 text-sm">
-                <summary className="cursor-pointer font-semibold text-brand">
-                  How does this work?
-                </summary>
-                <ul className="mt-2 grid gap-2 text-sm sm:grid-cols-2">
-                  <li className="rounded-lg border p-3">
-                    <p className="font-medium">
-                      Academic check{" "}
-                      <span className="font-normal text-muted-foreground">
-                        · {needReview.length} still to do
-                      </span>
-                    </p>
-                    <p className="text-muted-foreground">
-                      You look at the department's records and confirm the student may start the
-                      internship this term:
-                    </p>
-                    <ul className="mt-1 list-disc pl-5 text-muted-foreground">
-                      {academicChecks(current?.program.code).map((c) => (
-                        <li key={c}>{c}</li>
-                      ))}
-                    </ul>
-                    <p className="mt-1 text-muted-foreground">
-                      Tick the students below and click Confirm academic check, or use Academic
-                      check on one student.
-                    </p>
-                  </li>
-                  <li className="rounded-lg border p-3">
-                    <p className="font-medium">
-                      Documents approved{" "}
-                      <span className="font-normal text-muted-foreground">
-                        · {needDocs.length} students waiting
-                      </span>
-                    </p>
-                    <p className="text-muted-foreground">
-                      The student uploads them; you approve them on the{" "}
-                      <a
-                        className="font-semibold text-brand hover:underline"
-                        href="/coordinator/requirements"
-                      >
-                        Requirements
-                      </a>{" "}
-                      page. The endorsement letter counts here too: you upload it on the
-                      Requirements page (button Upload endorsement letter), one letter for many
-                      students.
-                    </p>
-                  </li>
-                </ul>
-              </details>
-              {shared.length > 0 && (
-                <div className="mt-3 rounded-lg border border-warn/40 bg-warn-soft p-3 text-sm">
-                  <p className="font-semibold">For every student in this program and term:</p>
+              <a
+                href="/coordinator/placement-list"
+                className="mt-5 inline-flex h-11 items-center rounded-lg border border-input bg-card px-5 text-sm font-semibold hover:bg-muted"
+              >
+                See the final list
+              </a>
+            </div>
+          )}
+          <div hidden={allDone}>
+            <Card>
+              <ListToolbar
+                search={{
+                  value: search,
+                  onChange: (value) => {
+                    setSearch(value);
+                    setPage(1);
+                  },
+                  placeholder: "Search by name",
+                }}
+              />
+              <p className="mb-3 rounded-lg bg-muted/40 px-3 py-2 text-sm">
+                {cohortStudents.length === 0 ? (
+                  <>
+                    No students in this batch yet.{" "}
+                    <a
+                      href="/coordinator/students"
+                      className="font-medium text-primary hover:underline"
+                    >
+                      Add or import students
+                    </a>
+                  </>
+                ) : tab === "ready" ? (
+                  ready.length ? (
+                    "These students finished everything. Select a company, then click Approve."
+                  ) : allPlaced ? (
+                    `Nothing to approve: all ${placedStudents.length} students already have a company. Open Approved to see them.`
+                  ) : (
+                    "No student is ready yet. Open Not ready to see what each student still needs."
+                  )
+                ) : tab === "not_ready" ? (
+                  "These students cannot be placed yet. Each row says exactly what is missing."
+                ) : placedStudents.some((s) => s.placement?.status === "approved") ? (
+                  <>
+                    Next:{" "}
+                    <a
+                      href="/coordinator/placement-list"
+                      className="font-medium text-primary hover:underline"
+                    >
+                      send the Final Placement List to the Dean
+                    </a>
+                    . Once it is approved, start the internships in Internship Progress.
+                  </>
+                ) : (
+                  "These students already have a company. Follow them in Internship Progress."
+                )}
+              </p>
+
+              {tab === "not_ready" && shared.length > 0 && (
+                <div className="mb-3 rounded-lg border border-warn/40 bg-warn-soft p-3 text-sm">
+                  <p className="font-semibold">Missing for every student in this batch:</p>
                   <ul className="mt-1 list-disc pl-5">
                     {shared.map((r) => (
                       <li key={r}>{shortReason(r)}</li>
@@ -1257,163 +993,220 @@ export function AllocationWorkspace({ studentProposals }: { studentProposals?: R
                 </div>
               )}
 
-              <ListToolbar
-                tabs={
-                  <FilterTabs
-                    label="Eligibility filter"
-                    value={eligFilter}
-                    onChange={(value) => {
-                      setEligFilter(value);
-                      setEligPage(1);
-                      setPickedStudents([]);
+              {tab === "ready" && bulkRows.length > 0 && (
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2 text-sm">
+                  <label className="flex items-center gap-2 font-medium">
+                    <input
+                      type="checkbox"
+                      className="size-4 accent-[var(--brand)]"
+                      checked={bulkRows.every((row) => picked.includes(row.student.id))}
+                      onChange={(e) =>
+                        setPicked(e.target.checked ? bulkRows.map((row) => row.student.id) : [])
+                      }
+                    />
+                    Select all with a company ({bulkRows.length})
+                  </label>
+                  <Button size="sm" disabled={busy || !pickedRows.length} onClick={openBulk}>
+                    Approve selected ({pickedRows.length})
+                  </Button>
+                </div>
+              )}
+
+              {tab === "not_ready" && reviewable.length > 0 && (
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2 text-sm">
+                  <label className="flex items-center gap-2 font-medium">
+                    <input
+                      type="checkbox"
+                      className="size-4 accent-[var(--brand)]"
+                      checked={reviewable.every((s) => pickedStudents.includes(s.id))}
+                      onChange={(e) =>
+                        setPickedStudents(e.target.checked ? reviewable.map((s) => s.id) : [])
+                      }
+                    />
+                    Select all who need the academic check ({reviewable.length})
+                  </label>
+                  <Button
+                    size="sm"
+                    disabled={busy || !pickedStudents.length}
+                    onClick={() => {
+                      setDone(0);
+                      setOutcomes(null);
+                      setBulkTicks([false, false, false]);
+                      setBulkReviewReason("");
+                      setBulkReview(true);
                     }}
-                    options={[
-                      ["not_ready", "Not ready", unplaced.length - ready.length],
-                      ["review", "Needs academic check", needReview.length],
-                      ["documents", "Waiting for documents", needDocs.length],
-                      ["ready", "Ready", ready.length],
-                      ["placed", "Already placed", cohortStudents.length - unplaced.length],
-                      ["all", "All", cohortStudents.length],
-                    ]}
-                  />
-                }
-                search={{
-                  value: eligSearch,
-                  onChange: (value) => {
-                    setEligSearch(value);
-                    setEligPage(1);
-                  },
-                  placeholder: "Find a student",
-                }}
-              />
+                  >
+                    <ClipboardCheck size={15} aria-hidden="true" />
+                    Confirm academic check ({pickedStudents.length})
+                  </Button>
+                </div>
+              )}
 
-              {(() => {
-                const reviewable = visibleStudents.filter(
-                  (s) => s.reasons.some(isAcademic) && !s.reasons.some(isPlaced),
-                );
-                return (
-                  reviewable.length > 0 && (
-                    <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-muted/40 px-3 py-2 text-sm">
-                      <label className="flex items-center gap-2 font-medium">
-                        <input
-                          type="checkbox"
-                          className="size-4 accent-[var(--brand)]"
-                          checked={reviewable.every((s) => pickedStudents.includes(s.id))}
-                          onChange={(e) =>
-                            setPickedStudents(e.target.checked ? reviewable.map((s) => s.id) : [])
-                          }
-                        />
-                        Select all who need academic check ({reviewable.length})
-                      </label>
-                      <Button
-                        size="sm"
-                        disabled={busy || !pickedStudents.length}
-                        onClick={() => {
-                          setDone(0);
-                          setOutcomes(null);
-                          setBulkTicks([false, false, false]);
-                          setBulkReviewReason("");
-                          setBulkReview(true);
-                        }}
-                      >
-                        <ClipboardCheck size={15} aria-hidden="true" />
-                        Confirm academic check ({pickedStudents.length})
-                      </Button>
-                    </div>
-                  )
-                );
-              })()}
-
-              {visibleStudents.length === 0 ? (
-                <p className="mt-4 rounded-lg bg-muted/40 p-4 text-center text-sm">
-                  No students in this list.
-                </p>
+              {shownStudents.length === 0 ? (
+                search && <p className="p-6 text-center text-sm">No student matches your search.</p>
               ) : (
-                <ul className="mt-2 divide-y divide-border" aria-label="Student eligibility">
+                <ul className="divide-y divide-border" aria-label="Students">
                   {pagedStudents.map((student) => {
-                    const placed = student.reasons.some(isPlaced);
-                    const academicDone = !student.reasons.some(isAcademic);
-                    const docs = student.reasons.filter(isDocument);
-                    const other = student.reasons.filter(
-                      (r) =>
-                        !isAcademic(r) && !isDocument(r) && !isPlaced(r) && !shared.includes(r),
+                    const hours = !!student.hours_done && !!student.hours_required && (
+                      <p className="text-xs text-warn">
+                        Needs {Math.max(0, student.hours_required - student.hours_done).toFixed(1)}{" "}
+                        more hours ({student.hours_done} of {student.hours_required} done)
+                      </p>
                     );
-                    return (
-                      <li
-                        key={student.id}
-                        className="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-x-2 gap-y-2 py-3 md:grid-cols-[1.5rem_minmax(0,13rem)_minmax(0,1fr)_auto] md:items-center md:gap-x-4"
-                      >
-                        <span>
-                          {!academicDone && !placed && (
-                            <input
-                              type="checkbox"
-                              className="size-4 accent-[var(--brand)]"
-                              aria-label={`Select ${student.name}`}
-                              checked={pickedStudents.includes(student.id)}
+                    if (tab === "ready") {
+                      const item = openItemOf(student.id);
+                      const chosen = chosenCompany(student);
+                      const suitableIds = student.suitable_opportunity_ids ?? [];
+                      const options = optionsFor(student);
+                      const suitableOptions = options.filter((o) => suitableIds.includes(o.id));
+                      const otherOptions = options.filter((o) => !suitableIds.includes(o.id));
+                      const source =
+                        chosen && suitableIds.includes(Number(chosen))
+                          ? suitableOptions.length > 1
+                            ? `You marked this company Suitable (${suitableOptions.length} Suitable companies, listed first)`
+                            : "You marked this company Suitable"
+                          : chosen &&
+                              item?.host_name &&
+                              chosen === String(item.opportunity_id ?? "")
+                            ? "Suggested by the system"
+                            : "";
+                      const bulkable = bulkRows.some((row) => row.student.id === student.id);
+                      return (
+                        <li
+                          key={student.id}
+                          className="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-x-2 gap-y-2 py-3 md:grid-cols-[1.5rem_minmax(0,14rem)_minmax(0,1fr)_auto] md:items-center md:gap-x-4"
+                        >
+                          <span>
+                            {bulkable && (
+                              <input
+                                type="checkbox"
+                                className="size-4 accent-[var(--brand)]"
+                                aria-label={`Select ${student.name}`}
+                                checked={picked.includes(student.id)}
+                                onChange={(e) =>
+                                  setPicked((v) =>
+                                    e.target.checked
+                                      ? [...v, student.id]
+                                      : v.filter((x) => x !== student.id),
+                                  )
+                                }
+                              />
+                            )}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="truncate font-semibold">{student.name}</p>
+                            {hours}
+                            <Pill tone={chosen ? "success" : "info"}>
+                              {chosen ? "Ready to approve" : "Select a company"}
+                            </Pill>
+                          </div>
+                          <div className="col-start-2 min-w-0 md:col-start-auto">
+                            <Select
+                              aria-label={`Company for ${student.name}`}
+                              className={selectClass + " w-full"}
+                              value={chosen}
+                              disabled={busy}
                               onChange={(e) =>
-                                setPickedStudents((v) =>
-                                  e.target.checked
-                                    ? [...v, student.id]
-                                    : v.filter((x) => x !== student.id),
-                                )
+                                setCompanyFor((v) => ({ ...v, [student.id]: e.target.value }))
                               }
-                            />
-                          )}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="truncate font-medium">{student.name}</p>
-                          {!!student.hours_done && !!student.hours_required && (
-                            <p className="text-xs text-warn">
-                              Needs{" "}
-                              {Math.max(0, student.hours_required - student.hours_done).toFixed(1)}{" "}
-                              more hours ({student.hours_done} of {student.hours_required} done)
-                            </p>
-                          )}
-                          {placed ? (
-                            <Pill tone="info">Already placed</Pill>
-                          ) : student.reasons.length === 0 ? (
-                            <Pill tone="success">Ready</Pill>
-                          ) : (
-                            <Pill tone="warn">Not ready</Pill>
-                          )}
-                        </div>
-                        {placed ? (
-                          <span className="col-start-2 md:col-start-auto" />
-                        ) : (
-                          <ul className="col-start-2 flex flex-wrap gap-x-4 gap-y-1 text-sm md:col-start-auto">
-                            <li className="flex items-center gap-1.5">
-                              {academicDone ? (
-                                <CheckCircle2
-                                  size={15}
-                                  aria-hidden="true"
-                                  className="text-success"
-                                />
-                              ) : (
-                                <XCircle size={15} aria-hidden="true" className="text-warn" />
-                              )}
-                              Academic check {academicDone ? "done" : "to do"}
-                            </li>
-                            <li
-                              className="flex items-center gap-1.5"
-                              title={docs.map(shortReason).join(", ")}
                             >
-                              {docs.length === 0 ? (
-                                <CheckCircle2
+                              <option value="">Select company</option>
+                              {suitableOptions.length > 0 && (
+                                <optgroup label="You marked Suitable">
+                                  {suitableOptions.map((o) => (
+                                    <option key={o.id} value={String(o.id)}>
+                                      {o.host_name ?? o.title}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              )}
+                              <optgroup label="Other companies">
+                                {otherOptions.map((o) => (
+                                  <option key={o.id} value={String(o.id)}>
+                                    {o.host_name ?? o.title}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            </Select>
+                            {source && (
+                              <p className="mt-1 text-xs text-muted-foreground">{source}</p>
+                            )}
+                          </div>
+                          <div className="col-start-2 flex flex-wrap gap-2 md:col-start-auto md:justify-end">
+                            {student.in_campus && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={busy}
+                                onClick={() => setHoursFor(student)}
+                              >
+                                Review hours
+                              </Button>
+                            )}
+                            <Button
+                              size="sm"
+                              disabled={busy || !chosen}
+                              onClick={() => openApprove(student, chosen)}
+                            >
+                              Approve
+                            </Button>
+                          </div>
+                        </li>
+                      );
+                    }
+                    if (tab === "not_ready") {
+                      const academic = student.reasons.some(isAcademic);
+                      const docs = student.reasons.filter(isDocument);
+                      const other = student.reasons.filter(
+                        (r) => !isAcademic(r) && !isDocument(r) && !shared.includes(r),
+                      );
+                      return (
+                        <li
+                          key={student.id}
+                          className="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-x-2 gap-y-2 py-3 md:grid-cols-[1.5rem_minmax(0,14rem)_minmax(0,1fr)_auto] md:items-center md:gap-x-4"
+                        >
+                          <span>
+                            {academic && (
+                              <input
+                                type="checkbox"
+                                className="size-4 accent-[var(--brand)]"
+                                aria-label={`Select ${student.name}`}
+                                checked={pickedStudents.includes(student.id)}
+                                onChange={(e) =>
+                                  setPickedStudents((v) =>
+                                    e.target.checked
+                                      ? [...v, student.id]
+                                      : v.filter((x) => x !== student.id),
+                                  )
+                                }
+                              />
+                            )}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="truncate font-semibold">{student.name}</p>
+                            {hours}
+                            <Pill tone="warn">Not ready</Pill>
+                          </div>
+                          <ul className="col-start-2 space-y-1 text-sm md:col-start-auto">
+                            {academic && (
+                              <li className="flex items-start gap-1.5">
+                                <XCircle
                                   size={15}
                                   aria-hidden="true"
-                                  className="text-success"
+                                  className="mt-0.5 text-warn"
                                 />
-                              ) : (
-                                <XCircle size={15} aria-hidden="true" className="text-warn" />
-                              )}
-                              {docs.length === 0 ? (
-                                "Documents approved"
-                              ) : (
-                                <a
-                                  href={documentsLink(student.name, student.is_synthetic)}
-                                  className="font-medium text-brand underline-offset-2 hover:underline"
-                                >
-                                  Waiting:{" "}
+                                Academic check not done yet
+                              </li>
+                            )}
+                            {docs.length > 0 && (
+                              <li className="flex items-start gap-1.5">
+                                <XCircle
+                                  size={15}
+                                  aria-hidden="true"
+                                  className="mt-0.5 text-warn"
+                                />
+                                <span>
+                                  Not approved yet:{" "}
                                   {docs
                                     .map((r) =>
                                       r.replace(
@@ -1421,34 +1214,89 @@ export function AllocationWorkspace({ studentProposals }: { studentProposals?: R
                                         "",
                                       ),
                                     )
-                                    .join(", ")}{" "}
-                                  · Open documents
-                                </a>
-                              )}
-                            </li>
+                                    .join(", ")}
+                                </span>
+                              </li>
+                            )}
                             {other.map((r) => (
-                              <li key={r} className="flex items-center gap-1.5" title={r}>
-                                <CircleAlert size={15} aria-hidden="true" className="text-warn" />
+                              <li key={r} className="flex items-start gap-1.5" title={r}>
+                                <CircleAlert
+                                  size={15}
+                                  aria-hidden="true"
+                                  className="mt-0.5 text-warn"
+                                />
                                 {shortReason(r)}
                               </li>
                             ))}
+                            {!academic && docs.length === 0 && other.length === 0 && (
+                              <li className="text-muted-foreground">See the note above.</li>
+                            )}
                           </ul>
-                        )}
+                          <div className="col-start-2 flex flex-wrap gap-2 md:col-start-auto md:justify-end">
+                            {docs.length > 0 && (
+                              <a
+                                href={documentsLink(student.name, student.is_synthetic)}
+                                className="inline-flex h-8 items-center rounded-md border px-3 text-sm font-medium hover:bg-muted/50"
+                              >
+                                Open documents
+                              </a>
+                            )}
+                            {(student.in_campus || student.reasons.some(isInCampus)) && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={busy}
+                                onClick={() => setHoursFor(student)}
+                              >
+                                Review hours
+                              </Button>
+                            )}
+                            {academic && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={busy}
+                                onClick={() => {
+                                  setAssessment(student);
+                                  setTicks([false, false, false]);
+                                  setEligible(student.academic_eligibility_confirmed !== false);
+                                  setAssessReason("");
+                                  setError("");
+                                }}
+                              >
+                                Academic check
+                              </Button>
+                            )}
+                          </div>
+                        </li>
+                      );
+                    }
+                    const decision = approvedItemOf(student.id);
+                    return (
+                      <li
+                        key={student.id}
+                        className="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-x-2 gap-y-2 py-3 md:grid-cols-[1.5rem_minmax(0,14rem)_minmax(0,1fr)_auto] md:items-center md:gap-x-4"
+                      >
+                        <span />
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold">{student.name}</p>
+                          <Pill tone={student.placement?.status === "pending" ? "warn" : "success"}>
+                            {PLACEMENT_LABEL[student.placement?.status ?? ""] ?? "Approved"}
+                          </Pill>
+                        </div>
+                        <p className="col-start-2 truncate text-sm md:col-start-auto">
+                          {student.placement?.host_name ?? decision?.host_name ?? "Placed"}
+                          {(student.placement?.count ?? 0) > 1 && (
+                            <span className="text-xs text-muted-foreground">
+                              {" "}
+                              · {student.placement?.count} companies so far
+                            </span>
+                          )}
+                        </p>
                         <div className="col-start-2 md:col-start-auto md:text-right">
-                          {!placed && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              disabled={busy}
-                              onClick={() => {
-                                setAssessment(student);
-                                setTicks([false, false, false]);
-                                setEligible(student.academic_eligibility_confirmed !== false);
-                                setAssessReason("");
-                                setError("");
-                              }}
-                            >
-                              Academic check
+                          {decision && (
+                            <Button size="sm" variant="outline" onClick={() => setDetail(decision)}>
+                              View decision
                             </Button>
                           )}
                         </div>
@@ -1457,14 +1305,18 @@ export function AllocationWorkspace({ studentProposals }: { studentProposals?: R
                   })}
                 </ul>
               )}
-              <Pager
-                label="Eligibility pages"
-                page={eligPage}
-                total={visibleStudents.length}
-                onPage={setEligPage}
+              <ListPager
+                page={page}
+                lastPage={Math.max(1, Math.ceil(shownStudents.length / PAGE_SIZE))}
+                total={shownStudents.length}
+                perPage={PAGE_SIZE}
+                noun="students"
+                onPage={setPage}
               />
-            </div>
-          </Card>
+            </Card>
+          </div>
+
+          {studentProposals && <div className="mt-5">{studentProposals}</div>}
         </>
       )}
 
@@ -1496,16 +1348,18 @@ export function AllocationWorkspace({ studentProposals }: { studentProposals?: R
               for them from their recommendations, if that company still has a free slot.
             </p>
             <p>
-              Nothing is approved yet. The suggestions appear in the Placements list, where you
-              approve them one by one or several at once.
+              Nothing is approved yet. Each suggestion appears on the student's row under Ready to
+              approve, where you approve them one by one or several at once.
             </p>
             {ready.length === 0 ? (
               <div className="rounded-lg border border-warn/40 bg-warn-soft p-3">
-                <p className="font-semibold">No student is ready yet</p>
+                <p className="font-semibold">
+                  {allPlaced ? "Every student already has a company" : "No student is ready yet"}
+                </p>
                 <p className="mt-1">
-                  So no company can be suggested. First finish step 1: the academic check and the
-                  documents. {needReview.length} students still need an academic check and{" "}
-                  {needDocs.length} are waiting for documents.
+                  {allPlaced
+                    ? "So there is nothing to suggest. Open the Approved tab to see them."
+                    : `So no company can be suggested. Open the Not ready tab to see what each student still needs (${notReady.length} students).`}
                 </p>
               </div>
             ) : (
@@ -1586,8 +1440,8 @@ export function AllocationWorkspace({ studentProposals }: { studentProposals?: R
             </p>
             {batchResult.suggested > 0 && (
               <p>
-                They are in the Placements list under <strong>Needs decision</strong>. Click Review
-                placement, or tick several and click Approve selected.
+                They are under <strong>Ready to approve</strong>, with the company already selected.
+                Click Approve, or tick several and click Approve selected.
               </p>
             )}
             {batchResult.why.length > 0 && (
@@ -1605,7 +1459,8 @@ export function AllocationWorkspace({ studentProposals }: { studentProposals?: R
                   ))}
                 </ul>
                 <p className="mt-2 text-muted-foreground">
-                  Fix these in step 1, then create a new batch.
+                  The Not ready tab shows what each student still needs. Fix those, then create a
+                  new batch.
                 </p>
               </div>
             )}
@@ -1622,11 +1477,11 @@ export function AllocationWorkspace({ studentProposals }: { studentProposals?: R
         }}
         size="lg"
         dismissible={!busy}
-        title={outcomes ? "Approval finished" : `Approve ${pickedItems.length} placements`}
+        title={outcomes ? "Approval finished" : `Approve ${pickedRows.length} placements`}
         description={
           outcomes
             ? undefined
-            : "Each student goes to their suggested company. Choose a supervisor for each company and the dates."
+            : "Each student goes to the company on their row. Choose a supervisor for each company and the dates."
         }
         footer={
           outcomes ? undefined : (
@@ -1639,17 +1494,24 @@ export function AllocationWorkspace({ studentProposals }: { studentProposals?: R
                 onClick={async () => {
                   setBusy(true);
                   const result = await runEach(
-                    pickedItems,
-                    (i) => i.student_name,
-                    (i) =>
-                      mutate(`/allocation-items/${i.id}/decision`, {
-                        decision: "approve",
-                        opportunity_id: i.opportunity_id,
-                        supervisor_id: Number(bulkSupervisors[hostOf(i)]),
+                    pickedRows,
+                    (row) => row.student.name,
+                    (row) => {
+                      const placement = {
+                        opportunity_id: row.opportunity!.id,
+                        supervisor_id: Number(bulkSupervisors[hostOf(row)]),
                         starts_on: bulkStart,
                         ends_on: bulkEnd,
                         reason: bulkReason.trim(),
-                      }),
+                      };
+                      // A suggestion waiting for a decision is decided; without one the student is placed directly.
+                      return row.item
+                        ? mutate(`/allocation-items/${row.item.id}/decision`, {
+                            ...placement,
+                            decision: "approve",
+                          })
+                        : mutate(`/enrollments/${row.student.id}/manual-placement`, placement);
+                    },
                     setDone,
                   );
                   setOutcomes(result);
@@ -1658,25 +1520,39 @@ export function AllocationWorkspace({ studentProposals }: { studentProposals?: R
                 }}
               >
                 {busy
-                  ? `Approving ${done} of ${pickedItems.length}…`
-                  : `Approve ${pickedItems.length}`}
+                  ? `Approving ${done} of ${pickedRows.length}…`
+                  : `Approve ${pickedRows.length}`}
               </Button>
             </>
           )
         }
       >
         {outcomes ? (
-          <Outcomes list={outcomes} />
+          <div className="space-y-3">
+            <Outcomes list={outcomes} />
+            {outcomes.some((o) => o.ok) && (
+              <p className="text-sm">
+                Next:{" "}
+                <a
+                  href="/coordinator/placement-list"
+                  className="font-medium text-primary hover:underline"
+                >
+                  send the Final Placement List to the Dean
+                </a>
+                .
+              </p>
+            )}
+          </div>
         ) : (
           <div className="space-y-5">
             {pickedHosts.map((host) => {
-              const students = pickedItems.filter((i) => hostOf(i) === host);
-              const company = students[0]?.host_name ?? "Company";
+              const rows = pickedRows.filter((row) => hostOf(row) === host);
+              const company = rows[0]?.opportunity?.host_name ?? "Company";
               return (
                 <div key={host} className="rounded-lg border p-3">
                   <p className="font-semibold">{company}</p>
                   <p className="mb-2 text-xs text-muted-foreground">
-                    {students.map((s) => s.student_name).join(", ")}
+                    {rows.map((row) => row.student.name).join(", ")}
                   </p>
                   <p className="mb-1.5 text-sm font-medium">Supervisor</p>
                   <SupervisorButtons
@@ -1812,7 +1688,7 @@ export function AllocationWorkspace({ studentProposals }: { studentProposals?: R
         title={
           rejecting
             ? `Reject the suggestion for ${review?.student_name ?? ""}?`
-            : `Place ${review?.student_name ?? ""}`
+            : `Approve ${review?.student_name ?? ""}`
         }
         description={
           rejecting
@@ -1919,7 +1795,7 @@ export function AllocationWorkspace({ studentProposals }: { studentProposals?: R
             <PlacementFields
               key={review.id}
               data={data}
-              opportunities={termOpportunities}
+              opportunities={reviewStudent ? optionsFor(reviewStudent) : termOpportunities}
               value={choice}
               onChange={setChoice}
               busy={busy}
@@ -1949,8 +1825,12 @@ export function AllocationWorkspace({ studentProposals }: { studentProposals?: R
         size="lg"
         dismissible={!busy}
         isDirty={() => Boolean(manualStudent || choice.opportunity || choice.note.trim())}
-        title="Place student manually"
-        description="Choose the student, company, supervisor and dates. No recommendations needed."
+        title={manualFixed ? `Approve ${chosenStudent?.name ?? ""}` : "Place student manually"}
+        description={
+          manualFixed
+            ? "Check the company, pick the supervisor and the start date, then approve."
+            : "Choose the student, company, supervisor and dates. No recommendations needed."
+        }
         footer={
           <>
             <Button variant="outline" disabled={busy} onClick={closeAll}>
@@ -1973,108 +1853,120 @@ export function AllocationWorkspace({ studentProposals }: { studentProposals?: R
                 )
               }
             >
-              {busy ? "Saving…" : "Place and approve"}
+              {busy ? "Saving…" : manualFixed ? "Approve placement" : "Place and approve"}
             </Button>
           </>
         }
       >
         {data && (
           <div className="space-y-5">
-            <fieldset>
-              <legend className="mb-2 text-sm font-medium">
-                Student <span className="text-brand">*</span>
-              </legend>
-              {ready.length === 0 ? (
-                <div className="rounded-lg border border-warn/40 bg-warn-soft p-3 text-sm">
-                  <p className="font-semibold">No student is ready yet</p>
-                  <p className="mt-1">
-                    Finish step 1 first (academic check and approved documents). Close this window
-                    and see "Step 1: Students who are not ready yet" on the page.
-                  </p>
-                </div>
-              ) : (
-                <>
-                  <div className="relative mb-2">
-                    <Search
-                      size={16}
-                      aria-hidden="true"
-                      className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground"
-                    />
-                    <input
-                      type="search"
-                      aria-label="Find a student"
-                      placeholder="Find a student"
-                      className={inputClass + " pl-9"}
-                      value={studentFind}
-                      onChange={(e) => setStudentFind(e.target.value)}
-                    />
+            {manualFixed ? (
+              <p className="text-sm">
+                <span className="text-muted-foreground">Student: </span>
+                <span className="font-semibold">{chosenStudent?.name}</span>
+              </p>
+            ) : (
+              <fieldset>
+                <legend className="mb-2 text-sm font-medium">
+                  Student <span className="text-brand">*</span>
+                </legend>
+                {ready.length === 0 ? (
+                  <div className="rounded-lg border border-warn/40 bg-warn-soft p-3 text-sm">
+                    <p className="font-semibold">
+                      {allPlaced
+                        ? "Every student already has a company"
+                        : "No student is ready yet"}
+                    </p>
+                    <p className="mt-1">
+                      {allPlaced
+                        ? "Close this window and open the Approved tab to see them."
+                        : "Close this window and open the Not ready tab: it shows what each student still needs."}
+                    </p>
                   </div>
-                  <div
-                    role="radiogroup"
-                    aria-label="Student"
-                    className="max-h-52 divide-y overflow-y-auto rounded-lg border"
-                  >
-                    {manualReady.length === 0 && (
-                      <p className="p-3 text-sm text-muted-foreground">
-                        No ready student matches your search.
-                      </p>
+                ) : (
+                  <>
+                    <div className="relative mb-2">
+                      <Search
+                        size={16}
+                        aria-hidden="true"
+                        className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground"
+                      />
+                      <input
+                        type="search"
+                        aria-label="Find a student"
+                        placeholder="Find a student"
+                        className={inputClass + " pl-9"}
+                        value={studentFind}
+                        onChange={(e) => setStudentFind(e.target.value)}
+                      />
+                    </div>
+                    <div
+                      role="radiogroup"
+                      aria-label="Student"
+                      className="max-h-52 divide-y overflow-y-auto rounded-lg border"
+                    >
+                      {manualReady.length === 0 && (
+                        <p className="p-3 text-sm text-muted-foreground">
+                          No ready student matches your search.
+                        </p>
+                      )}
+                      {manualReady.map((s) => {
+                        const on = String(s.id) === manualStudent;
+                        return (
+                          <label
+                            key={s.id}
+                            className={cx(
+                              "flex cursor-pointer items-center gap-3 px-3 py-2.5 text-sm hover:bg-muted/50",
+                              on && "bg-brand-soft/50",
+                            )}
+                          >
+                            <input
+                              type="radio"
+                              name="student"
+                              className="accent-[var(--brand)]"
+                              checked={on}
+                              disabled={busy}
+                              onChange={() => setManualStudent(String(s.id))}
+                            />
+                            <span className="font-medium">{s.name}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+                {manualNotReady.length > 0 && (
+                  <div className="mt-2">
+                    <button
+                      type="button"
+                      className="text-xs font-semibold text-brand hover:underline"
+                      aria-expanded={showNotReady}
+                      onClick={() => setShowNotReady((v) => !v)}
+                    >
+                      {showNotReady
+                        ? "Hide students who are not ready"
+                        : `Why are ${manualNotReady.length} students not listed?`}
+                    </button>
+                    {showNotReady && (
+                      <ul className="mt-2 max-h-40 divide-y overflow-y-auto rounded-lg border bg-muted/20 text-xs">
+                        {manualNotReady.map((s) => (
+                          <li key={s.id} className="flex justify-between gap-3 px-3 py-2">
+                            <span className="font-medium">{s.name}</span>
+                            <span className="text-right text-muted-foreground">
+                              {whatIsMissing(s.reasons)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
                     )}
-                    {manualReady.map((s) => {
-                      const on = String(s.id) === manualStudent;
-                      return (
-                        <label
-                          key={s.id}
-                          className={cx(
-                            "flex cursor-pointer items-center gap-3 px-3 py-2.5 text-sm hover:bg-muted/50",
-                            on && "bg-brand-soft/50",
-                          )}
-                        >
-                          <input
-                            type="radio"
-                            name="student"
-                            className="accent-[var(--brand)]"
-                            checked={on}
-                            disabled={busy}
-                            onChange={() => setManualStudent(String(s.id))}
-                          />
-                          <span className="font-medium">{s.name}</span>
-                        </label>
-                      );
-                    })}
                   </div>
-                </>
-              )}
-              {manualNotReady.length > 0 && (
-                <div className="mt-2">
-                  <button
-                    type="button"
-                    className="text-xs font-semibold text-brand hover:underline"
-                    aria-expanded={showNotReady}
-                    onClick={() => setShowNotReady((v) => !v)}
-                  >
-                    {showNotReady
-                      ? "Hide students who are not ready"
-                      : `Why are ${manualNotReady.length} students not listed?`}
-                  </button>
-                  {showNotReady && (
-                    <ul className="mt-2 max-h-40 divide-y overflow-y-auto rounded-lg border bg-muted/20 text-xs">
-                      {manualNotReady.map((s) => (
-                        <li key={s.id} className="flex justify-between gap-3 px-3 py-2">
-                          <span className="font-medium">{s.name}</span>
-                          <span className="text-right text-muted-foreground">
-                            {whatIsMissing(s.reasons)}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              )}
-            </fieldset>
+                )}
+              </fieldset>
+            )}
             {ready.length > 0 && (
               <PlacementFields
                 data={data}
-                opportunities={termOpportunities}
+                opportunities={chosenStudent ? optionsFor(chosenStudent) : termOpportunities}
                 value={choice}
                 onChange={setChoice}
                 busy={busy}
@@ -2088,6 +1980,22 @@ export function AllocationWorkspace({ studentProposals }: { studentProposals?: R
               </p>
             )}
           </div>
+        )}
+      </Modal>
+
+      {/* BSCRIM in-campus training: approve or return the days this student logged. */}
+      <Modal
+        open={Boolean(hoursFor)}
+        onClose={() => setHoursFor(null)}
+        size="lg"
+        title={`In-campus training hours of ${hoursFor?.name ?? ""}`}
+        description="Approve the days the student logged. Once the approved hours reach the batch's required hours, the student moves to Ready to approve."
+      >
+        {hoursFor && (
+          <CoordinatorInCampusTraining
+            enrollmentId={hoursFor.id}
+            onChanged={() => void load().catch((e: Error) => setError(e.message))}
+          />
         )}
       </Modal>
 

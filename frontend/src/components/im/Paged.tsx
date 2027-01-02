@@ -1,3 +1,4 @@
+import { pageRows } from "@/lib/smallScreen";
 import { useState, type ReactNode } from "react";
 import { ListPager } from "./ui";
 
@@ -9,11 +10,14 @@ export function Paged<T>({
   items,
   noun,
   perPage = 10,
+  loose = false,
   children,
 }: {
   items: T[];
   noun: string;
   perPage?: number;
+  /** The items are separate cards (see ListPager). */
+  loose?: boolean;
   children: (shown: T[]) => ReactNode;
 }) {
   const [page, setPage] = useState(1);
@@ -21,7 +25,7 @@ export function Paged<T>({
   const current = Math.min(page, lastPage);
   return (
     <>
-      {children(items.slice((current - 1) * perPage, current * perPage))}
+      {children(pageRows(items, current, perPage))}
       <ListPager
         page={current}
         lastPage={lastPage}
@@ -29,6 +33,7 @@ export function Paged<T>({
         perPage={perPage}
         noun={noun}
         onPage={setPage}
+        loose={loose}
       />
     </>
   );

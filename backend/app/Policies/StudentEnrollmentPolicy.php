@@ -12,7 +12,7 @@ class StudentEnrollmentPolicy
 {
     public function update(User $user, StudentEnrollment $enrollment): bool
     {
-        return $user->hasPermission(Permission::ManageAcademicRecords)
+        return ($user->role === Role::Admin && $user->hasPermission(Permission::ManageAcademicRecords))
             || ($user->role === Role::Coordinator
                 && $user->hasPermission(Permission::ViewProgramRecords)
                 && $user->isAssignedToProgramTerm($enrollment->program_term_id));
@@ -20,7 +20,7 @@ class StudentEnrollmentPolicy
 
     public function view(User $user, StudentEnrollment $enrollment): bool
     {
-        if ($user->hasPermission(Permission::ManageSystem)) {
+        if ($user->role === Role::Admin && $user->hasPermission(Permission::ManageSystem)) {
             return true;
         }
         if ($user->hasPermission(Permission::ViewOwnPlacement)) {

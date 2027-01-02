@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { GenderField } from "./StudentSexConfirm";
 import { toast } from "sonner";
 import { Button, Card, CardTitle, ConfirmDialog, Modal, PageHeader } from "@/components/im/ui";
 import { MySignature } from "./MySignature";
@@ -9,6 +10,7 @@ import { api, mutate, upload } from "@/lib/api";
 import { ROLES, type RoleKey } from "@/lib/internmatch";
 import { useSessionUser, useUpdateSessionUser } from "./SessionGuard";
 import { ChangePasswordModal } from "./ChangePassword";
+import { MyPlatoon } from "./MyPlatoon";
 
 type Profile = {
   id: number;
@@ -299,7 +301,7 @@ export function ProfileEditor({ role }: { role: RoleKey }) {
           <span
             role="status"
             className={`rounded-lg px-4 py-2 text-sm font-semibold ${
-              dirty ? "bg-warn-soft text-warn" : "bg-brand px-5 text-brand-foreground"
+              dirty ? "bg-warn-soft text-warn" : "bg-brand-solid px-5 text-brand-solid-foreground"
             }`}
           >
             {saving ? "Saving…" : dirty ? "Unsaved changes" : "Saved"}
@@ -351,6 +353,7 @@ export function ProfileEditor({ role }: { role: RoleKey }) {
                 {role === "student" && programAndYear
                   ? readOnlyField("Program & year", programAndYear)
                   : null}
+                {role === "student" && <GenderField labelClass={labelClass} />}
                 {(role === "coordinator" || role === "supervisor") &&
                   field("address", "Unit / organization")}
                 {role === "student" && field("address", "Location")}
@@ -461,7 +464,7 @@ export function ProfileEditor({ role }: { role: RoleKey }) {
                 <button
                   type="submit"
                   disabled={!dirty || saving || locating || photoBusy}
-                  className="rounded-lg bg-brand px-5 py-2.5 text-sm font-semibold text-brand-foreground shadow-sm transition-opacity disabled:opacity-50"
+                  className="rounded-lg bg-brand-solid px-5 py-2.5 text-sm font-semibold text-brand-solid-foreground shadow-sm transition-opacity disabled:opacity-50"
                 >
                   {saving ? "Saving…" : "Save changes"}
                 </button>
@@ -481,6 +484,9 @@ export function ProfileEditor({ role }: { role: RoleKey }) {
             </Card>
           </form>
           {/* Documents for this role: the student's certificates; the signer's saved signature. */}
+          {role === "student" && primaryEnrollment && (
+            <MyPlatoon enrollmentId={primaryEnrollment.id} />
+          )}
           {role === "student" && profile && (
             <Certificates
               certificates={profile.certificates ?? []}
@@ -518,7 +524,7 @@ export function ProfileEditor({ role }: { role: RoleKey }) {
                   className="h-20 w-20 rounded-full object-cover ring-4 ring-brand/10"
                 />
               ) : (
-                <span className="flex h-20 w-20 items-center justify-center rounded-full bg-brand text-xl font-bold text-brand-foreground ring-4 ring-brand/10">
+                <span className="flex h-20 w-20 items-center justify-center rounded-full bg-brand-solid text-xl font-bold text-brand-solid-foreground ring-4 ring-brand/10">
                   {initials(profile.name)}
                 </span>
               )}
@@ -614,7 +620,7 @@ export function ProfileEditor({ role }: { role: RoleKey }) {
                   className="h-11 w-11 rounded-full object-cover"
                 />
               ) : (
-                <span className="flex h-11 w-11 items-center justify-center rounded-full bg-brand text-sm font-bold text-brand-foreground">
+                <span className="flex h-11 w-11 items-center justify-center rounded-full bg-brand-solid text-sm font-bold text-brand-solid-foreground">
                   {initials(profile.name)}
                 </span>
               )}
@@ -754,7 +760,7 @@ function LocationPreferences({
                 className={
                   "rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors " +
                   (on
-                    ? "bg-brand text-brand-foreground shadow-xs"
+                    ? "bg-brand-solid text-brand-solid-foreground shadow-xs"
                     : "text-muted-foreground hover:bg-background hover:text-foreground")
                 }
               >

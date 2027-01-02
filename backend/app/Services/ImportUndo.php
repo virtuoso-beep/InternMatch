@@ -125,7 +125,7 @@ class ImportUndo
     }
 
     /** Other tables that point to this record (its own tables and records removed by this undo do not count). */
-    private static function usedBy(string $table, int $id, array $owned, array $gone): array
+    public static function usedBy(string $table, int $id, array $owned, array $gone): array
     {
         $refs = DB::table('information_schema.key_column_usage')->where('table_schema', DB::raw('DATABASE()'))
             ->where('referenced_table_name', $table)->where('referenced_column_name', 'id')->get(['table_name as t', 'column_name as c']);

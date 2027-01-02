@@ -8,6 +8,7 @@ use App\Models\EventAttendance;
 use App\Models\Placement;
 use App\Models\ProgramTermRequirement;
 use App\Models\RequirementSubmission;
+use App\Models\RequirementType;
 use App\Models\StudentEnrollment;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
@@ -45,6 +46,19 @@ class PlacementReadiness
             ->get()->keyBy('id');
         $placed = $facts->filter(fn ($row) => (int) $row->placed === 1);
         $hoursDone = $facts->map(fn ($row) => (int) $row->minutes)->all();
+        // Approved in-campus training hours: they count toward the required hours when the batch says so.
+        // One query, and only when a batch on the list has an in-campus phase.
+        $withPhase = $enrollments->filter(fn ($e) => InCampusTraining::phase($e->programTerm) !== null);
+        $inCampus = $withPhase->isEmpty() ? [] : InCampusTraining::approvedMinutes($withPhase->modelKeys());
+        foreach (InCampusTraining::countingMinutes($enrollments, $inCampus) as $id => $minutes) {
+            if ($minutes > 0) {
+                $hoursDone[$id] = ($hoursDone[$id] ?? 0) + $minutes;
+            }
+        }
+        // Hours from the student's earlier semesters of the same practicum count too.
+        foreach (EarlierHours::minutesForMany($enrollments->modelKeys()) as $id => $minutes) {
+            $hoursDone[$id] = ($hoursDone[$id] ?? 0) + $minutes;
+        }
         $this->lastMinutes = $hoursDone + $this->lastMinutes;
 
         $result = [];
@@ -76,6 +90,10 @@ class PlacementReadiness
             foreach ($unmet[$enrollment->id] as $name) {
                 $reasons[] = $name.' requires approval or confirmed attendance.';
             }
+            // Deployment waits for the in-campus training (the batch's UM Training phase) when it sets required hours.
+            if ($reason = InCampusTraining::unmetReason($enrollment, $inCampus[$enrollment->id] ?? 0)) {
+                $reasons[] = $reason;
+            }
             $result[$enrollment->id] = $reasons;
         }
 
@@ -83,21 +101,47 @@ class PlacementReadiness
     }
 
     /**
-     * Certified (supervisor-verified) minutes per enrollment, across all of its placements.
+     * Certified (supervisor-verified) minutes per enrollment, across all of its placements, with the hours the
+     * student brings from earlier semesters of the same practicum.
      *
      * @param  list<int>  $enrollmentIds
      * @return array<int, int>
      */
     public static function certifiedMinutes(array $enrollmentIds): array
     {
+        $minutesById = self::ownMinutes($enrollmentIds);
+        foreach (EarlierHours::minutesForMany($enrollmentIds) as $id => $minutes) {
+            $minutesById[$id] = ($minutesById[$id] ?? 0) + $minutes;
+        }
+
+        return $minutesById;
+    }
+
+    /**
+     * Certified minutes of each enrollment alone, without earlier semesters.
+     *
+     * @param  list<int>  $enrollmentIds
+     * @return array<int, int>
+     */
+    public static function ownMinutes(array $enrollmentIds): array
+    {
         if ($enrollmentIds === []) {
             return [];
         }
 
-        return DB::table('time_logs as l')->join('placements as p', 'p.id', '=', 'l.placement_id')
+        $minutesById = DB::table('time_logs as l')->join('placements as p', 'p.id', '=', 'l.placement_id')
             ->whereIn('p.student_enrollment_id', $enrollmentIds)->where('l.status', 'verified')
             ->groupBy('p.student_enrollment_id')->selectRaw('p.student_enrollment_id as id, SUM(COALESCE(l.credited_minutes, 0)) as minutes')
             ->pluck('minutes', 'id')->map(fn ($m) => (int) $m)->all();
+        // Approved in-campus training hours count too when the batch says so.
+        $counting = InCampusTraining::countingMinutes(StudentEnrollment::with('programTerm')->whereIn('id', $enrollmentIds)->get());
+        foreach ($counting as $id => $minutes) {
+            if ($minutes > 0) {
+                $minutesById[$id] = ($minutesById[$id] ?? 0) + $minutes;
+            }
+        }
+
+        return $minutesById;
     }
 
     /** Names of required pre-deployment requirements that are not yet approved or attended. */
@@ -114,15 +158,43 @@ class PlacementReadiness
 
     /**
      * Every required requirement (also those due during the internship, such as the weekly accomplishment report)
-     * that is not approved yet: an internship can only be marked Completed when this list is empty.
+     * that is not approved yet: an internship can only be marked Completed when this list is empty. The weekly
+     * accomplishment report is also met by an approved weekly report for every week worked (see WeeklyReports).
      *
      * @return list<string>
      */
     public function unmetForCompletion(StudentEnrollment $enrollment): array
     {
-        $enrollments = new Collection([$enrollment]);
+        return $this->unmetForCompletionMany(new Collection([$enrollment]))[$enrollment->id];
+    }
 
-        return $this->unmetFor($enrollments, $this->requirementsFor($enrollments, false))[$enrollment->id];
+    /** @return array<int, list<string>> unmetForCompletion() keyed by enrollment id */
+    public function unmetForCompletionMany(Collection $enrollments): array
+    {
+        if ($enrollments->isEmpty()) {
+            return [];
+        }
+        $requirements = $this->requirementsFor($enrollments, false);
+        $unmet = $this->unmetFor($enrollments, $requirements);
+        // Students whose weekly report requirement is open and who sent no file for it: approved weekly reports can meet it.
+        $weekly = [];
+        foreach ($enrollments as $enrollment) {
+            $requirement = $requirements->get($enrollment->program_term_id, collect())->firstWhere('requirementType.code', RequirementType::WEEKLY_REPORT);
+            if ($requirement && in_array($requirement->requirementType->name, $unmet[$enrollment->id], true)) {
+                $weekly[$enrollment->id] = $requirement;
+            }
+        }
+        if ($weekly === []) {
+            return $unmet;
+        }
+        $sent = RequirementSubmission::whereIn('student_enrollment_id', array_keys($weekly))->whereIn('program_term_requirement_id', collect($weekly)->pluck('id')->unique())
+            ->pluck('student_enrollment_id')->flip();
+        $weekly = array_filter($weekly, fn ($id) => ! $sent->has($id), ARRAY_FILTER_USE_KEY);
+        foreach (WeeklyReports::everyWeekApproved(array_keys($weekly)) as $id => $doneOn) {
+            $unmet[$id] = array_values(array_diff($unmet[$id], [$weekly[$id]->requirementType->name]));
+        }
+
+        return $unmet;
     }
 
     /** Required requirements (by default only those due before deployment) grouped by program term, in id order. */

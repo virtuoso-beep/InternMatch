@@ -11,7 +11,7 @@ import {
   Star,
   UserRound,
 } from "lucide-react";
-import { api, mutate } from "@/lib/api";
+import { listApi, api, mutate } from "@/lib/api";
 import { Button, Card, cx, FilterTabs, ListPager, ListToolbar, PageHeader } from "./ui";
 import { selectClass } from "./formUtils";
 import { useSessionUser } from "./SessionGuard";
@@ -26,6 +26,7 @@ export type NotificationPage = {
   }[];
   unread_count: number;
   last_page: number;
+  total?: number;
   counts?: { all: number; unread: number; read: number };
 };
 
@@ -101,7 +102,7 @@ export function NotificationList() {
     const params = new URLSearchParams({ page: String(page), status: filter.toLowerCase() });
     if (term) params.set("search", term);
     if (category) params.set("type", category);
-    api<NotificationPage>(`/notifications?${params}`)
+    listApi<NotificationPage>(`/notifications?${params}`)
       .then((value) => {
         if (active) setResult(value);
       })
@@ -189,11 +190,6 @@ export function NotificationList() {
           {notice}
         </p>
       )}
-      {result && (
-        <p className="mb-3 text-xs text-muted-foreground">
-          Showing {visible.length} of {result.data.length} updates on page {page}.
-        </p>
-      )}
       {error && (
         <p role="alert" className="mb-4 rounded-lg bg-brand-soft p-4 text-sm text-brand">
           {error}
@@ -277,7 +273,7 @@ export function NotificationList() {
                     <Icon size={17} />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start justify-between gap-3 max-md:flex-col max-md:gap-0.5">
                       <p
                         className={cx(
                           "text-sm break-words",
@@ -343,7 +339,14 @@ export function NotificationList() {
         </Card>
       )}
       {result && (
-        <ListPager page={page} lastPage={result.last_page} noun="notifications" onPage={setPage} />
+        <ListPager
+          page={page}
+          lastPage={result.last_page}
+          total={result.total}
+          perPage={30}
+          noun="notifications"
+          onPage={setPage}
+        />
       )}
     </>
   );

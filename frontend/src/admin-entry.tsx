@@ -3,6 +3,7 @@ import { ExternalLink } from "lucide-react";
 import { createRoot } from "react-dom/client";
 import { currentUser, ApiError, type SessionUser } from "@/lib/api";
 import { SessionUserProvider } from "@/components/im/SessionGuard";
+import { ScreenPages } from "@/components/im/ScreenPages";
 import { AdminSection } from "@/pages/admin";
 import { Toaster } from "@/components/ui/sonner";
 import { managementPath } from "@/lib/management";
@@ -58,18 +59,11 @@ function AdminWorkspace() {
       window.location.replace(destination(section));
       return;
     }
-    const report = () =>
-      window.parent.postMessage(
-        {
-          type: "internmatch:admin-height",
-          height: Math.ceil(mount?.getBoundingClientRect().height ?? 800) + 24,
-        },
-        window.location.origin,
-      );
-    const observer = new ResizeObserver(report);
-    if (mount) observer.observe(mount);
-    report();
-    return () => observer.disconnect();
+    // The workspace always takes the height of the window (the frame limits it); long pages are divided inside.
+    window.parent.postMessage(
+      { type: "internmatch:admin-height", height: 10000 },
+      window.location.origin,
+    );
   }, []);
   if (error)
     return (
@@ -86,7 +80,7 @@ function AdminWorkspace() {
   return (
     <SessionUserProvider user={user} updateUser={setUser}>
       <main
-        className="p-1 sm:p-2"
+        className="flex h-dvh flex-col overflow-hidden"
         onClick={(event) => {
           const link = (event.target as Element).closest<HTMLAnchorElement>("a[href]");
           if (!link) return;
@@ -97,19 +91,21 @@ function AdminWorkspace() {
           }
         }}
       >
-        {["hosts", "opportunities", "programs"].includes(section) && (
-          <div className="mb-2 flex justify-end">
-            <a
-              className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-brand-soft hover:text-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-              href={`/manage/${section}`}
-              target="_top"
-            >
-              Open full {section} manager
-              <ExternalLink size={12} aria-hidden="true" />
-            </a>
-          </div>
-        )}
-        <AdminSection section={section === "dashboard" ? "" : section} />
+        <ScreenPages>
+          {["hosts", "opportunities", "programs"].includes(section) && (
+            <div className="mb-2 flex justify-end">
+              <a
+                className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-brand-soft hover:text-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                href={`/manage/${section}`}
+                target="_top"
+              >
+                Open full {section} manager
+                <ExternalLink size={12} aria-hidden="true" />
+              </a>
+            </div>
+          )}
+          <AdminSection section={section === "dashboard" ? "" : section} />
+        </ScreenPages>
       </main>
       <Toaster />
     </SessionUserProvider>

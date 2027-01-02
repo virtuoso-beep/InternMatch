@@ -28,12 +28,12 @@ export function AuthFrame({
         {skipLabel}
       </a>
 
-      <aside className="brand-gradient relative flex flex-col justify-between gap-12 px-8 py-8 text-brand-foreground lg:px-16 lg:py-12">
+      <aside className="brand-gradient relative flex flex-col justify-between gap-12 px-8 py-8 text-brand-solid-foreground lg:px-16 lg:py-12">
         <div className="flex items-center gap-4 animate-in fade-in duration-500 motion-reduce:animate-none">
           <Seal className="size-14 drop-shadow-md" />
           <div>
             <p className="text-xl font-extrabold tracking-tight">
-              Intern<span className="text-warn">Match</span>
+              Intern<span className="text-warn-light">Match</span>
             </p>
             <p className="mt-0.5 text-eyebrow font-semibold uppercase opacity-85">
               UM Tagum College
@@ -52,7 +52,7 @@ export function AuthFrame({
           <ul className="mt-8 space-y-4">
             {HIGHLIGHTS.map((h) => (
               <li key={h} className="flex items-center gap-3 text-sm font-medium">
-                <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-warn" />
+                <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-warn-light" />
                 {h}
               </li>
             ))}

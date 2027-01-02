@@ -14,6 +14,8 @@ use App\Services\Audit;
 use App\Services\Endorsements;
 use App\Services\RequirementReviewService;
 use App\Services\StudentAccess;
+use App\Services\WeeklyReports;
+use App\Support\SyntheticData;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -27,8 +29,9 @@ class RequirementController extends Controller
     {
         $user = $request->user();
         abort_unless($user->hasPermission(Permission::ManageAcademicRecords) || $user->hasPermission(Permission::ReviewRequirements), 403);
-        $terms = ProgramTerm::with(['program:id,code,name', 'academicTerm:id,code,name,is_active', 'requirements.requirementType']);
-        if (! $user->hasPermission(Permission::ManageAcademicRecords)) {
+        $terms = ProgramTerm::with(['program:id,code,name', 'academicTerm:id,code,name,is_active', 'requirements.requirementType'])
+            ->where('program_terms.is_synthetic', SyntheticData::testView($request));
+        if ($user->role !== Role::Admin) {
             $terms->whereIn('program_id', $user->programs()->select('programs.id'));
         }
 
@@ -50,6 +53,10 @@ class RequirementController extends Controller
             'attendances' => EventAttendance::where('student_enrollment_id', $student->id)->get(),
             'endorsement' => $letter ? ['id' => $letter->id, 'received_on' => $letter->received_on?->toDateString(),
                 'file_name' => $letter->document?->original_name, 'file_mime' => $letter->document?->mime_type] : null,
+            // Uploaded by the coordinator but still waiting for the Dean: shown as "Waiting for the Dean".
+            // Finished internship with every weekly report approved: the reports themselves meet this requirement.
+            'weekly_reports_done_on' => WeeklyReports::completedOn([$student->id])[$student->id] ?? null,
+            'endorsement_waiting_on' => $letter ? null : (Endorsements::waitingOn([$student->id])[$student->id] ?? null),
         ], headers: ['Cache-Control' => 'no-store']);
     }
 
@@ -69,7 +76,7 @@ class RequirementController extends Controller
     {
         $term = ProgramTerm::findOrFail($programTerm);
         $user = $request->user();
-        abort_unless($user->hasPermission(Permission::ManageAcademicRecords)
+        abort_unless(($user->role === Role::Admin && $user->hasPermission(Permission::ManageAcademicRecords))
             || ($user->hasPermission(Permission::ReviewRequirements) && $user->isAssignedToProgramTerm($term->id)), 403);
         $data = $request->validate([
             'requirement_type_id' => ['required_without:new_type_name', 'nullable', 'integer', 'exists:requirement_types,id'],
@@ -106,7 +113,7 @@ class RequirementController extends Controller
     {
         $term = ProgramTerm::findOrFail($programTerm);
         $user = $request->user();
-        abort_unless($user->hasPermission(Permission::ManageAcademicRecords)
+        abort_unless(($user->role === Role::Admin && $user->hasPermission(Permission::ManageAcademicRecords))
             || ($user->hasPermission(Permission::ReviewRequirements) && $user->isAssignedToProgramTerm($term->id)), 403);
         $record = $term->requirements()->findOrFail($requirement);
         abort_if(RequirementSubmission::where('program_term_requirement_id', $record->id)->exists()

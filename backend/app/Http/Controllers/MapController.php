@@ -70,7 +70,7 @@ class MapController extends Controller
 
         $deployed = $deployed && $enrollment !== null;
         if (! $enrollment) {
-            $hosts = SyntheticData::hide($request, $hosts, 'host_establishments.is_synthetic');
+            $hosts = SyntheticData::shared($request, $hosts, 'host_establishments.is_synthetic');
         }
 
         return response()->json(['student' => $student, 'hosts' => $hosts->orderBy('name')->get()->map(function ($host) use ($student, $eligibleOpportunities, $enrollment) {

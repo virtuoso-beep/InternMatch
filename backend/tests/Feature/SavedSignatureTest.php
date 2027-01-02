@@ -7,6 +7,7 @@ use App\Models\EvaluationRubric;
 use App\Models\HostEstablishment;
 use App\Models\Placement;
 use App\Models\ProgramTerm;
+use App\Models\StudentEnrollment;
 use App\Models\User;
 use App\Models\UserSignature;
 use App\Services\Signatures;
@@ -136,6 +137,7 @@ class SavedSignatureTest extends TestCase
         $this->actingAs($coordinator)->get("/api/v1/dean-approvals/$request/slip")->assertOk()->assertHeader('Content-Type', 'application/pdf');
         $this->actingAs(User::factory()->withRole(Role::Coordinator)->create())->get("/api/v1/dean-approvals/$request/slip")->assertNotFound();
 
+        Placement::factory()->create(['student_enrollment_id' => StudentEnrollment::factory()->create(['program_term_id' => $term->id])->id, 'status' => 'approved']);
         $list = $this->actingAs($coordinator)->post('/api/v1/placement-lists', ['program_id' => $term->program_id, 'academic_term_id' => $term->academic_term_id,
             'file' => UploadedFile::fake()->create('list.pdf', 50, 'application/pdf')], ['Accept' => 'application/json'])->assertCreated()->json('data.id');
         $this->actingAs($dean)->postJson("/api/v1/placement-lists/$list/approve")->assertOk();

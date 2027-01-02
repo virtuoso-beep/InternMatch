@@ -4,9 +4,13 @@ import { ResetPasswordForm } from "@/components/auth/ResetPasswordForm";
 
 export const Route = createFileRoute("/reset-password")({
   // The emailed link carries the one-time token and the account email.
-  validateSearch: (search: Record<string, unknown>): { token?: string; email?: string } => ({
+  // A test account's link also carries test=1 (test and real accounts may share an e-mail).
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { token?: string; email?: string; test?: boolean } => ({
     ...(typeof search["token"] === "string" ? { token: search["token"] } : {}),
     ...(typeof search["email"] === "string" ? { email: search["email"] } : {}),
+    ...(search["test"] === 1 || search["test"] === "1" ? { test: true } : {}),
   }),
   head: () => ({
     meta: [
@@ -20,14 +24,14 @@ export const Route = createFileRoute("/reset-password")({
 });
 
 function ResetPasswordPage() {
-  const { token, email } = Route.useSearch();
+  const { token, email, test } = Route.useSearch();
   return (
     <AuthFrame
       title="Choose a new password"
       subtitle="Use at least 12 characters with uppercase and lowercase letters, a number and a symbol."
       skipLabel="Skip to the form"
     >
-      <ResetPasswordForm token={token ?? ""} email={email ?? ""} />
+      <ResetPasswordForm token={token ?? ""} email={email ?? ""} test={test ?? false} />
     </AuthFrame>
   );
 }

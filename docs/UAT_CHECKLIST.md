@@ -98,6 +98,7 @@
 | 7.2 | Roles | **Roles & Permissions** | Each role's permissions are shown | | | | |
 | 7.3 | Recommendation learning | **System Settings** → "Recommendation learning" | Shows the live count of coordinator judgments | | | | |
 | 7.4 | Backups | **Backup & Recovery** | The latest nightly backup is listed as completed | | | | |
+| 7.4b | Backup test | **Backup & Recovery** → Test on the latest backup. Do not press Restore during UAT | "The backup works" with the number of tables and documents; the date appears under Tested | | | | |
 | 7.5 | Audit trail | **Audit Trail** | Account, placement and report actions from this UAT are listed | | | | |
 
 ## 8. Access, privacy and quality checks

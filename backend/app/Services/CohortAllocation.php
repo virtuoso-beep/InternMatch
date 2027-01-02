@@ -60,6 +60,11 @@ class CohortAllocation
             $hostReserved = [];
             $opportunityReserved = [];
             $readiness = $this->readiness->reasonsForMany($enrollments);
+            // The newest judgment of a student and opportunity still counts after the list is generated again.
+            $judged = DB::table('placement_judgments as j')->join('recommendations as r', 'r.id', '=', 'j.recommendation_id')
+                ->whereIn('j.id', RecommendationReview::latestJudgmentIds($enrollments->modelKeys())->pluck('id'))
+                ->get(['r.student_enrollment_id', 'r.opportunity_id', 'j.judgment'])
+                ->mapWithKeys(fn ($j) => [$j->student_enrollment_id.'-'.$j->opportunity_id => $j->judgment]);
             foreach ($enrollments as $enrollment) {
                 $reasons[$enrollment->id] = $readiness[$enrollment->id];
                 if ($reasons[$enrollment->id]) {
@@ -72,8 +77,7 @@ class CohortAllocation
                     continue;
                 }
                 foreach (Recommendation::where('student_enrollment_id', $enrollment->id)->where('generation_id', $generation)->get() as $recommendation) {
-                    $judgment = DB::table('placement_judgments')->where('recommendation_id', $recommendation->id)->whereNotNull('approved_at')->orderByDesc('id')->first();
-                    if ($judgment && $judgment->judgment !== 'suitable') {
+                    if (($judged[$enrollment->id.'-'.$recommendation->opportunity_id] ?? 'suitable') !== 'suitable') {
                         continue;
                     }
                     $opportunity = Opportunity::find($recommendation->opportunity_id);
@@ -170,6 +174,9 @@ class CohortAllocation
                 $opportunity = Opportunity::findOrFail($data['opportunity_id'] ?? $item->opportunity_id);
                 HostEstablishment::whereKey($opportunity->host_establishment_id)->lockForUpdate()->firstOrFail();
                 $opportunity = Opportunity::whereKey($opportunity->id)->lockForUpdate()->firstOrFail();
+                // Say plainly when the company does not accept the student's sex.
+                $mismatch = OpportunityEligibility::sexMismatch($enrollment, $opportunity->hostEstablishment);
+                abort_if($mismatch !== null, 422, $mismatch.' Choose another company.');
                 $facts = $this->eligibility->inspect($enrollment, $opportunity, $imported?->id);
                 abort_unless($facts, 422, 'Opportunity capacity, program, term or agreement eligibility changed.');
                 abort_if($data['ends_on'] > $facts['moa_expires_on'], 422, 'The Memorandum of Agreement must cover the entire placement period.');
@@ -181,8 +188,8 @@ class CohortAllocation
                 $placement = $imported ?? new Placement;
                 $placement->fill(['student_enrollment_id' => $enrollment->id, 'host_establishment_id' => $opportunity->host_establishment_id, 'opportunity_id' => $opportunity->id, 'moa_id' => $facts['moa_id'], 'supervisor_id' => $supervisor->id, 'status' => 'approved', 'starts_on' => $data['starts_on'], 'ends_on' => $data['ends_on'], 'placement_proposal_item_id' => $item->id])->save();
                 $placement->decisions()->create(['decided_by' => $actor->id, 'decision' => 'approve', 'from_opportunity_id' => $item->opportunity_id, 'to_opportunity_id' => $opportunity->id, 'reason' => $data['reason'], 'decided_at' => now()]);
-                $enrollment->student->user->notify(new PortalNotification('Placement approved', 'Your coordinator approved your placement at '.$opportunity->hostEstablishment->name.'.'));
-                $supervisor->notify(new PortalNotification('Intern assigned', 'A coordinator assigned an intern to your host establishment.'));
+                $enrollment->student->user->notify(new PortalNotification('Placement approved', 'Your coordinator approved your placement at '.$opportunity->hostEstablishment->name.'.', ['url' => '/student/internship'], (bool) $enrollment->is_synthetic));
+                $supervisor->notify(new PortalNotification('Intern assigned', $enrollment->student->user->name.' was assigned to you at '.$opportunity->hostEstablishment->name.'.', ['url' => '/supervisor/interns'], (bool) $enrollment->is_synthetic));
             }
             if ($imported && ! $placement) {
                 $imported->update(['status' => 'rejected']);

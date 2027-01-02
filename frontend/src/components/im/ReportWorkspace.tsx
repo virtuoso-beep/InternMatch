@@ -2,7 +2,7 @@ import { termName } from "@/lib/term";
 import { useIncludeSynthetic } from "./useIncludeSynthetic";
 import { Select } from "./Select";
 import { useEffect, useState } from "react";
-import { api, mutate } from "@/lib/api";
+import { listApi, api, mutate } from "@/lib/api";
 import { useSessionUser } from "./SessionGuard";
 import { Button, Card, CardTitle, PageHeader, Pill, Row, Table, ListPager } from "./ui";
 import { SYNTHETIC_LABEL } from "@/lib/synthetic";
@@ -26,7 +26,7 @@ type Report = {
 type Index = {
   cohorts: { id: number; program: { code: string }; academic_term: { name: string } }[];
   kinds: string[];
-  reports: { data: Report[]; last_page: number };
+  reports: { data: Report[]; last_page: number; total: number };
 };
 const labels: Record<string, string> = {
   placement: "Placements",
@@ -38,6 +38,9 @@ const labels: Record<string, string> = {
   summary: "Program summary",
   terminal: "OJT terminal report",
 };
+/** Same limit as the server (ReportController::MAX_PDF_ROWS). */
+const MAX_PDF_ROWS = 3500;
+
 export function ReportWorkspace({
   title = "Reports",
   presentation = "cards",
@@ -63,7 +66,9 @@ export function ReportWorkspace({
     let active = true;
     setError("");
     // Keep what is on screen until the new results arrive, so nothing jumps.
-    api<Index>(`/reports?page=${page}&kind=${kind}${cohort ? `&program_term_id=${cohort}` : ""}`)
+    listApi<Index>(
+      `/reports?page=${page}&kind=${kind}${cohort ? `&program_term_id=${cohort}` : ""}`,
+    )
       .then((d) => {
         if (active) setData(d);
       })
@@ -92,7 +97,11 @@ export function ReportWorkspace({
       <PageHeader
         headingLevel={headingLevel}
         title={title}
-        subtitle="Program-scoped report snapshots. Deans can access coordinator-approved reports."
+        subtitle={
+          user.role === "dean"
+            ? "Reports your coordinators approved."
+            : "Program-scoped report snapshots. Deans can access coordinator-approved reports."
+        }
       />
       {error && (
         <p role="alert" className="text-destructive">
@@ -101,7 +110,7 @@ export function ReportWorkspace({
       )}
       {!data && !error && <p role="status">Loading reports…</p>}
       <div className="flex flex-wrap items-end gap-3">
-        <label className="text-sm">
+        <label className="flex flex-col text-sm">
           Program cohort
           <Select
             aria-label="Report cohort"
@@ -122,7 +131,7 @@ export function ReportWorkspace({
             ))}
           </Select>
         </label>
-        <label className="text-sm">
+        <label className="flex flex-col text-sm">
           Report type
           <Select
             aria-label="Report type"
@@ -282,11 +291,14 @@ export function ReportWorkspace({
       {data?.reports.data.length === 0 && (
         <Card>No {user.role === "dean" ? "approved " : ""}reports match these filters.</Card>
       )}
-      {data && data.reports.last_page > 1 && (
+      {data && (
         <ListPager
           page={page}
           lastPage={data.reports.last_page}
+          total={data.reports.total}
+          perPage={20}
           noun="reports"
+          loose={presentation === "export"}
           onPage={(next) => {
             setSelected(null);
             setPage(next);
@@ -304,8 +316,8 @@ export function ReportWorkspace({
           </p>
           {selected.contains_synthetic && (
             <p role="note" className="mb-3 text-sm font-semibold">
-              {SYNTHETIC_LABEL}: rows marked "yes" in the synthetic record column are synthetic test
-              records. The label is also printed on every export.
+              {SYNTHETIC_LABEL}: rows marked "yes" in the test_record column are test records. The
+              label is also printed on every export.
             </p>
           )}
           <div className="mb-4 flex flex-wrap gap-3">
@@ -321,12 +333,18 @@ export function ReportWorkspace({
             >
               Download Excel
             </a>
-            <a
-              className="inline-flex items-center rounded-lg border border-border px-4 py-2 text-sm font-semibold"
-              href={`/api/v1/reports/${selected.id}/download?format=pdf`}
-            >
-              Download PDF
-            </a>
+            {selected.payload.rows.length <= MAX_PDF_ROWS ? (
+              <a
+                className="inline-flex items-center rounded-lg border border-border px-4 py-2 text-sm font-semibold"
+                href={`/api/v1/reports/${selected.id}/download?format=pdf`}
+              >
+                Download PDF
+              </a>
+            ) : (
+              <p className="self-center text-sm text-muted-foreground">
+                Too long for a PDF. Use Excel or CSV.
+              </p>
+            )}
             {user.role === "coordinator" && !selected.approved_at && (
               <ConfirmButton
                 variant="primary"

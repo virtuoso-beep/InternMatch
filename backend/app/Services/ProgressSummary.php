@@ -29,14 +29,16 @@ class ProgressSummary
         'evaluation_grace_days' => 5,         // rule 7: flag 5 working days after it closes
     ];
 
-    public function forPlacement(Placement $placement): array
+    /** $earlier: minutes from earlier semesters, when a list already read them for all its rows. */
+    public function forPlacement(Placement $placement, ?int $earlier = null): array
     {
         $enrollment = $placement->studentEnrollment;
         $term = $enrollment->programTerm;
         $hours = $term->program->required_ojt_hours;
-        // Aggregate certified work across reassignments within the same enrollment.
+        // Aggregate certified work across reassignments within the same enrollment, plus earlier semesters of the same practicum.
         $logs = TimeLog::whereHas('placement', fn ($query) => $query->where('student_enrollment_id', $enrollment->id));
-        $completed = (int) (clone $logs)->where('status', 'verified')->sum('credited_minutes');
+        $before = $earlier ?? EarlierHours::minutes($enrollment->id);
+        $completed = $before + (int) (clone $logs)->where('status', 'verified')->sum('credited_minutes');
         $remaining = $hours === null ? null : max(0, $hours * 60 - $completed);
         $zone = config('internmatch.timezone');
         $today = CarbonImmutable::now($zone)->startOfDay();
@@ -48,7 +50,7 @@ class ProgressSummary
         $legacy = isset($stored['remaining_days_threshold'], $stored['remaining_hours_threshold']);
         $flags = [];
         // Hours plan (all programs): progress text, projected completion and On Track / At Risk / Completed.
-        $plan = [...HoursPlan::forEnrollment($enrollment, $placement), 'configured' => HoursPlan::settings($term)['configured']];
+        $plan = [...HoursPlan::forEnrollment($enrollment, $placement, earlier: $before), 'configured' => HoursPlan::settings($term)['configured']];
         if ($plan['configured'] && $placement->status->value === 'active' && $plan['status'] === 'at_risk') {
             $flags[] = ['code' => 'cannot_finish', 'severity' => 'critical', 'notify' => ['student', 'coordinator', 'supervisor'], 'description' => sprintf(
                 'May not finish %d hours by %s. %d more duty days are needed; only %d are left.',
@@ -121,7 +123,7 @@ class ProgressSummary
             // `evaluation_window_days` and is flagged `evaluation_grace_days` after it closes without a submitted evaluation,
             // but never before the semester (academic term) has ended.
             $opened = [];
-            $running = 0;
+            $running = $before;
             foreach ((clone $logs)->where('status', 'verified')->orderBy('work_date')->get(['work_date', 'credited_minutes']) as $log) {
                 $running += (int) $log->credited_minutes;
                 $date = CarbonImmutable::parse($log->work_date, $zone)->startOfDay();

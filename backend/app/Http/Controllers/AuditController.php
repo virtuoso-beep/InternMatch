@@ -22,7 +22,7 @@ class AuditController extends Controller
         $filters = $request->validate(['search' => ['nullable', 'string', 'max:100'], 'action' => ['nullable', 'string', 'max:100'], 'export' => ['nullable', 'boolean']]);
         $search = trim($filters['search'] ?? '');
         $scoped = function () use ($user, $search, $request) {
-            $query = SyntheticData::hide($request, DB::table('audit_logs'), 'audit_logs.is_synthetic')->leftJoin('users', 'users.id', '=', 'audit_logs.actor_id');
+            $query = SyntheticData::shared($request, DB::table('audit_logs'), 'audit_logs.is_synthetic')->leftJoin('users', 'users.id', '=', 'audit_logs.actor_id');
             if ($user->role !== Role::Admin) {
                 $query->whereIn('audit_logs.program_id', $user->programs()->select('programs.id'));
             }

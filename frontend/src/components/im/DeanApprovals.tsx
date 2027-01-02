@@ -1,3 +1,5 @@
+import { useSimpleLook } from "./look";
+import { expiryText } from "@/lib/agreement";
 import { useEffect, useState } from "react";
 import {
   CheckCircle2,
@@ -11,9 +13,21 @@ import {
   Undo2,
 } from "lucide-react";
 import { toast } from "sonner";
-import { api, mutate, upload } from "@/lib/api";
+import { listApi, api, mutate, upload } from "@/lib/api";
 import { useSessionUser } from "./SessionGuard";
-import { Button, Card, FilterTabs, FormField, FormModal, ListPager, PageHeader, Pill } from "./ui";
+import {
+  Button,
+  Card,
+  FilterTabs,
+  FormField,
+  FormModal,
+  ListPager,
+  PageHeader,
+  Pill,
+  Row as TableRow,
+  Table,
+  ViewModal,
+} from "./ui";
 import { ConfirmButton } from "./actions";
 import { Select } from "./Select";
 import { inputClass, selectClass, toFormError, type FormError } from "./formUtils";
@@ -132,18 +146,24 @@ function FilePicker({
 
 type Page = { data: Row[]; last_page: number; total: number; counts: { [status: string]: number } };
 
-const STATE: { [K in Row["status"]]: { label: string; tone: "info" | "success" | "warn" } } = {
-  pending: { label: "Waiting for the Dean", tone: "info" },
+const STATE: { [K in Row["status"]]: { label: string; tone: "warn" | "success" | "danger" } } = {
+  pending: { label: "Waiting for the Dean", tone: "warn" },
   approved: { label: "Approved", tone: "success" },
-  returned: { label: "Returned", tone: "warn" },
+  returned: { label: "Returned", tone: "danger" },
 };
+/** Times come from the server in UTC; a plain date has no time and is read as it is. */
+const utc = (value: string) => new Date(`${value.replace(" ", "T").slice(0, 19)}Z`);
 const day = (value: string | null) =>
   value
-    ? new Date(value.replace(" ", "T").slice(0, 19)).toLocaleDateString("en-PH", {
-        month: "short",
-        day: "numeric",
-        year: "numeric",
-      })
+    ? (value.length > 10 ? utc(value) : new Date(`${value}T00:00:00Z`)).toLocaleDateString(
+        "en-PH",
+        {
+          timeZone: value.length > 10 ? "Asia/Manila" : "UTC",
+          month: "short",
+          day: "numeric",
+          year: "numeric",
+        },
+      )
     : "—";
 
 const TYPE_ICON: { [key: string]: typeof FileText } = {
@@ -152,16 +172,19 @@ const TYPE_ICON: { [key: string]: typeof FileText } = {
   placement_list: ListChecks,
 };
 const EDGE: { [K in Row["status"]]: string } = {
-  pending: "before:bg-sky-500",
-  approved: "before:bg-emerald-500",
-  returned: "before:bg-amber-500",
+  pending: "before:bg-warn",
+  approved: "before:bg-chart-5",
+  returned: "before:bg-brand",
 };
 /** Whole days since a request was sent. */
 const waited = (value: string) =>
-  Math.max(
-    0,
-    Math.floor((Date.now() - new Date(value.replace(" ", "T").slice(0, 19)).getTime()) / 86400000),
-  );
+  Math.max(0, Math.floor((Date.now() - utc(value).getTime()) / 86400000));
+
+/** The note of a request. A letter's record already lists its students, so the generated name list is left out. */
+const noteOf = (r: Row) =>
+  r.record?.kind === "endorsement" && r.record.students.length > 0
+    ? r.details.replace(/(^|\s)\d+ students?: [\s\S]*$/, "").trim()
+    : r.details;
 
 /** What the request is about, shown in full so the Dean decides without opening other pages. */
 function RecordView({ record }: { record: Record }) {
@@ -172,7 +195,7 @@ function RecordView({ record }: { record: Record }) {
           {record.reference} · {record.company}
         </p>
         <p className="text-xs text-muted-foreground">
-          {day(record.effective_on)} – {day(record.expires_on)} · Programs:{" "}
+          {day(record.effective_on)} – {expiryText(record.expires_on, "—", day)} · Programs:{" "}
           {record.programs.join(", ")}
         </p>
       </div>
@@ -214,6 +237,56 @@ function RecordView({ record }: { record: Record }) {
   );
 }
 
+type WaitingList = {
+  id: number;
+  program: string;
+  batch: string | null;
+  submitted_by: string | null;
+  submitted_at: string | null;
+};
+
+/** Final placement lists have their own page; the ones still waiting are listed here too, so none is missed. */
+function WaitingLists({ lists, dean }: { lists: WaitingList[]; dean: boolean }) {
+  if (lists.length === 0) return null;
+  return (
+    <Card className="mb-4 space-y-3 p-5">
+      <p className="font-semibold">
+        {dean ? "Final placement lists to approve" : "Final placement lists waiting for the Dean"} (
+        {lists.length})
+      </p>
+      <ul className="divide-y divide-border border-y border-border">
+        {lists.map((l) => (
+          <li key={l.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+            <span className="min-w-0">
+              <span className="block font-medium">
+                {l.program} · {l.batch}
+              </span>
+              <span className="text-xs text-muted-foreground">
+                Sent by {l.submitted_by ?? "the coordinator"} · {day(l.submitted_at)}
+              </span>
+            </span>
+            <a
+              href={`/api/v1/placement-lists/${l.id}/file`}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-muted/60 px-2.5 py-1 text-xs font-medium hover:bg-muted"
+            >
+              <FileText size={14} aria-hidden="true" />
+              Open the list
+            </a>
+          </li>
+        ))}
+      </ul>
+      <a
+        href={dean ? "/dean/placement-lists" : "/coordinator/placement-list"}
+        className="inline-block text-sm font-semibold text-brand hover:underline"
+      >
+        {dean ? "Approve or return them in Final Placement Lists" : "Go to Final Placement List"}
+      </a>
+    </Card>
+  );
+}
+
 /**
  * Dean approvals, linked to the real record. Agreements and endorsement letters reach the Dean automatically when the
  * coordinator records them; the coordinator sends a semester's placement list here. Dean: approve, or return with a
@@ -223,6 +296,8 @@ function RecordView({ record }: { record: Record }) {
 export function DeanApprovals() {
   const user = useSessionUser();
   const dean = user.role === "dean";
+  const simple = useSimpleLook();
+  const [openId, setOpenId] = useState<number | null>(null);
   const [status, setStatus] = useState("pending");
   const [page, setPage] = useState(1);
   const [data, setData] = useState<Page | null>(null);
@@ -233,9 +308,29 @@ export function DeanApprovals() {
   const [approving, setApproving] = useState<Row | null>(null);
   const [adding, setAdding] = useState<Row | null>(null);
   const [resending, setResending] = useState<Row | null>(null);
+  const [lists, setLists] = useState<WaitingList[]>([]);
   useEffect(() => {
     let active = true;
-    api<Page>(`/dean-approvals?status=${status}&page=${page}`)
+    // Ten to a page: every page is read, so the number shown is the real number.
+    const load = async () => {
+      const all: WaitingList[] = [];
+      for (let next = 1, last = 1; next <= last; next++) {
+        const result = await api<{ data: WaitingList[]; last_page: number }>(
+          `/placement-lists?tab=pending&page=${next}`,
+        );
+        all.push(...result.data);
+        last = result.last_page;
+      }
+      if (active) setLists(all);
+    };
+    load().catch((e: Error) => active && setError(e.message));
+    return () => {
+      active = false;
+    };
+  }, [revision]);
+  useEffect(() => {
+    let active = true;
+    listApi<Page>(`/dean-approvals?status=${status}&page=${page}`)
       .then((r) => active && setData(r))
       .catch((e: Error) => active && setError(e.message));
     return () => {
@@ -244,57 +339,178 @@ export function DeanApprovals() {
   }, [status, page, revision]);
   const refresh = () => setRevision((v) => v + 1);
   const counts = data?.counts ?? {};
+  const waiting = (counts["pending"] ?? 0) + lists.length;
+  // Final placement lists have their own page; the ones still waiting are rows here too.
+  const listsShown = page === 1 && ["pending", "all"].includes(status) ? lists : [];
+  const details = (r: Row) => {
+    const TypeIcon = TYPE_ICON[r.type] ?? FileText;
+    const days = waited(r.created_at);
+    return (
+      <>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex min-w-0 items-start gap-3">
+            <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-brand/10 text-brand">
+              <TypeIcon size={18} aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-muted-foreground">
+                {r.type_label}
+                <span className="ml-2 rounded bg-muted px-1.5 py-0.5 font-semibold text-foreground">
+                  {r.program}
+                </span>
+              </p>
+              <p className="mt-0.5 font-semibold break-words">{r.title}</p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {r.status === "pending" && (
+              <span
+                className={`rounded-full px-2 py-0.5 text-xs font-medium ${days > 3 ? "bg-warn-soft text-warn" : "bg-muted text-muted-foreground"}`}
+              >
+                {days === 0 ? "Sent today" : `Waiting ${days} ${days === 1 ? "day" : "days"}`}
+              </span>
+            )}
+            <Pill tone={STATE[r.status].tone}>{STATE[r.status].label}</Pill>
+          </div>
+        </div>
+        {r.record ? <RecordView record={r.record} /> : null}
+        {noteOf(r) && (
+          <p className="text-sm whitespace-pre-wrap break-words text-muted-foreground">
+            {noteOf(r)}
+          </p>
+        )}
+        {r.has_file && (
+          <a
+            href={`/api/v1/dean-approvals/${r.id}/file`}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-muted/60 px-2.5 py-1 text-xs font-medium hover:bg-muted"
+          >
+            <FileText size={14} aria-hidden="true" />
+            Open the document
+          </a>
+        )}
+        {r.status === "approved" && (
+          <a
+            href={`/api/v1/dean-approvals/${r.id}/slip`}
+            target="_blank"
+            rel="noreferrer"
+            className="ml-2 inline-flex items-center gap-1.5 rounded-lg bg-success-soft px-2.5 py-1 text-xs font-medium text-success hover:opacity-80"
+          >
+            <FileText size={14} aria-hidden="true" />
+            Approval slip (PDF)
+          </a>
+        )}
+        {r.files.length > 0 && (
+          <ul className="flex flex-wrap gap-1.5">
+            {r.files.map((f) => (
+              <li key={f.id}>
+                <a
+                  href={`/api/v1/dean-approvals/files/${f.id}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={`${FILE_LABEL[f.kind]}${f.uploaded_by ? ` · ${f.uploaded_by}` : ""} · ${day(f.created_at)}`}
+                  className="inline-flex max-w-72 items-center gap-1.5 rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted"
+                >
+                  <Paperclip size={13} aria-hidden="true" />
+                  <span className="font-medium">{FILE_LABEL[f.kind]}:</span>
+                  <span className="truncate">{f.name}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        )}
+        <ol className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <li className="inline-flex items-center gap-1.5">
+            <span className="size-2 rounded-full bg-info" aria-hidden="true" />
+            Sent by {r.requested_by_name ?? "the system"} · {day(r.created_at)}
+          </li>
+          <li aria-hidden="true" className="h-px w-6 bg-border" />
+          <li className="inline-flex items-center gap-1.5">
+            <span
+              className={`size-2 rounded-full ${r.status === "approved" ? "bg-success" : r.status === "returned" ? "bg-brand" : "bg-muted-foreground/40"}`}
+              aria-hidden="true"
+            />
+            {r.decided_at
+              ? `${r.status === "approved" ? "Approved" : "Returned"} by ${r.decided_by_name ?? "the Dean"} · ${day(r.decided_at)}`
+              : "Dean's decision"}
+          </li>
+        </ol>
+        {r.dean_note && (
+          <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">
+            Dean's note: {r.dean_note}
+          </p>
+        )}
+        {r.status === "pending" && (
+          <div className="flex flex-wrap gap-2">
+            {dean ? (
+              <>
+                <Button size="sm" onClick={() => setApproving(r)}>
+                  Approve
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => setReturning(r)}>
+                  Return with a note
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button size="sm" variant="outline" onClick={() => setAdding(r)}>
+                  <Paperclip size={14} aria-hidden="true" />
+                  Add supporting files
+                </Button>
+                {r.type !== "endorsement" && (
+                  <ConfirmButton
+                    size="sm"
+                    variant="outline"
+                    tone="danger"
+                    title="Withdraw this request?"
+                    description="The Dean will no longer see it. You can send it again later."
+                    confirmLabel="Withdraw"
+                    success="Request withdrawn"
+                    onConfirm={() => mutate(`/dean-approvals/${r.id}`, undefined, "DELETE")}
+                    onDone={refresh}
+                  >
+                    Withdraw
+                  </ConfirmButton>
+                )}
+              </>
+            )}
+          </div>
+        )}
+        {!dean && r.status === "returned" && r.can_resend && (
+          <div>
+            <Button size="sm" onClick={() => setResending(r)}>
+              <Send size={14} aria-hidden="true" />
+              Resend with corrected file
+            </Button>
+          </div>
+        )}
+      </>
+    );
+  };
+  const opened = data?.data.find((r) => r.id === openId);
   return (
     <>
       <PageHeader
-        title={dean ? "Approvals" : "Dean approvals"}
+        title={dean ? "Approvals" : "Sent to the Dean"}
         subtitle={
           dean
             ? "Agreements, endorsement letters, placement lists and documents waiting for your approval."
-            : "Agreements and endorsement letters go to the Dean automatically. Use Send to the Dean for any other document."
+            : !data
+              ? "Loading…"
+              : waiting === 0
+                ? "Nothing is waiting for approval."
+                : `${waiting} ${waiting === 1 ? "item is" : "items are"} waiting for approval.`
         }
         action={
           !dean && (
             <Button onClick={() => setSending(true)}>
               <Send size={16} aria-hidden="true" />
-              Send to the Dean
+              Send a document
             </Button>
           )
         }
       />
-      <div className="mb-4 grid gap-3 sm:grid-cols-3">
-        {(
-          [
-            [
-              "pending",
-              dean ? "Needs my approval" : "Waiting for the Dean",
-              Hourglass,
-              "text-sky-600",
-            ],
-            ["approved", "Approved", CheckCircle2, "text-emerald-600"],
-            ["returned", "Returned with a note", Undo2, "text-amber-600"],
-          ] as const
-        ).map(([key, label, Icon, color]) => (
-          <button
-            key={key}
-            type="button"
-            onClick={() => {
-              setStatus(key);
-              setPage(1);
-            }}
-            aria-pressed={status === key}
-            className={`flex items-center gap-3 rounded-xl border bg-card p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md ${status === key ? "border-brand ring-2 ring-brand/20" : "border-border"}`}
-          >
-            <span className={`grid size-10 place-items-center rounded-full bg-muted ${color}`}>
-              <Icon size={20} aria-hidden="true" />
-            </span>
-            <span>
-              <span className="block text-2xl font-semibold tabular-nums">{counts[key] ?? 0}</span>
-              <span className="block text-xs text-muted-foreground">{label}</span>
-            </span>
-          </button>
-        ))}
-      </div>
       <div className="mb-3">
         <FilterTabs
           label="Show requests"
@@ -311,170 +527,106 @@ export function DeanApprovals() {
           ]}
         />
       </div>
+      {!simple && (status === "pending" || status === "all") && (
+        <WaitingLists lists={lists} dean={dean} />
+      )}
       {error && <p role="alert">{error}</p>}
       {!data && !error && <p role="status">Loading requests…</p>}
-      {data && data.data.length === 0 && (
+      {data && data.data.length === 0 && !(simple && listsShown.length) && (
         <Card className="py-10 text-center text-sm text-muted-foreground">
           {status === "pending"
             ? dean
-              ? "Nothing needs your approval right now."
-              : "Nothing is waiting for the Dean."
+              ? "No agreement, letter or document needs your approval right now."
+              : "No agreement, letter or document is waiting for the Dean."
             : "No requests here."}
         </Card>
       )}
-      {data && data.data.length > 0 && (
+      {simple && data && data.data.length + listsShown.length > 0 && (
+        <>
+          <Card>
+            <Table head={["Document", "Sent on", "Status", ""]}>
+              {listsShown.map((l) => (
+                <TableRow key={`list-${l.id}`}>
+                  <td>
+                    <div>
+                      <span className="font-semibold">Final placement list</span>
+                      <span className="block text-xs text-muted-foreground">
+                        {l.program} · {l.batch}
+                      </span>
+                    </div>
+                  </td>
+                  <td className="whitespace-nowrap">{day(l.submitted_at)}</td>
+                  <td>
+                    <Pill tone="warn">Waiting</Pill>
+                  </td>
+                  <td className="text-right">
+                    <a
+                      href={`/api/v1/placement-lists/${l.id}/file`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex h-9 items-center rounded-lg border border-input bg-card px-3.5 text-[0.8125rem] font-semibold hover:bg-muted"
+                    >
+                      Open <span className="sr-only">the final placement list, {l.batch}</span>
+                    </a>
+                  </td>
+                </TableRow>
+              ))}
+              {data.data.map((r) => (
+                <TableRow key={r.id}>
+                  <td>
+                    <div>
+                      <span className="font-semibold break-words">{r.title}</span>
+                      <span className="block text-xs text-muted-foreground">
+                        {r.type_label} · {r.program}
+                      </span>
+                    </div>
+                  </td>
+                  <td className="whitespace-nowrap">{day(r.created_at)}</td>
+                  <td>
+                    <Pill tone={STATE[r.status].tone}>
+                      {r.status === "pending" ? "Waiting" : STATE[r.status].label}
+                    </Pill>
+                  </td>
+                  <td className="text-right">
+                    <Button size="sm" variant="outline" onClick={() => setOpenId(r.id)}>
+                      Open <span className="sr-only">{r.title}</span>
+                    </Button>
+                  </td>
+                </TableRow>
+              ))}
+            </Table>
+          </Card>
+          <ListPager
+            page={page}
+            lastPage={data.last_page}
+            total={data.total}
+            perPage={10}
+            noun="requests"
+            onPage={setPage}
+          />
+        </>
+      )}
+      {simple && (
+        <p className="mt-4 text-sm text-muted-foreground">
+          Agreements and endorsement letters are sent to the Dean automatically and also appear in
+          this list.
+        </p>
+      )}
+      {simple && opened && (
+        <ViewModal open size="lg" onClose={() => setOpenId(null)} title={opened.title}>
+          <div className="space-y-3">{details(opened)}</div>
+        </ViewModal>
+      )}
+      {!simple && data && data.data.length > 0 && (
         <div>
           <ul className="space-y-3">
             {data.data.map((r) => {
-              const TypeIcon = TYPE_ICON[r.type] ?? FileText;
-              const days = waited(r.created_at);
               return (
                 <li
                   key={r.id}
                   className={`relative space-y-3 overflow-hidden rounded-xl border border-border bg-card px-5 py-4 shadow-sm before:absolute before:inset-y-0 before:left-0 before:w-1 ${EDGE[r.status]}`}
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="flex min-w-0 items-start gap-3">
-                      <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-brand/10 text-brand">
-                        <TypeIcon size={18} aria-hidden="true" />
-                      </span>
-                      <div className="min-w-0">
-                        <p className="text-xs font-medium text-muted-foreground">
-                          {r.type_label}
-                          <span className="ml-2 rounded bg-muted px-1.5 py-0.5 font-semibold text-foreground">
-                            {r.program}
-                          </span>
-                        </p>
-                        <p className="mt-0.5 font-semibold break-words">{r.title}</p>
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {r.status === "pending" && (
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-xs font-medium ${days > 3 ? "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200" : "bg-muted text-muted-foreground"}`}
-                        >
-                          {days === 0
-                            ? "Sent today"
-                            : `Waiting ${days} ${days === 1 ? "day" : "days"}`}
-                        </span>
-                      )}
-                      <Pill tone={STATE[r.status].tone}>{STATE[r.status].label}</Pill>
-                    </div>
-                  </div>
-                  {r.record ? <RecordView record={r.record} /> : null}
-                  {r.details && (
-                    <p className="text-sm whitespace-pre-wrap break-words text-muted-foreground">
-                      {r.details}
-                    </p>
-                  )}
-                  {r.has_file && (
-                    <a
-                      href={`/api/v1/dean-approvals/${r.id}/file`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-muted/60 px-2.5 py-1 text-xs font-medium hover:bg-muted"
-                    >
-                      <FileText size={14} aria-hidden="true" />
-                      Open the document
-                    </a>
-                  )}
-                  {r.status === "approved" && (
-                    <a
-                      href={`/api/v1/dean-approvals/${r.id}/slip`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="ml-2 inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-200"
-                    >
-                      <FileText size={14} aria-hidden="true" />
-                      Approval slip (PDF)
-                    </a>
-                  )}
-                  {r.files.length > 0 && (
-                    <ul className="flex flex-wrap gap-1.5">
-                      {r.files.map((f) => (
-                        <li key={f.id}>
-                          <a
-                            href={`/api/v1/dean-approvals/files/${f.id}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            title={`${FILE_LABEL[f.kind]}${f.uploaded_by ? ` · ${f.uploaded_by}` : ""} · ${day(f.created_at)}`}
-                            className="inline-flex max-w-72 items-center gap-1.5 rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted"
-                          >
-                            <Paperclip size={13} aria-hidden="true" />
-                            <span className="font-medium">{FILE_LABEL[f.kind]}:</span>
-                            <span className="truncate">{f.name}</span>
-                          </a>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  <ol className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                    <li className="inline-flex items-center gap-1.5">
-                      <span className="size-2 rounded-full bg-sky-500" aria-hidden="true" />
-                      Sent by {r.requested_by_name ?? "the system"} · {day(r.created_at)}
-                    </li>
-                    <li aria-hidden="true" className="h-px w-6 bg-border" />
-                    <li className="inline-flex items-center gap-1.5">
-                      <span
-                        className={`size-2 rounded-full ${r.status === "approved" ? "bg-emerald-500" : r.status === "returned" ? "bg-amber-500" : "bg-muted-foreground/40"}`}
-                        aria-hidden="true"
-                      />
-                      {r.decided_at
-                        ? `${r.status === "approved" ? "Approved" : "Returned"} by ${r.decided_by_name ?? "the Dean"} · ${day(r.decided_at)}`
-                        : "Dean's decision"}
-                    </li>
-                  </ol>
-                  {r.dean_note && (
-                    <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">
-                      Dean's note: {r.dean_note}
-                    </p>
-                  )}
-                  {r.status === "pending" && (
-                    <div className="flex flex-wrap gap-2">
-                      {dean ? (
-                        <>
-                          <Button size="sm" onClick={() => setApproving(r)}>
-                            Approve
-                          </Button>
-                          <Button size="sm" variant="outline" onClick={() => setReturning(r)}>
-                            Return with a note
-                          </Button>
-                        </>
-                      ) : (
-                        <>
-                          <Button size="sm" variant="outline" onClick={() => setAdding(r)}>
-                            <Paperclip size={14} aria-hidden="true" />
-                            Add supporting files
-                          </Button>
-                          {r.type !== "endorsement" && (
-                            <ConfirmButton
-                              size="sm"
-                              variant="outline"
-                              tone="danger"
-                              title="Withdraw this request?"
-                              description="The Dean will no longer see it. You can send it again later."
-                              confirmLabel="Withdraw"
-                              success="Request withdrawn"
-                              onConfirm={() =>
-                                mutate(`/dean-approvals/${r.id}`, undefined, "DELETE")
-                              }
-                              onDone={refresh}
-                            >
-                              Withdraw
-                            </ConfirmButton>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  )}
-                  {!dean && r.status === "returned" && r.can_resend && (
-                    <div>
-                      <Button size="sm" onClick={() => setResending(r)}>
-                        <Send size={14} aria-hidden="true" />
-                        Resend with corrected file
-                      </Button>
-                    </div>
-                  )}
+                  {details(r)}
                 </li>
               );
             })}

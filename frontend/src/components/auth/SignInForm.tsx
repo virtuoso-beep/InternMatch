@@ -11,6 +11,7 @@ import {
   type SignInValues,
 } from "@/lib/signIn";
 import { AuthField, PasswordField } from "./AuthField";
+import { TestAccountSwitch } from "./TestAccountSwitch";
 
 type Alert = { kind: "credentials" | "network" | "error"; message: string };
 
@@ -25,6 +26,7 @@ export function SignInForm({ redirect }: { redirect?: string | undefined }) {
   const navigate = useNavigate();
   const [values, setValues] = useState<SignInValues>({ identifier: "", password: "" });
   const [keepSignedIn, setKeepSignedIn] = useState(false);
+  const [testAccount, setTestAccount] = useState(false);
   const [errors, setErrors] = useState<Partial<Record<SignInField, string>>>({});
   const [attempted, setAttempted] = useState(false);
   const [alert, setAlert] = useState<Alert | null>(null);
@@ -69,8 +71,21 @@ export function SignInForm({ redirect }: { redirect?: string | undefined }) {
     setAlert(null);
     setSubmitting(true);
     try {
-      const user = await login(values.identifier.trim(), values.password, keepSignedIn);
+      const user = await login(
+        values.identifier.trim(),
+        values.password,
+        keepSignedIn,
+        testAccount,
+      );
       setValues((current) => ({ ...current, password: "" }));
+      // A test account opens with the Test data switch on (useIncludeSynthetic reads this key).
+      if (testAccount) {
+        try {
+          window.localStorage.setItem(`internmatch.includeTestData.${user.id}`, "1");
+        } catch {
+          // Storage blocked: test accounts see their test records anyway.
+        }
+      }
       if (user.role === "admin") window.location.assign(managementUrl());
       else
         await navigate({ href: signInDestination(ROLES[user.role].base, redirect), replace: true });
@@ -157,6 +172,8 @@ export function SignInForm({ redirect }: { redirect?: string | undefined }) {
         <span className="text-sm text-foreground">Keep me signed in on this device</span>
       </label>
 
+      <TestAccountSwitch checked={testAccount} onChange={setTestAccount} />
+
       <div aria-live="polite">
         {alert && (
           <div
@@ -193,7 +210,7 @@ export function SignInForm({ redirect }: { redirect?: string | undefined }) {
       <button
         type="submit"
         disabled={submitting || !ready || locked}
-        className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-brand text-sm font-bold text-brand-foreground shadow-sm transition-[background-color,box-shadow] duration-fast ease-out hover:bg-brand/90 hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-70 disabled:shadow-none"
+        className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-brand-solid text-sm font-bold text-brand-solid-foreground shadow-sm transition-[background-color,box-shadow] duration-fast ease-out hover:bg-brand/90 hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-70 disabled:shadow-none"
       >
         {submitting ? (
           <>

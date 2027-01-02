@@ -1,6 +1,7 @@
+import { pageRows } from "@/lib/smallScreen";
 import { useState } from "react";
 import { AlertTriangle } from "lucide-react";
-import { Button } from "./ui";
+import { PagerRow, Button } from "./ui";
 
 type Cell = string | number | boolean | null;
 export type ImportRow = Record<string, Cell>;
@@ -31,7 +32,7 @@ export function ImportFixTable({
   for (const { errors } of problems)
     for (const e of new Set(errors)) counts.set(e, (counts.get(e) ?? 0) + 1);
   const common = [...counts.entries()].sort((a, b) => b[1] - a[1]);
-  const visible = problems.slice((page - 1) * perPage, page * perPage);
+  const visible = pageRows(problems, page, perPage);
   return (
     <section className="overflow-hidden rounded-xl border border-warn/40 bg-card">
       <div className="flex items-start gap-2 border-b border-warn/30 bg-warn/10 px-4 py-3">
@@ -75,30 +76,14 @@ export function ImportFixTable({
         ))}
       </ul>
       {pages > 1 && (
-        <div className="flex items-center justify-between border-t border-border px-4 py-2 text-xs">
-          <span className="text-muted-foreground">
-            Rows {(page - 1) * perPage + 1}–{Math.min(page * perPage, problems.length)} of{" "}
-            {problems.length}
-          </span>
-          <div className="flex gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={page === 1}
-              onClick={() => setPage(page - 1)}
-            >
-              Previous
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={page === pages}
-              onClick={() => setPage(page + 1)}
-            >
-              Next
-            </Button>
-          </div>
-        </div>
+        <PagerRow
+          label="Rows to fix pages"
+          text={`Showing ${(page - 1) * perPage + 1}–${Math.min(page * perPage, problems.length)} of ${problems.length} rows`}
+          page={page}
+          lastPage={pages}
+          onPage={setPage}
+          className="border-t border-border px-4 py-2"
+        />
       )}
     </section>
   );

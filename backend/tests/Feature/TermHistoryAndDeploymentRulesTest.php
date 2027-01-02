@@ -58,19 +58,6 @@ class TermHistoryAndDeploymentRulesTest extends TestCase
         $this->assertDatabaseHas('student_enrollments', ['id' => $past->id]);
     }
 
-    public function test_terms_close_by_themselves_after_their_end_date(): void
-    {
-        $this->travelTo(now()->setDate(2027, 1, 5));
-        $ended = AcademicTerm::factory()->create(['ends_on' => '2026-12-31', 'is_active' => true]);
-        $running = AcademicTerm::factory()->create(['ends_on' => '2027-05-31', 'is_active' => true]);
-
-        $this->artisan('internmatch:close-ended-terms --dry-run')->assertSuccessful();
-        $this->assertTrue((bool) $ended->fresh()->is_active);
-        $this->artisan('internmatch:close-ended-terms')->assertSuccessful();
-        $this->assertFalse((bool) $ended->fresh()->is_active);
-        $this->assertTrue((bool) $running->fresh()->is_active);
-    }
-
     public function test_a_deployment_does_not_start_while_a_requirement_is_not_approved(): void
     {
         [$placement, $coordinator] = $this->approved();
@@ -93,14 +80,19 @@ class TermHistoryAndDeploymentRulesTest extends TestCase
         $this->assertSame(0, DB::table('placements')->where('id', $placement->id)->where('status', 'active')->count());
     }
 
-    public function test_students_cannot_be_imported_into_a_closed_term(): void
+    public function test_students_can_be_imported_into_an_old_closed_term_but_not_an_archived_one(): void
     {
-        $term = AcademicTerm::factory()->create(['is_active' => false, 'name' => 'Old semester']);
+        // No year limit: an ended semester from years ago still takes students (older records).
+        $term = AcademicTerm::factory()->create(['is_active' => false, 'name' => 'Old semester', 'academic_year' => '2015-2016', 'starts_on' => '2015-08-10', 'ends_on' => '2015-12-18']);
         $admin = User::factory()->withRole(Role::Admin)->create();
+        $this->actingAs($admin);
+        $program = Program::factory()->create();
+        $this->assertIsArray(StudentAccountImport::inspect($admin, ['academic_term_id' => $term->id, 'program_id' => $program->id, 'rows' => []]));
 
-        $this->expectExceptionMessage('The term Old semester is closed.');
+        $term->forceFill(['archived_at' => now()])->save();
+        $this->expectExceptionMessage('This semester is archived.');
         $this->withoutExceptionHandling();
-        StudentAccountImport::inspect($admin, ['academic_term_id' => $term->id, 'program_id' => Program::factory()->create()->id, 'rows' => []]);
+        StudentAccountImport::inspect($admin, ['academic_term_id' => $term->id, 'program_id' => $program->id, 'rows' => []]);
     }
 
     public function test_a_test_semester_can_be_opened_for_a_program_with_its_test_companies(): void

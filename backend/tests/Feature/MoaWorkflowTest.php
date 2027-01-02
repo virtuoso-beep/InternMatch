@@ -110,6 +110,43 @@ class MoaWorkflowTest extends TestCase
         @unlink($path);
     }
 
+    public function test_ched_style_details_table_is_read_and_missing_details_stay_blank(): void
+    {
+        $coordinator = User::factory()->withRole(Role::Coordinator)->create();
+        $program = Program::factory()->create(['code' => 'BSCRIM', 'name' => 'BS Criminology']);
+        $coordinator->programs()->attach($program);
+        $male = HostEstablishment::factory()->create(['name' => 'Tagum City Jail - Male Dormitory (BJMP)']);
+        $female = HostEstablishment::factory()->create(['name' => 'Tagum City Jail - Female Dormitory (BJMP)']);
+        foreach ([$male, $female] as $host) {
+            Moa::factory()->create(['host_establishment_id' => $host->id, 'reference_number' => 'OLD-'.$host->id, 'effective_on' => today()->subYear(), 'expires_on' => today()->addYear()])->programs()->attach($program);
+        }
+        // No MOA number and dates with only a month and year, as in the real CHED-style agreements.
+        $pdf = new Dompdf;
+        $pdf->loadHtml('<p>Memorandum of Agreement</p><table>'
+            .'<tr><td>University and Its Implementing Office</td><td>UM Tagum College (UMTC)</td></tr>'
+            .'<tr><td>Partner Institution and Its Implementing Office</td><td>Tagum City Jail - Female Dormitory (BJMP) – Jail Management</td></tr>'
+            .'<tr><td>Commencement Date</td><td>August 2025</td></tr><tr><td>Completion Date</td><td>August 2028</td></tr></table>'
+            .'<p>The ACADEMIC INSTITUTION offers the Bachelor of Science in Criminology (BSCRIM) program.</p>');
+        $pdf->render();
+        $path = tempnam(sys_get_temp_dir(), 'moa').'.pdf';
+        file_put_contents($path, $pdf->output());
+
+        $scan = $this->actingAs($coordinator)->post('/api/v1/moas/scan', ['file' => new UploadedFile($path, 'moa.pdf', 'application/pdf', null, true)], ['Accept' => 'application/json'])->assertOk()->json('data');
+        $this->assertSame($female->id, $scan['host_establishment_id']); // not the Male Dormitory
+        $this->assertSame([$program->id], $scan['program_ids']);
+        $this->assertSame('2025-08-01', $scan['effective_on']);
+        $this->assertSame('2028-08-01', $scan['expires_on']);
+        $this->assertTrue($scan['dates_month_only']);
+        $this->assertNull($scan['reference_number']); // not in the PDF: left blank, never invented
+        $this->assertSame('OLD-'.$female->id, $scan['existing_agreement']['reference_number']);
+
+        // A test-data agreement is never mentioned in Real data.
+        Moa::where('reference_number', 'OLD-'.$female->id)->update(['is_synthetic' => true]);
+        $again = $this->post('/api/v1/moas/scan', ['file' => new UploadedFile($path, 'moa.pdf', 'application/pdf', null, true)], ['Accept' => 'application/json'])->assertOk()->json('data');
+        $this->assertNull($again['existing_agreement']);
+        @unlink($path);
+    }
+
     public function test_coordinator_cannot_view_foreign_program_agreements_on_a_shared_host(): void
     {
         $coordinator = User::factory()->withRole(Role::Coordinator)->create();

@@ -32,6 +32,8 @@
     @if (count($rows) === 0)
         <p class="empty">This report has no records.</p>
     @else
+        {{-- Long reports are drawn as several tables: one very long table runs out of memory. --}}
+        @foreach (array_chunk($rows, 50) as $part)
         <table class="data">
             <thead>
                 <tr>
@@ -41,7 +43,7 @@
                 </tr>
             </thead>
             <tbody>
-                @foreach ($rows as $row)
+                @foreach ($part as $row)
                     <tr>
                         @foreach ($row as $value)
                             <td>{{ is_bool($value) ? ($value ? 'Yes' : 'No') : $value }}</td>
@@ -50,6 +52,7 @@
                 @endforeach
             </tbody>
         </table>
+        @endforeach
     @endif
 </body>
 </html>

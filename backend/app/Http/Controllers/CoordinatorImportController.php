@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Enums\AccountStatus;
 use App\Enums\Role;
+use App\Jobs\SendImportActivationLink;
 use App\Models\AcademicTerm;
 use App\Models\Opportunity;
 use App\Models\Program;
@@ -32,7 +33,7 @@ class CoordinatorImportController extends Controller
     private const TEMPLATES = [
         'student' => ['Students', ['Student ID', 'First Name', 'Middle Name', 'Last Name', 'Program', 'Academic Term', 'Year Level', 'Email'],
             ['Student ID: 6 digits (format the column as Text).', 'Program: the code (BSA) or the name (BS Accountancy).',
-                'Academic Term: for example AY 2026-2027 1st Semester (or leave it empty; you choose the term when importing).', 'Year Level: a number from 1 to 10.', 'Email: optional.']],
+                'Academic Term: for example AY 2026-2027 1st Semester (or leave it empty; you choose the term when importing).', 'Year Level: a number from 1 to 10.', 'Email: required for new students; the link to set their password is sent there.']],
         'host' => ['Host establishments', ['HTE ID', 'HTE Name', 'HTE Address', 'City', 'Latitude', 'Longitude', 'Program', 'Internship Capacity'],
             ['HTE ID: your own code for the company (optional).', 'HTE Name and HTE Address are required.', 'Latitude and Longitude: optional, for the map.',
                 'Internship Capacity: how many interns of the program the company takes this term.']],
@@ -82,7 +83,7 @@ class CoordinatorImportController extends Controller
         abort_unless(isset(self::TEMPLATES[$module]), 422, 'Unknown import type.');
         $batches = DB::table('excel_imports')->where('user_id', $request->user()->id)->where('module', $module)
             ->where(fn ($q) => $q->whereNull('preview')->orWhereIn('preview->program_id', $programIds))
-            ->orderByDesc('created_at')->paginate(10, ['id', 'module', 'filename', 'created_at', 'updated_at', 'result', 'preview', 'undone_at', 'undo_result']);
+            ->orderByDesc('created_at')->orderByDesc('id')->paginate(10, ['id', 'module', 'filename', 'created_at', 'updated_at', 'result', 'preview', 'undone_at', 'undo_result']);
         $undoable = DB::table('excel_import_records')->whereIn('excel_import_id', $batches->getCollection()->pluck('id'))->distinct()->pluck('excel_import_id')->flip();
         $batches->through(function ($batch) use ($undoable) {
             $batch->result = $batch->result ? json_decode($batch->result, true) : null;
@@ -96,7 +97,11 @@ class CoordinatorImportController extends Controller
             // Live activation state (link sent / activated / expired); "email failed" is kept from the import.
             $numbers = collect($batch->result['rows'] ?? [])->filter(fn ($row) => isset($row['activation']))->pluck('student_id')->all();
             if ($numbers) {
-                $users = Student::whereIn('student_number', $numbers)->pluck('user_id', 'student_number');
+                // The same Student ID can exist once in test data and once in real data: use the accounts this
+                // import created (imports made before Undo existed fall back to the Student ID alone).
+                $created = DB::table('excel_import_records')->where('excel_import_id', $batch->id)->where('model', User::class)->pluck('record_id');
+                $users = Student::whereIn('student_number', $numbers)->when($created->isNotEmpty(), fn ($q) => $q->whereIn('user_id', $created))
+                    ->pluck('user_id', 'student_number');
                 $states = AccountActivation::statusFor($users->values()->all());
                 foreach ($batch->result['rows'] as &$row) {
                     if (! isset($row['activation'])) {
@@ -201,12 +206,12 @@ class CoordinatorImportController extends Controller
 
         return response()->json([
             'programs' => Program::whereIn('id', $ids)->orderByRaw(Program::DISPLAY_ORDER)->get(['id', 'code', 'name', 'required_ojt_hours']),
-            'terms' => AcademicTerm::whereNull('archived_at')->orderByDesc('starts_on')->get(['id', 'code', 'name', 'academic_year', 'starts_on', 'ends_on', 'dates_approximate', 'is_active', 'is_synthetic'])
+            'terms' => AcademicTerm::whereNull('archived_at')->where('is_synthetic', SyntheticData::testView($request))->orderByDesc('starts_on')->get(['id', 'code', 'name', 'academic_year', 'starts_on', 'ends_on', 'dates_approximate', 'is_active', 'is_synthetic'])
                 ->map(fn (AcademicTerm $term) => [...$term->only(['id', 'code', 'name', 'starts_on', 'ends_on', 'is_active', 'is_synthetic']),
                     'label' => AcademicCalendar::label($term), 'label_with_dates' => AcademicCalendar::label($term, true)]),
             // Which terms each program already runs, so the student import can preselect the right one.
-            'program_terms' => ProgramTerm::whereIn('program_id', $ids)->get(['program_id', 'academic_term_id']),
-            'hosts' => SyntheticData::hide($request, HostAccess::query($request->user()), 'host_establishments.is_synthetic')->orderBy('name')->get(['id', 'name', 'address', 'city']),
+            'program_terms' => ProgramTerm::whereIn('program_id', $ids)->whereHas('academicTerm', fn ($t) => $t->where('is_synthetic', SyntheticData::testView($request)))->get(['program_id', 'academic_term_id', 'is_active']),
+            'hosts' => SyntheticData::shared($request, HostAccess::query($request->user()), 'host_establishments.is_synthetic')->orderBy('name')->get(['id', 'name', 'address', 'city']),
             'opportunities' => SyntheticData::hide($request, Opportunity::query(), 'opportunities.is_synthetic')->whereHas('programs', fn ($q) => $q->whereIn('programs.id', $ids))->with('programs:id,code')->get(['id', 'title', 'host_establishment_id', 'academic_term_id', 'status']),
             'fields' => array_keys(CoordinatorWorkbook::ALIASES),
         ], headers: ['Cache-Control' => 'no-store']);
@@ -234,6 +239,11 @@ class CoordinatorImportController extends Controller
         $sheets = json_decode($batch->workbook, true);
         abort_unless(isset($sheets[$data['sheet']]), 422, 'Unknown sheet.');
         abort_if(array_diff(array_keys($data['mapping']), array_keys(CoordinatorWorkbook::ALIASES)) !== [], 422, 'Unknown mapped field.');
+        // On a company list a plain "Capacity" column is the number of interns the company takes, not one opening's slots.
+        if ($batch->module === 'host' && isset($data['mapping']['capacity']) && ! isset($data['mapping']['host_capacity'])) {
+            $data['mapping']['host_capacity'] = $data['mapping']['capacity'];
+            unset($data['mapping']['capacity']);
+        }
         $rows = CoordinatorWorkbook::rows($sheets, $data['sheet'], $data['mapping']);
         foreach ($rows as &$row) {
             $row['kind'] = $batch->module;
@@ -273,6 +283,8 @@ class CoordinatorImportController extends Controller
         $toActivate = [];
         // Note every record this import creates, so it can be undone if it was a mistake.
         ImportUndo::track();
+        // A whole class (up to 1,000 rows) is saved in one go.
+        set_time_limit(110);
         try {
             $result = DB::transaction(function () use ($request, $id, $data, &$toActivate) {
                 $batch = DB::table('excel_imports')->where('id', $id)->where('user_id', $request->user()->id)->lockForUpdate()->first();
@@ -340,25 +352,22 @@ class CoordinatorImportController extends Controller
             DB::select("SELECT RELEASE_LOCK('internmatch_excel_import')");
         }
         if ($toActivate) {
-            $sent = [];
-            foreach ($toActivate as $item) {
-                try {
-                    AccountActivation::issue($request->user(), User::findOrFail($item['activate_user_id']));
-                    $sent[$item['student_id']] = 'link_sent';
-                } catch (\Throwable $error) {
-                    report($error);
-                    $sent[$item['student_id']] = 'email_failed';
-                }
-            }
+            $links = array_column($toActivate, 'activate_user_id', 'student_id');
             foreach ($result['rows'] as &$row) {
-                if (isset($sent[$row['student_id'] ?? ''])) {
-                    $row['activation'] = $sent[$row['student_id']];
+                if (isset($links[$row['student_id'] ?? ''])) {
+                    $row['activation'] = 'link_sent';
                 }
             }
             unset($row);
-            $result['activation_links_sent'] = count(array_filter($sent, fn ($v) => $v === 'link_sent'));
-            $result['activation_email_failed'] = count($sent) - $result['activation_links_sent'];
+            $result['activation_links_sent'] = count($links);
+            $result['activation_email_failed'] = 0;
             DB::table('excel_imports')->where('id', $id)->update(['result' => json_encode($result, JSON_THROW_ON_ERROR), 'updated_at' => now()]);
+            // The worker sends the e-mails; one that keeps failing is marked in the import history.
+            foreach ($links as $studentId => $userId) {
+                rescue(function () use ($request, $userId, $id, $studentId): void {
+                    SendImportActivationLink::dispatch($request->user()->id, $userId, $id, (string) $studentId);
+                });
+            }
         }
 
         return response()->json($result, headers: ['Cache-Control' => 'no-store']);

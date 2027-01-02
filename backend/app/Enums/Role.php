@@ -17,7 +17,7 @@ enum Role: string
 
         return array_merge($common, match ($this) {
             self::Student => [Permission::ManageOwnCompetencies, Permission::SubmitOwnRequirements, Permission::ViewOwnPlacement],
-            self::Coordinator => [Permission::ViewProgramRecords, Permission::ViewReports, Permission::ViewAudit, Permission::DecidePlacements, Permission::ReviewRequirements, Permission::ManageHosts],
+            self::Coordinator => [Permission::ViewProgramRecords, Permission::ViewReports, Permission::ViewAudit, Permission::DecidePlacements, Permission::ReviewRequirements, Permission::ManageHosts, Permission::ManageSystem, Permission::ManageAccounts, Permission::ManageAcademicRecords],
             self::Supervisor => [Permission::ManageAssignedHost, Permission::MonitorAssignedInterns, Permission::SubmitEvaluations],
             self::Dean => [Permission::ViewProgramRecords, Permission::ViewReports, Permission::ViewAudit],
             self::Admin => [Permission::ManageSystem, Permission::ManageAccounts, Permission::ManageAcademicRecords, Permission::ManageHosts, Permission::ViewAudit],

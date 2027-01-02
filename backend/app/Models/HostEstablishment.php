@@ -11,7 +11,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-#[Fillable(['code', 'name', 'industry', 'address', 'city', 'latitude', 'longitude', 'contact_name', 'contact_email', 'contact_number', 'description', 'is_active'])]
+#[Fillable(['code', 'name', 'industry', 'address', 'city', 'latitude', 'longitude', 'contact_name', 'contact_email', 'contact_number', 'description', 'is_active', 'in_campus', 'accepts_sex'])]
 class HostEstablishment extends Model
 {
     /** @use HasFactory<HostEstablishmentFactory> */
@@ -29,6 +29,7 @@ class HostEstablishment extends Model
             'latitude' => 'decimal:7',
             'longitude' => 'decimal:7',
             'is_active' => 'boolean',
+            'in_campus' => 'boolean',
             'archived_at' => 'immutable_datetime',
         ];
     }

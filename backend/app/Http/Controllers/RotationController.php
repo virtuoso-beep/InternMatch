@@ -12,6 +12,7 @@ use App\Models\RotationStation;
 use App\Models\StudentEnrollment;
 use App\Models\TimeLog;
 use App\Services\Audit;
+use App\Services\EarlierHours;
 use App\Services\HoursPlan;
 use App\Services\Rotation;
 use App\Support\AcademicCalendar;
@@ -204,6 +205,7 @@ class RotationController extends Controller
             'um_training.starts_on' => ['required_with:um_training', 'date_format:Y-m-d'],
             'um_training.ends_on' => ['required_with:um_training', 'date_format:Y-m-d', 'after_or_equal:um_training.starts_on'],
             'um_training.counts' => ['required_with:um_training', 'boolean'],
+            'um_training.required_hours' => ['nullable', 'numeric', 'min:1', 'max:2000'],
             'class_name' => ['nullable', 'string', 'max:60'],
             'class_code' => ['nullable', 'string', 'regex:/^CL \d{2}-\d{2}$/'],
         ], ['class_code.regex' => 'Write the class code as CL YY-NN, for example CL 26-01.']);
@@ -225,7 +227,7 @@ class RotationController extends Controller
     private function authorizeTerm(Request $request, ProgramTerm $programTerm, bool $rotation = true)
     {
         $user = $request->user();
-        abort_unless($user->hasPermission(Permission::ManageAcademicRecords)
+        abort_unless(($user->role === Role::Admin && $user->hasPermission(Permission::ManageAcademicRecords))
             || ($user->role === Role::Coordinator && $user->programs()->where('programs.id', $programTerm->program_id)->exists()), 403);
         abort_if($rotation && ! Rotation::appliesTo($programTerm->program), 422, 'Station rotation is not used by this program.');
 
@@ -305,6 +307,10 @@ class RotationController extends Controller
             ->when($settings['um_training'] && ! $settings['um_training']['counts'], fn ($q) => $q->where(fn ($w) => $w
                 ->whereDate('time_logs.work_date', '<', $settings['um_training']['starts_on'])->orWhereDate('time_logs.work_date', '>', $settings['um_training']['ends_on'])))
             ->groupBy('placements.student_enrollment_id')->selectRaw('placements.student_enrollment_id as id, sum(time_logs.credited_minutes) as minutes')->pluck('minutes', 'id');
+        // Hours from earlier semesters of the same practicum count too.
+        foreach (EarlierHours::minutesForMany($students->modelKeys()) as $id => $before) {
+            $minutes[$id] = (int) ($minutes[$id] ?? 0) + $before;
+        }
         $zone = config('internmatch.timezone');
         $today = CarbonImmutable::now($zone)->startOfDay();
         $starts = ($settings['starts_on'] ?? $term->academicTerm?->starts_on?->toDateString());

@@ -177,13 +177,20 @@ export function LetterForm({
   const [notOffered, setNotOffered] = useState<LetterScan["found"]>([]);
   // Students found in the letter, ticked as soon as the list of the right term (or company) has loaded.
   const pendingTicks = useRef<Set<number> | null>(null);
+  // A letter chosen before the company, program and term have loaded: it is read as soon as they are ready.
+  const [waitingFile, setWaitingFile] = useState<File | null>(null);
   const [confirming, setConfirming] = useState(false);
   // The chosen letter is read: the students it names are ticked (only students who can be endorsed here).
   async function readLetter(chosen: File) {
     setScanNote("");
     setLetterHost(null);
     setNotOffered([]);
-    if (!hostId || !program || !term) return;
+    if (!hostId || !program || !term) {
+      setWaitingFile(chosen);
+      setScanNote("The letter will be read as soon as the student list has loaded…");
+      return;
+    }
+    setWaitingFile(null);
     setScanNote("Reading the letter…");
     try {
       const form = new FormData();
@@ -289,6 +296,11 @@ export function LetterForm({
       active = false;
     };
   }, [hostId, program, term]);
+  useEffect(() => {
+    if (waitingFile && options && hostId && program && term) void readLetter(waitingFile);
+    // readLetter is recreated every render; the letter is read once, when the list is ready.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waitingFile, options, hostId, program, term]);
   const students = [
     ...(options?.students ?? []),
     ...(editing?.students.filter((s) => !options?.students.some((o) => o.id === s.id)) ?? []),
@@ -313,7 +325,7 @@ export function LetterForm({
         description={
           pickingHost
             ? "First choose the company the letter is addressed to."
-            : `Letter to ${hostName || "the company"}. Tick every student it endorses; their Endorsement Letter becomes Completed.`
+            : `Letter to ${hostName || "the company"}. Tick every student it endorses. After the Dean approves the letter, their Endorsement Letter becomes Completed.`
         }
         submitLabel={
           editing
@@ -343,7 +355,7 @@ export function LetterForm({
         dismissible={!busy}
         size="lg"
         title={`Are you sure you want to endorse these ${ticked.length} ${ticked.length === 1 ? "student" : "students"}?`}
-        description={`Letter to ${hostName || "the company"}${file ? ` (${file.name})` : ""}, received by ${receivedBy.trim()} on ${day(receivedOn)}. Their Endorsement Letter requirement becomes Completed.`}
+        description={`Letter to ${hostName || "the company"}${file ? ` (${file.name})` : ""}, received by ${receivedBy.trim()} on ${day(receivedOn)}. It goes to the Dean first. After the Dean approves it, their Endorsement Letter requirement becomes Completed.`}
         footer={
           <>
             <Button variant="outline" disabled={busy} onClick={() => setConfirming(false)}>
@@ -414,7 +426,11 @@ export function LetterForm({
           testData,
         form,
       );
-      toast.success(editing ? "Endorsement letter updated" : "Endorsement letter uploaded");
+      toast.success(
+        editing
+          ? "Endorsement letter updated"
+          : "Endorsement letter uploaded. It is waiting for the Dean; the students' Endorsement Letter becomes Completed after the Dean approves it.",
+      );
       setConfirming(false);
       onSaved();
     } catch (cause) {
@@ -525,11 +541,11 @@ export function LetterForm({
               <FormField
                 label={editing ? "Replace file (optional)" : "Letter file"}
                 required={!editing}
-                helper="PDF, JPG or PNG, up to 10 MB."
+                helper="PDF, Word (.docx), JPG or PNG, up to 10 MB. Scanned letters and photos are read too."
               >
                 <input
                   type="file"
-                  accept=".pdf,.jpg,.jpeg,.png"
+                  accept=".pdf,.jpg,.jpeg,.png,.docx"
                   className="mt-1 block text-sm"
                   onChange={(e) => {
                     const chosen = e.target.files?.[0] ?? null;
@@ -562,7 +578,9 @@ export function LetterForm({
                           ]);
                           setHostId(letterHost.id);
                           setScanNote(
-                            `Changed the company to ${letterHost.name}; the students named in the letter are ticked below.`,
+                            pendingTicks.current.size > 0
+                              ? `Changed the company to ${letterHost.name}; the students named in the letter are ticked below.`
+                              : `Changed the company to ${letterHost.name}. ${scanNote}`,
                           );
                           setLetterHost(null);
                           setNotOffered([]);
@@ -612,7 +630,7 @@ export function LetterForm({
                         key={person.name}
                         type="button"
                         onClick={() => setReceivedBy(person.name)}
-                        className={`rounded-full border px-2.5 py-1 text-xs ${receivedBy === person.name ? "border-brand bg-brand text-brand-foreground" : "border-input bg-card hover:bg-muted"}`}
+                        className={`rounded-full border px-2.5 py-1 text-xs ${receivedBy === person.name ? "border-brand bg-brand-solid text-brand-solid-foreground" : "border-input bg-card hover:bg-muted"}`}
                       >
                         {person.name}{" "}
                         <span
@@ -641,6 +659,15 @@ export function LetterForm({
               <legend className="text-sm font-medium">
                 Students in this letter ({ticked.length} ticked)
               </legend>
+              {/* Why nothing is ticked, right where the coordinator is looking. */}
+              {file && scanNote && ticked.length === 0 && !scanNote.startsWith("Reading") && (
+                <p
+                  role="status"
+                  className="mt-2 rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn"
+                >
+                  {scanNote}
+                </p>
+              )}
               {optionsError ? (
                 <div className="mt-2 rounded-lg border border-warn/40 bg-warn-soft p-3 text-sm">
                   <p className="font-semibold">The students could not be loaded.</p>
@@ -948,45 +975,49 @@ export function DeanEndorsements() {
           No endorsement letters have been uploaded yet.
         </p>
       ) : (
-        <div className="mt-3 overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="text-xs text-muted-foreground">
-              <tr>
-                <th className="py-2 pr-3">Host</th>
-                <th className="py-2 pr-3">Program and term</th>
-                <th className="py-2 pr-3">Students</th>
-                <th className="py-2 pr-3">Status</th>
-                <th className="py-2" />
-              </tr>
-            </thead>
-            <tbody>
-              {letters.map((letter) => (
-                <tr key={letter.id} className="border-t">
-                  <td className="py-2 pr-3">{letter.host?.name}</td>
-                  <td className="py-2 pr-3">
-                    {letter.program} · {termName(letter.term)}
-                  </td>
-                  <td className="py-2 pr-3">{letter.students.length}</td>
-                  <td className="py-2 pr-3">
-                    {letter.dean_status === "pending" ? (
-                      <Pill tone="info">Waiting for the Dean</Pill>
-                    ) : letter.dean_status === "returned" ? (
-                      <Pill tone="warn">Returned by the Dean</Pill>
-                    ) : (
-                      <Pill tone="success">Received</Pill>
-                    )}{" "}
-                    <span className="text-muted-foreground">{day(letter.received_on)}</span>
-                  </td>
-                  <td className="py-2">
-                    <Button size="sm" variant="outline" onClick={() => setViewing(letter)}>
-                      View
-                    </Button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <Paged items={letters} noun="letters">
+          {(shown) => (
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="text-xs text-muted-foreground">
+                  <tr>
+                    <th className="py-2 pr-3">Host</th>
+                    <th className="py-2 pr-3">Program and term</th>
+                    <th className="py-2 pr-3">Students</th>
+                    <th className="py-2 pr-3">Status</th>
+                    <th className="py-2" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((letter) => (
+                    <tr key={letter.id} className="border-t">
+                      <td className="py-2 pr-3">{letter.host?.name}</td>
+                      <td className="py-2 pr-3">
+                        {letter.program} · {termName(letter.term)}
+                      </td>
+                      <td className="py-2 pr-3">{letter.students.length}</td>
+                      <td className="py-2 pr-3">
+                        {letter.dean_status === "pending" ? (
+                          <Pill tone="info">Waiting for the Dean</Pill>
+                        ) : letter.dean_status === "returned" ? (
+                          <Pill tone="warn">Returned by the Dean</Pill>
+                        ) : (
+                          <Pill tone="success">Received</Pill>
+                        )}{" "}
+                        <span className="text-muted-foreground">{day(letter.received_on)}</span>
+                      </td>
+                      <td className="py-2 text-right">
+                        <Button size="sm" variant="outline" onClick={() => setViewing(letter)}>
+                          View
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Paged>
       )}
       {viewing && <LetterDetails letter={viewing} canOpenFile onClose={() => setViewing(null)} />}
     </Card>

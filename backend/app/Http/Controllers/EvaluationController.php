@@ -129,7 +129,11 @@ class EvaluationController extends Controller
                 $details['supervisor_signed_at'] = now()->toIso8601String();
             }
             $evaluation->fill(['status' => $data['status'], 'comments' => $data['comments'] ?? null, 'form_details' => $details === [] ? null : $details, 'submitted_at' => $data['status'] === 'submitted' ? now() : null])->save();
-            $evaluation->scores()->delete();
+            // Only when there are scores to replace: clearing none locks the table's end and makes two supervisors
+            // who submit at the same moment block each other.
+            if (! $evaluation->wasRecentlyCreated) {
+                $evaluation->scores()->delete();
+            }
             foreach ($data['scores'] as $score) {
                 $evaluation->scores()->create(['evaluation_rubric_id' => $evaluation->evaluation_rubric_id, 'evaluation_criterion_id' => $score['criterion_id'], 'score' => $score['score'], 'comments' => $score['comments'] ?? null]);
             }
@@ -150,7 +154,7 @@ class EvaluationController extends Controller
             }
 
             return $evaluation->load(['scores', 'evaluationRubric.criteria']);
-        });
+        }, 3);
         $evaluation->setAttribute('weighted_percentage', $scoring->percentage($evaluation));
 
         return response()->json(['data' => $evaluation]);

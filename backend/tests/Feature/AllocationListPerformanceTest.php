@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Enums\Role;
+use App\Models\Placement;
 use App\Models\ProgramTermRequirement;
 use App\Models\RequirementSubmission;
 use App\Models\StudentEnrollment;
@@ -59,6 +60,25 @@ class AllocationListPerformanceTest extends TestCase
         $this->assertSame($allocation, $this->queries($coordinator, '/api/v1/allocation'), 'Pending approvals query count grew with the number of students.');
         $this->assertSame($dashboard, $this->queries($coordinator, '/api/v1/dashboard'), 'Coordinator dashboard query count grew with the number of students.');
         $this->assertLessThanOrEqual(20, $allocation);
+    }
+
+    public function test_placed_students_show_their_company_and_real_status(): void
+    {
+        $coordinator = User::factory()->withRole(Role::Coordinator)->create();
+        $done = Placement::factory()->create(['status' => 'completed', 'supervisor_id' => User::factory()->withRole(Role::Supervisor)->create()->id, 'starts_on' => '2026-08-10', 'ends_on' => '2026-08-14', 'completed_at' => now()]);
+        $enrollment = $done->studentEnrollment;
+        $coordinator->programs()->attach($enrollment->programTerm->program_id);
+        $row = fn () => collect($this->actingAs($coordinator)->getJson('/api/v1/allocation')->assertOk()->json('students'))->firstWhere('id', $enrollment->id);
+        $this->assertSame(['host_name' => $done->hostEstablishment->name, 'status' => 'completed', 'count' => 1], $row()['placement']);
+
+        // An open placement comes before a finished one, even when the finished one has a later start date.
+        $open = $done->replicate();
+        $open->forceFill(['status' => 'active', 'starts_on' => '2026-08-03', 'ends_on' => null, 'completed_at' => null])->save();
+        $this->assertSame('active', $row()['placement']['status']);
+        $this->assertSame(2, $row()['placement']['count']);
+
+        DB::table('placements')->update(['status' => 'cancelled']);
+        $this->assertNull($row()['placement']);
     }
 
     public function test_batch_reasons_match_single_reasons(): void

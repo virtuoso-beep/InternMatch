@@ -16,7 +16,12 @@ export type Schedule = {
   starts_on: string | null;
   ends_on: string | null;
   holidays: string[];
-  um_training: { starts_on: string; ends_on: string; counts: boolean } | null;
+  um_training: {
+    starts_on: string;
+    ends_on: string;
+    counts: boolean;
+    required_hours?: number | null;
+  } | null;
   class_name: string | null;
   class_code: string | null;
 };
@@ -101,7 +106,7 @@ export function ScheduleSettingsCard({
       [
         "UM Training",
         s?.um_training
-          ? `${day(s.um_training.starts_on)} to ${day(s.um_training.ends_on)} · ${s.um_training.counts ? "counts toward required hours" : "does not count"}`
+          ? `${day(s.um_training.starts_on)} to ${day(s.um_training.ends_on)} · ${s.um_training.counts ? "counts toward required hours" : "does not count"}${s.um_training.required_hours ? ` · ${s.um_training.required_hours} hours needed before deployment` : ""}`
           : "Not set",
       ],
       [
@@ -178,6 +183,7 @@ export function ScheduleSettingsCard({
                             starts_on: form.um_starts,
                             ends_on: form.um_ends,
                             counts: form.um_counts,
+                            required_hours: form.um_required ? Number(form.um_required) : null,
                           }
                         : null,
                     class_name: form.class_name.trim() || null,
@@ -335,6 +341,24 @@ export function ScheduleSettingsCard({
                   />
                   Count UM Training hours toward the required hours
                 </label>
+                <label className="mt-3 block text-sm">
+                  Hours needed before deployment (optional)
+                  <input
+                    name="um_training.required_hours"
+                    type="number"
+                    min={1}
+                    max={2000}
+                    step={0.5}
+                    className={cx(inputClass, "mt-1 max-w-40")}
+                    value={form.um_required}
+                    onChange={(e) => set({ um_required: e.target.value })}
+                  />
+                  <span className="mt-1 block text-xs text-muted-foreground">
+                    Students log their in-campus days and you approve them (In-campus Training). A
+                    student can be placed and deployed only after their approved hours reach this
+                    number. Leave it blank for no minimum.
+                  </span>
+                </label>
                 {!form.um_counts && (
                   <p
                     role="status"
@@ -386,6 +410,7 @@ function initial(s: Schedule | undefined) {
     um_starts: s?.um_training?.starts_on ?? "",
     um_ends: s?.um_training?.ends_on ?? "",
     um_counts: s?.um_training?.counts ?? true,
+    um_required: s?.um_training?.required_hours ? String(s.um_training.required_hours) : "",
     class_name: s?.class_name ?? "",
     class_code: s?.class_code ?? "",
   };

@@ -7,6 +7,7 @@ use App\Models\ProgramTerm;
 use App\Models\StudentEnrollment;
 use App\Models\TimeLog;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Hours plan per batch (program term): rendered hours, projected completion date and an On Track / At Risk / Completed status.
@@ -45,7 +46,9 @@ class HoursPlan
             'holidays' => array_values(array_filter(array_map($date, (array) ($stored['holidays'] ?? [])))),
             // UM Training phase and class info: programs with station rotation (BSCRIM) only.
             'um_training' => $rotation && $date($training['starts_on'] ?? null) && $date($training['ends_on'] ?? null)
-                ? ['starts_on' => $training['starts_on'], 'ends_on' => $training['ends_on'], 'counts' => (bool) ($training['counts'] ?? true)] : null,
+                ? ['starts_on' => $training['starts_on'], 'ends_on' => $training['ends_on'], 'counts' => (bool) ($training['counts'] ?? true),
+                    // Hours of in-campus training to finish before deployment (InCampusTraining); null = no minimum.
+                    'required_hours' => isset($training['required_hours']) && (float) $training['required_hours'] > 0 ? (float) $training['required_hours'] : null] : null,
             'class_name' => $rotation && filled($stored['class_name'] ?? null) ? (string) $stored['class_name'] : null,
             'class_code' => $rotation && filled($stored['class_code'] ?? null) ? (string) $stored['class_code'] : null,
         ];
@@ -81,8 +84,8 @@ class HoursPlan
         return null;
     }
 
-    /** Certified (verified) minutes of the enrollment; UM Training hours are left out when the batch says they do not count. */
-    public static function renderedMinutes(StudentEnrollment $enrollment, ?array $settings = null): int
+    /** Certified (verified) minutes of the enrollment and of the student's earlier semesters of the same practicum; UM Training hours are left out when the batch says they do not count. */
+    public static function renderedMinutes(StudentEnrollment $enrollment, ?array $settings = null, ?int $earlier = null): int
     {
         $settings ??= self::settings($enrollment->programTerm);
         $logs = TimeLog::whereHas('placement', fn ($q) => $q->where('student_enrollment_id', $enrollment->id))->where('status', 'verified');
@@ -90,11 +93,15 @@ class HoursPlan
             $logs->where(fn ($q) => $q->whereDate('work_date', '<', $settings['um_training']['starts_on'])->orWhereDate('work_date', '>', $settings['um_training']['ends_on']));
         }
 
-        return (int) $logs->sum('credited_minutes');
+        // Approved in-campus training hours (in_campus_logs) count too when the phase counts.
+        $inCampus = $settings['um_training'] && $settings['um_training']['counts']
+            ? (int) DB::table('in_campus_logs')->where('student_enrollment_id', $enrollment->id)->where('status', 'approved')->sum('minutes') : 0;
+
+        return (int) $logs->sum('credited_minutes') + $inCampus + ($earlier ?? EarlierHours::minutes($enrollment->id));
     }
 
     /** The plan for one intern. */
-    public static function forEnrollment(StudentEnrollment $enrollment, ?Placement $placement = null, ?CarbonImmutable $today = null): array
+    public static function forEnrollment(StudentEnrollment $enrollment, ?Placement $placement = null, ?CarbonImmutable $today = null, ?int $earlier = null): array
     {
         $term = $enrollment->programTerm;
         $settings = self::settings($term);
@@ -105,7 +112,7 @@ class HoursPlan
         // A day already logged is spent: count from tomorrow.
         $loggedToday = TimeLog::whereHas('placement', fn ($q) => $q->where('student_enrollment_id', $enrollment->id))->whereDate('work_date', $today->toDateString())->exists();
 
-        return self::evaluate($settings, $term->program->required_ojt_hours, self::renderedMinutes($enrollment, $settings),
+        return self::evaluate($settings, $term->program->required_ojt_hours, self::renderedMinutes($enrollment, $settings, $earlier),
             $starts ? CarbonImmutable::parse($starts, $zone) : null, $ends ? CarbonImmutable::parse($ends, $zone) : null,
             $loggedToday ? $today->addDay() : $today, $enrollment->student?->user?->name ?? 'This intern');
     }

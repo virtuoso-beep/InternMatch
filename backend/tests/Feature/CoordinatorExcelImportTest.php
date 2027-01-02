@@ -208,6 +208,23 @@ class CoordinatorExcelImportTest extends TestCase
         }
     }
 
+    public function test_names_typed_as_web_codes_are_read_as_letters(): void
+    {
+        $this->assertSame('Ana Ibañez', CoordinatorWorkbook::text(' Ana Iba&#241;ez '));
+        $this->assertSame('Reyes & Co.', CoordinatorWorkbook::text('Reyes &amp; Co.'));
+        $this->assertSame('R&D Office', CoordinatorWorkbook::text('R&D Office'));
+        $book = new Spreadsheet;
+        $book->getActiveSheet()->fromArray([['Student No.', 'Full Name'], ['001234', 'Mark Qui&#241;ones']]);
+        $path = tempnam(sys_get_temp_dir(), 'excel');
+        IOFactory::createWriter($book, 'Xlsx')->save($path);
+        try {
+            $this->assertSame(['001234', 'Mark Quiñones'], CoordinatorWorkbook::read($path)[0]['rows'][0]['cells']);
+        } finally {
+            @unlink($path);
+            $book->disconnectWorksheets();
+        }
+    }
+
     public function test_multisheet_reference_joins_only_unambiguous_identifiers(): void
     {
         $sheets = [
@@ -365,5 +382,46 @@ class CoordinatorExcelImportTest extends TestCase
             $this->assertDatabaseCount('opportunities', 0);
             $this->assertDatabaseCount('moas', 0);
         }
+    }
+
+    public function test_a_full_batch_workbook_is_read_without_its_largest_log_sheets(): void
+    {
+        $this->setupImport();
+        $book = new Spreadsheet;
+        $book->getActiveSheet()->setTitle('HTE Records')->fromArray([['HTE ID', 'HTE Name', 'Address', 'City', 'Capacity'], ['H-1', 'Batch Host', 'Confirmed Street', 'Tagum', 6]]);
+        $book->createSheet()->setTitle('HTE Opportunities')->fromArray([['HTE ID', 'Title', 'Duties / Tasks', 'Slots', 'Starts', 'Ends'], ['H-1', 'Web Internship', 'Build pages', 3, '2026-08-17', '2026-12-18']]);
+        $book->createSheet()->setTitle('MOA Records')->fromArray([['HTE ID', 'MOA No.', 'Effective', 'Valid Until'], ['H-1', 'MOA-1', '2026-01-01', '2027-12-31']]);
+        $book->createSheet()->setTitle('Daily Time Logs')->fromArray(array_fill(0, 10001, ['x']));
+        $path = tempnam(sys_get_temp_dir(), 'excel');
+        IOFactory::createWriter($book, 'Xlsx')->save($path);
+        try {
+            $upload = $this->post('/api/v1/coordinator-imports', ['module' => 'host', 'file' => new UploadedFile($path, 'batch.xlsx', null, null, true)], ['Accept' => 'application/json'])->assertCreated()->json();
+        } finally {
+            @unlink($path);
+            $book->disconnectWorksheets();
+        }
+        $sheets = collect($upload['sheets'])->keyBy('name');
+        $this->assertFalse($sheets->has('Daily Time Logs'));
+        $this->assertSame(['opportunity_title' => 1, 'tasks' => 2, 'capacity' => 3, 'starts_on' => 4, 'ends_on' => 5],
+            collect($sheets['HTE Opportunities']['mapping'])->only(['opportunity_title', 'tasks', 'capacity', 'starts_on', 'ends_on'])->sort()->all());
+        $this->assertSame(['reference_number' => 1, 'effective_on' => 2, 'expires_on' => 3],
+            collect($sheets['MOA Records']['mapping'])->only(['reference_number', 'effective_on', 'expires_on'])->sort()->all());
+
+        // On a company list "Capacity" is how many interns the company takes.
+        $rows = $this->postJson("/api/v1/coordinator-imports/{$upload['id']}/map", ['sheet' => 0, 'mapping' => $sheets['HTE Records']['mapping']])->assertOk()->json('rows');
+        $this->assertEquals(6, $rows[0]['host_capacity']);
+        $this->assertArrayNotHasKey('capacity', $rows[0]);
+    }
+
+    public function test_reference_sheets_that_agree_are_joined_without_a_warning(): void
+    {
+        $sheets = [
+            ['name' => 'HTE Records', 'mapping' => ['host_code' => 0, 'host_name' => 1, 'city' => 2], 'rows' => [['source_row' => 2, 'cells' => ['HTE-1', 'Real HTE', 'Tagum']]]],
+            ['name' => 'HTE Supervisors', 'mapping' => ['host_code' => 0, 'host_name' => 1], 'rows' => [['source_row' => 2, 'cells' => ['HTE-1', 'Real HTE']]]],
+            ['name' => 'HTE Opportunities', 'mapping' => ['host_code' => 0, 'opportunity_title' => 1], 'rows' => [['source_row' => 2, 'cells' => ['HTE-1', 'Web Internship']]]],
+        ];
+        $rows = CoordinatorWorkbook::rows($sheets, 2, $sheets[2]['mapping']);
+        $this->assertSame(['Real HTE', 'Tagum'], [$rows[0]['host_name'], $rows[0]['city']]);
+        $this->assertArrayNotHasKey('reference_warning', $rows[0]);
     }
 }

@@ -1,14 +1,20 @@
 """Recommendation learning: train, evaluate and install the supervised ranker (spec §9).
 
 Rules (fixed before label collection, spec §9 and Development Guide Phase 9):
-- Features: similarity score, straight-line distance and program (one-hot). One shared model.
+- Features: similarity score, straight-line distance, skill overlap (share of the opportunity's required skills
+  that the student lists) and program (one-hot). One shared model.
 - Train only with at least 30 suitable and 30 not-suitable labels (uncertain labels are excluded upstream).
 - Evaluate with leave-one-student-out cross-validation; report accuracy, precision, recall and F1, overall
   and per program.
+- Also report how often a student's suitable (or real) company is among the first 3 of the list, next to the same
+  chance for a random order.
 - Install only if the model's leave-one-student-out F1 is better than a model using similarity alone, and
   every program in the data has both suitable and not-suitable labels.
 - The fallback ranking (similarity, then distance) is evaluated with Precision@3, Recall@3 and NDCG@3 and
   compared with keyword overlap and distance-only baselines.
+
+Labels are coordinator judgments (suitable, not suitable) or, with label_source "final_list", real placements: the
+company on the final placement list is 1 and every other ranked company is 0. The model card keeps which it was.
 
 Synthetic (test) labels are marked on the model card; the service refuses such a model unless explicitly
 allowed (ML_ALLOW_SYNTHETIC_MODEL=1).
@@ -40,8 +46,18 @@ def _distance_fill(rows: list[dict]) -> float:
     return float(np.median(known)) if known else 0.0
 
 
-def features(rows: list[dict], programs: list[str], distance_fill: float, similarity_only: bool = False) -> np.ndarray:
-    """[similarity, distance, program one-hot...]; a missing distance takes the training median."""
+def _overlap_fill(rows: list[dict]) -> float | None:
+    """Training median of the skill overlap; None when no row has one, and the model then leaves it out."""
+    known = [r["keyword_overlap"] for r in rows if r.get("keyword_overlap") is not None]
+    return float(np.median(known)) if known else None
+
+
+def features(rows: list[dict], programs: list[str], distance_fill: float, similarity_only: bool = False,
+             overlap_fill: float | None = None) -> np.ndarray:
+    """[similarity, distance, skill overlap, program one-hot...]; missing values take the training median.
+
+    Skill overlap is left out when overlap_fill is None, so a model trained before it was added still ranks.
+    """
     out = []
     for r in rows:
         if similarity_only:
@@ -49,6 +65,9 @@ def features(rows: list[dict], programs: list[str], distance_fill: float, simila
             continue
         distance = r.get("distance_km")
         row = [float(r["similarity"]), float(distance_fill if distance is None else distance)]
+        if overlap_fill is not None:
+            overlap = r.get("keyword_overlap")
+            row.append(float(overlap_fill if overlap is None else overlap))
         row += [1.0 if r.get("program") == p else 0.0 for p in programs]
         out.append(row)
     return np.asarray(out, dtype=float)
@@ -70,20 +89,49 @@ def _scores(y_true: list[int], y_pred: list[int]) -> dict:
     }
 
 
+def top_hit(scores: list[float], labels: list[int], k: int = 3) -> tuple[float, float]:
+    """Chance that one student's top k holds a company labelled 1, and the same chance for a random order.
+
+    Companies with equal scores share their places evenly, so the order of the rows never helps the model.
+    """
+    def chance(size: int, positives: int, places: int) -> float:
+        places = min(places, size)
+        return 1.0 - math.comb(size - positives, places) / math.comb(size, places)
+
+    best = max(s for s, y in zip(scores, labels) if y == 1)
+    above = sum(s > best + 1e-12 for s in scores)
+    tied = [y for s, y in zip(scores, labels) if abs(s - best) <= 1e-12]
+    found = chance(len(tied), sum(tied), k - above) if above < k else 0.0
+    return found, chance(len(labels), sum(labels), k)
+
+
+def _top3(hits: list[tuple[float, float]]) -> dict:
+    if not hits:
+        return {}
+    return {"top3": float(np.mean([h[0] for h in hits])), "top3_guess": float(np.mean([h[1] for h in hits])), "top3_students": len(hits)}
+
+
 def leave_one_student_out(rows: list[dict], programs: list[str], similarity_only: bool = False) -> dict:
     """Each student's pairs are predicted by a model trained on everyone else's."""
     students = sorted({r["student"] for r in rows})
     y_true, y_pred, by_program = [], [], {}
+    hits: dict[str, list[tuple[float, float]]] = {}
+    uses_overlap = _overlap_fill(rows) is not None
     for student in students:
         train = [r for r in rows if r["student"] != student]
         test = [r for r in rows if r["student"] == student]
         y_train = np.asarray([r["label"] for r in train])
         fill = _distance_fill(train)
+        overlap = (_overlap_fill(train) or 0.0) if uses_overlap else None
         if len(set(y_train)) < 2:  # a fold with one class can only predict that class
-            predicted = [int(y_train[0])] * len(test)
+            predicted, chances = [int(y_train[0])] * len(test), [0.0] * len(test)
         else:
-            model, scaler = _fit(features(train, programs, fill, similarity_only), y_train)
-            predicted = [int(v) for v in model.predict(scaler.transform(features(test, programs, fill, similarity_only)))]
+            model, scaler = _fit(features(train, programs, fill, similarity_only, overlap), y_train)
+            x = scaler.transform(features(test, programs, fill, similarity_only, overlap))
+            predicted, chances = [int(v) for v in model.predict(x)], [float(v) for v in model.predict_proba(x)[:, 1]]
+        labels = [int(r["label"]) for r in test]
+        if 0 < sum(labels) < len(labels):  # a list with both answers can be ranked right or wrong
+            hits.setdefault(test[0]["program"], []).append(top_hit(chances, labels))
         for r, p in zip(test, predicted):
             y_true.append(int(r["label"]))
             y_pred.append(p)
@@ -91,8 +139,8 @@ def leave_one_student_out(rows: list[dict], programs: list[str], similarity_only
             by_program[r["program"]][0].append(int(r["label"]))
             by_program[r["program"]][1].append(p)
     return {
-        "overall": _scores(y_true, y_pred),
-        "by_program": {p: _scores(t, q) for p, (t, q) in sorted(by_program.items())},
+        "overall": _scores(y_true, y_pred) | _top3([h for group in hits.values() for h in group]),
+        "by_program": {p: _scores(t, q) | _top3(hits.get(p, [])) for p, (t, q) in sorted(by_program.items())},
         "students": len(students),
     }
 
@@ -142,7 +190,7 @@ def counts(rows: list[dict]) -> dict:
             "students": len({r["student"] for r in rows}), "programs": sorted({r["program"] for r in rows})}
 
 
-def run(rows: list[dict], model_dir: str, min_per_class: int = MIN_PER_CLASS) -> dict:
+def run(rows: list[dict], model_dir: str, min_per_class: int = MIN_PER_CLASS, label_source: str = "judgments") -> dict:
     """Check the rule, evaluate, and install only if the model passes. Never replaces a model otherwise."""
     synthetic = any(bool(r.get("synthetic")) for r in rows)
     summary = counts(rows)
@@ -165,11 +213,12 @@ def run(rows: list[dict], model_dir: str, min_per_class: int = MIN_PER_CLASS) ->
         return report | {"result": "not_reliable",
                          "reason": f"Leave-one-student-out F1 {full['overall']['f1']:.3f} is not better than similarity alone ({baseline['overall']['f1']:.3f})."}
 
-    fill = _distance_fill(rows)
-    model, scaler = _fit(features(rows, programs, fill), np.asarray([r["label"] for r in rows]))
+    fill, overlap = _distance_fill(rows), _overlap_fill(rows)
+    model, scaler = _fit(features(rows, programs, fill, overlap_fill=overlap), np.asarray([r["label"] for r in rows]))
     card = install(model, scaler, model_dir, {
-        "features": ["similarity_score", "distance_km"] + [f"program={p}" for p in programs],
-        "programs": programs, "distance_fill": fill, "synthetic": synthetic,
+        "features": ["similarity_score", "distance_km"] + (["keyword_overlap"] if overlap is not None else []) + [f"program={p}" for p in programs],
+        "programs": programs, "distance_fill": fill, "overlap_fill": overlap, "synthetic": synthetic,
+        "label_source": label_source,
         "n_train": len(rows), "counts": summary, "metrics": report["metrics"], "fallback": report["fallback"],
     })
     return report | {"result": "updated", "reason": None, "model": {k: card[k] for k in ("trained_at", "model_sha256", "synthetic")}}

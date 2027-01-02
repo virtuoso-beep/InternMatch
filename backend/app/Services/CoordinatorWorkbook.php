@@ -27,21 +27,23 @@ class CoordinatorWorkbook
         'latitude' => ['latitude', 'lat', 'hte latitude'],
         'longitude' => ['longitude', 'lng', 'lon', 'hte longitude'],
         'enrolled_on' => ['enrolled on', 'enrollment date'],
-        'starts_on' => ['starts on', 'start date', 'deployment date', 'placement deployment date'],
-        'ends_on' => ['ends on', 'end date', 'completion date'],
+        'starts_on' => ['starts on', 'starts', 'start date', 'deployment date', 'placement deployment date'],
+        'ends_on' => ['ends on', 'ends', 'end date', 'completion date'],
         'opportunity_id' => ['opportunity database id', 'internmatch opportunity id'],
         'source_opportunity' => ['opportunity id'],
-        'opportunity_title' => ['opportunity title', 'internship opportunity training area', 'internship position', 'training area'],
-        'tasks' => ['tasks', 'internship duties tasks', 'duties', 'job description'],
-        'capacity' => ['capacity', 'available slots', 'opportunity capacity'],
+        'opportunity_title' => ['opportunity title', 'title', 'internship opportunity training area', 'internship position', 'training area'],
+        'tasks' => ['tasks', 'duties tasks', 'internship duties tasks', 'duties', 'job description'],
+        'capacity' => ['capacity', 'slots', 'available slots', 'opportunity capacity'],
         'host_capacity' => ['internship capacity', 'host capacity', 'hte capacity'],
-        'reference_number' => ['reference number', 'moa reference', 'moa number', 'agreement number', 'agreement reference'],
-        'effective_on' => ['effective date', 'effective on', 'moa effective date', 'agreement start date'],
-        'expires_on' => ['expiry date', 'expires on', 'moa valid until', 'expiration date', 'agreement end date'],
+        'reference_number' => ['reference number', 'moa reference', 'moa number', 'moa no', 'agreement number', 'agreement reference'],
+        'effective_on' => ['effective date', 'effective', 'effective on', 'moa effective date', 'agreement start date'],
+        'expires_on' => ['expiry date', 'valid until', 'expires on', 'moa valid until', 'expiration date', 'agreement end date'],
         'notes' => ['notes', 'remarks', 'notes limitations'],
         'source_status' => ['moa status', 'agreement status', 'opportunity status', 'posting status'],
         'placement_status' => ['placement status', 'internship status'],
     ];
+
+    private const MAX_ROWS = 10000;
 
     public static function key(string $value): string
     {
@@ -65,8 +67,20 @@ class CoordinatorWorkbook
             $type = IOFactory::identify($path, ['Xlsx', 'Xls']);
             $reader = IOFactory::createReader($type);
             $info = $reader->listWorksheetInfo($path);
-            if (count($info) > 25 || max(array_column($info, 'totalRows')) > 10000 || array_sum(array_column($info, 'totalRows')) > 25000 || max(array_column($info, 'totalColumns')) > 100) {
+            // A full batch workbook also holds time logs and evaluation scores. Those sheets are never imported here, so
+            // the largest ones are left out when the file is over the limit; a file with one sheet must fit by itself.
+            $loaded = array_column($info, 'totalRows', 'worksheetName');
+            asort($loaded);
+            if (max($loaded) > self::MAX_ROWS || array_sum($loaded) > 25000) {
+                while (count($loaded) > 1 && array_sum($loaded) > self::MAX_ROWS) {
+                    array_pop($loaded);
+                }
+            }
+            if (count($info) > 25 || max($loaded) > self::MAX_ROWS || max(array_column($info, 'totalColumns')) > 100) {
                 throw new \RuntimeException('Limit: 25 sheets, 10,000 worksheet rows and 100 columns.');
+            }
+            if (count($loaded) < count($info)) {
+                $reader->setLoadSheetsOnly(array_map('strval', array_keys($loaded)));
             }
             // Styles retain date and zero-padded ID formats. Never calculate formulas or load charts.
             $reader->setReadEmptyCells(false);
@@ -90,7 +104,7 @@ class CoordinatorWorkbook
                         } elseif ($value !== null) {
                             $value = $cell->getFormattedValue();
                         }
-                        $values[Coordinate::columnIndexFromString($cell->getColumn()) - 1] = $value === null ? '' : trim((string) $value);
+                        $values[Coordinate::columnIndexFromString($cell->getColumn()) - 1] = $value === null ? '' : self::text($value);
                     }
                     if (array_filter($values, fn ($value) => $value !== '')) {
                         if (++$nonemptyRows > 10000) {
@@ -196,19 +210,29 @@ class CoordinatorWorkbook
         }
         foreach ($rows as &$row) {
             foreach ([$students[$row['student_id'] ?? ''] ?? [], $hosts[$row['host_code'] ?? ''] ?? []] as $matches) {
-                if (count($matches) === 1) {
-                    foreach ($matches[0] as $key => $value) {
-                        if ($key !== 'source' && empty($row[$key])) {
-                            $row[$key] = $value;
-                        }
+                // The same student or company is normally listed on several sheets: a value they agree on is used, and
+                // only a value they disagree on is left for the coordinator.
+                foreach (array_diff(array_keys(array_merge(...$matches ?: [[]])), ['source']) as $key) {
+                    $values = array_values(array_unique(array_filter(array_column($matches, $key), fn ($value) => $value !== '')));
+                    if (! empty($row[$key]) || ! $values) {
+                        continue;
                     }
-                } elseif (count($matches) > 1) {
-                    $row['reference_warning'] = 'Multiple reference rows share this ID; enter confirmed values manually.';
+                    if (count($values) === 1) {
+                        $row[$key] = $values[0];
+                    } else {
+                        $row['reference_warning'] = 'Multiple reference rows share this ID; enter confirmed values manually.';
+                    }
                 }
             }
             $row['kind'] = isset($mapping['student_id']) || isset($mapping['name']) ? 'student' : 'host';
         }
 
         return $rows;
+    }
+
+    /** Some workbooks hold names typed as web codes, such as "Iba&#241;ez" for "Ibañez". */
+    public static function text(mixed $value): string
+    {
+        return trim(html_entity_decode((string) $value, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
     }
 }

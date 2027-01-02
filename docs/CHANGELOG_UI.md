@@ -2,6 +2,201 @@
 
 Records every page and component changed by the UI redesign. Colours are unchanged in light mode. Dark mode uses a dedicated palette (see DESIGN_SYSTEM.md). No backend code, route, API response or business rule was changed.
 
+## 2026-12-30: Company supervisor profile in two columns
+
+- `HostWorkspace.tsx`: About the company and Slots for interns sit side by side; the heading, contact note and Edit profile stay on top. `HostInterns.tsx` has a `bySemester` setting for the supervisor: one tab per semester (This semester, 2nd Sem 2025–26 …) and one line per intern (name opens the profile). Endorsed students now come after the interns. Coordinator and admin company windows are unchanged. No backend code changed.
+
+## 2026-12-30: Dean Companies page
+
+- `ProgramAnalytics.tsx` (Companies): the three figures have the icon first; the coverage ring is a narrow card with its legend under the ring; Establishments is wider, with the search and the filter on one row. Endorsement letters (`EndorsementWorkspace.tsx`) are paged, 10 to a page, with View on the right. `DonutChartView` has an optional `stacked` setting. No backend code changed.
+
+## 2026-12-30: Company supervisor pages and a bottom menu on phones
+
+- **Phones, every role except admin:** the menu is a bar along the bottom (`BottomMenu` in `ShellChrome.tsx`), the open page in white. Up to five menu lines show; with more (coordinator) the first four show and **More** opens the full menu, which still has Settings. The ☰ button is gone for these roles.
+- **Interns** (`AssignedInterns.tsx`): one row per intern (name, program and dates, approved hours bar, status, Hours / Journals / Evaluate), with a banner when interns finished their hours and still need an evaluation. Search and filters show only with more than six interns or while one is in use.
+- **Hours and Evaluations** (`MonitoringWorkspace.tsx`): the intern drop-down is now a list on the left ("All approved", "Needs your evaluation", "Submitted, 96%"); the chosen intern opens on the right with a short header and the hours bar. Time logs, approve/reject and the evaluation form are unchanged.
+- **Company → Profile** (`HostWorkspace.tsx`): name as the heading, a note when contact details are missing, "About the company" and a "Slots for interns" card (free slots this semester, one line per semester, Add slots, Edit). Coordinator and admin views of companies are unchanged. No backend code changed.
+
+## 2026-12-30: Coordinator Openings: View opens a window
+
+- In Companies → Openings, **View** now opens a window instead of a grey box under the row: status, slots, schedule, dates, year level and cleared-requirements rule, About, What the student will do, Qualifications and Required skills as chips (`OpportunityWorkspace.tsx`). The old box did not show tasks, qualifications, dates or year level.
+- Edit opportunity, Archive, Restore and Delete are in the window footer with the same confirmations and requests; supervisors still see only Edit. No backend code changed.
+
+## 2026-12-30: Student My internship in four tabs
+
+- New `StudentInternship.tsx`. **Overview:** the hours with the finish date, "What to do now", where the student works, in-campus training. **Attendance, Journals, Evaluations** keep their forms and buttons. With several internships (rotation) one is picked at the top right.
+- "What to do now" comes from the server's alerts and the student's own records (`lib/internshipTasks.ts`, with unit tests). Send message opens the chat with the coordinator; Write journal opens the form of that week.
+- Program, type of work, agreement, average evaluation and formation attendance are under "More details". The weekly table of the old overview is gone: the weeks are in Attendance and Journals.
+- `MonitoringWorkspace` is now only for supervisors. No backend code changed.
+
+## 2026-12-30: Student Openings as a list with the details beside it
+
+- New `StudentOpenings.tsx`: search, distance, place and sort in one row; the list on the left; the chosen company on the right with its facts, dates, description and tasks. On a phone a company opens in place of the list. It opens nearest first, with the distance and place of the student's profile.
+- **I am interested** sends the same interest as in Suggestions (confirm first, can be withdrawn). **Show on map** opens the map on that company (`/student/map#opening-ID`).
+- "Propose a place" is under the list. The listings part of `StudentOverview.tsx` was removed. No backend code changed.
+
+## 2026-12-30: The semester is chosen only on the Dashboard
+
+- One semester button, on the Dashboard of the coordinator, supervisor and dean. Pages that use a semester follow it and show its name as plain text, with "Not current" for another semester. The choice returns to the current semester when the browser is refreshed, as before.
+- "All past semesters" is in the same menu. It is for the lists on other pages; the Dashboard then shows the current semester.
+- Reports (coordinator), Performance and Distance (Dean) now follow the chosen semester too. "All past semesters" shows every semester on record there. The Dean's Reports overview still compares all semesters.
+- Pages that are not about one semester (Companies, Agreements, Map, Import, settings) show no semester.
+- Monitoring settings lost its own semester box and follows the Dashboard. The administrator keeps the box. No backend code changed.
+
+## 2026-12-30: The semester button is at the upper right of the page
+
+- It moved out of the top bar: beside the title, or at the end of the tabs on pages that have tabs. It shows "1st Semester" over "AY 2026–2027 · Current". The top bar shows the page name.
+- Not shown on Profile, Notifications, Messages and All settings, which have no records of a semester, nor on Monitoring settings, which has its own semester box.
+
+## 2026-12-29: Everything is smaller on computers
+
+- One base size for all pages, at the end of `styles.css`: 14 px from 768 px, 15 px from 1600 px, 16 px on phones as before. Change it there to make everything smaller or larger.
+- Sizes written in px (`text-[15px]`, window widths) are now in rem, so they follow the base size. Small text stays at 11 px or more.
+
+## 2026-12-29: Open records (Monitoring, Hours) in tabs
+
+- **Weekly records:** the weeks on the left, the attendance and journal of the chosen week beside them. It opens on the oldest week that waits for the coordinator, else on the newest. A filter appears when some weeks are not approved. Disputed days and sent journals are decided here.
+- **Evaluations:** one card for each evaluation (View form, Export PDF), then meetings and company visits.
+- **Next steps:** only while the internship is not over. Warnings, what is still needed, Start deployment, Certify hours, End deployment, End as incomplete.
+- Evaluations, View details opens the same window on its Evaluations tab.
+- New `PlacementRecords.tsx`, `RecordWindow.tsx` (parts shared with the student window) and `lib/internWeeks.ts` (with unit tests). `PlacementMonitoring` is now only for students and supervisors. No backend code changed.
+
+## 2026-12-29: Student window (Students, View) in three tabs
+
+- **Overview:** the internship with hours, supervisor, dates, evaluations and endorsement letter, and what is still missing. **Requirements:** grouped by status, with the health checks and their Mark Cleared / Mark Pending buttons. **Personal details:** contact, skills, certificates, preferred places.
+- One semester at a time, picked at the top; it opens on the semester of the row that was clicked.
+- A student with several companies in one semester (rotation) sees the total hours; the other companies are lines that open.
+- New window size `record` and `header` parts in `ui.tsx`. No backend code changed.
+
+## 2026-12-29: Dean, supervisor and student portals follow the coordinator's look
+
+- **Shell:** maroon menu with five lines, tabs for the pages of a line, white top bar. Theme and "Include test data" are in the account menu. The administrator keeps the older look.
+- **Menus.** Student: Dashboard, Skills, Companies (Suggestions, Openings, Map), My internship, Requirements. Supervisor: Dashboard, Interns, Hours, Evaluations, Company (Profile, Openings, Agreements). Dean: Dashboard, Approvals (To approve, Final lists), Programs (Performance, Distance), Companies, Reports (Overview, Accreditation, Export data, Audit trail). Addresses did not change.
+- **Dashboards:** steps, "What to do next", a short list and shortcuts (`DashboardSteps.tsx`). The old charts are in Programs and Reports. The Dean now sees waiting approvals and lists first. The student's "Getting started" is part of the steps.
+- **Semester:** picked in the top bar on the Dean's dashboard and on the supervisor's Interns, Hours, Evaluations and Openings (`followsSemester`). The Interns page can now show past semesters.
+- Dashboards and pages made of cards or charts scroll (`SCROLL_PAGES` in AppShell); lists keep their page buttons.
+- `CoordinatorChrome.tsx` is now `ShellChrome.tsx`. `GettingStarted.tsx` was removed. No backend code changed.
+
+## 2026-12-29: Coordinator dashboard shows the steps of the semester
+
+- **Semester card:** six steps (Students, Companies, Hours, Evaluations, Requirements, Dean approval) with real figures. Each step opens its page. The Dean step follows the final placement list of the chosen semester.
+- **What to do next:** one card for each task, three at first, the rest under "Show all". Every earlier task and link is kept; time logs waiting for the supervisor come last.
+- **Shortcuts:** Students, Import from Excel, Companies, Reports.
+- Finished students are counted for the chosen semester only; before, the number covered all semesters. In rotation programs evaluations are counted per station.
+- The dashboard scrolls when it is taller than the window (`ScreenPages scroll`); the other pages keep their page buttons.
+- New colour `--line-done`. No backend code changed.
+
+## 2026-12-29: Side menu opens on hover, as in Gmail
+
+- The ☰ button beside the seal makes the menu small (icons only) or keeps it open. The browser remembers the choice. It replaces "Collapse" at the bottom.
+- While the menu is small, resting the mouse on it, or moving into it with the Tab key, opens it over the page. The page does not move. It closes when the mouse or the keyboard leaves.
+- Student, coordinator, supervisor and dean portals. Phones keep the drawer. Links and pages did not change.
+
+## 2026-12-29: Coordinator portal follows the approved prototype
+
+- **Shell:** maroon sidebar with Dashboard, Students, Companies, Placement, Monitoring, Reports and Settings; white top bar with one semester picker for every page. Theme and "Include test data" are in the account menu.
+- **Pages of a group are tabs**, for example Placement: AI suggestions, To approve, Final list, Sent to the Dean. The administration pages open from Settings.
+- **New names:** Student Profiles is Students, Host Establishments is Companies, Agreements (MOA) is Agreements, Opportunities is Openings, Accessibility Map is Map, Recommendations is AI suggestions, Pending Approvals is To approve, Final Placement List is Final list, Dean Approvals is Sent to the Dean, Internship Progress is Hours, Analytics is Reports. Addresses did not change.
+- **Lists:** wide search with a Filter button (status tabs and filters are inside), View at the end of the row, other actions under the three dots, number of records and pages at the bottom of the card.
+- **AI suggestions:** choose the company from a list; the score is in the student's review, opened from the name.
+- **Import students:** choosing the file uploads it; one step is shown at a time.
+- Status colours are green, yellow and red for the coordinator only (see DESIGN_SYSTEM.md).
+- The look is switched by `useSimpleLook()` and `[data-look="simple"]`; the other roles keep theirs. No backend code changed.
+
+## 2026-12-29: Coordinator lists start on the first screen, one main button per page
+
+- **Student Profiles:** the students are on the first screen. Empty status tabs are left out (any row of more than six tabs), program is under the name, the semester has a column only when the list mixes several, and the meaning of the statuses opens on request. Withdraw, Remove and the activation link of one student are under the row's "More". "Send activation links" appears once students are ticked.
+- **Opportunities:** one row per opening instead of large cards; "View" opens the description, skills, schedule and the Edit, Archive and Delete buttons. Also used by the supervisor and the administrator.
+- **Host Establishments:** the Location column is gone; a company without a map location says so. Add host is the main button.
+- **Import history** is under "More", next to every Import button.
+- **Dean Approvals (coordinator):** the three count cards that repeated the tabs are gone.
+- New shared `MoreMenu.tsx`. Frontend only: no route, permission or saved data changed.
+
+## 2026-12-29: Requirements page shows the next step
+
+- One row per student: documents done, what is next, and one button (Review, Upload or View). The one-column-per-document table is gone, so 14 requirements no longer scroll sideways.
+- The page opens on "To review", or on All when nothing waits. A name search looks in every group until a tab is chosen.
+- A student's name opens the list of their documents with the status of each; a document opens the same window as before.
+- The review window stays open after the last document of a student is decided, so "Next to review" moves on to the next student.
+- "Manage requirement list" is under "More". Rules, endorsement letters, History and the student's page are unchanged.
+
+## 2026-12-29: Simpler coordinator (program head) dashboard and menu
+
+- The dashboard shows four numbers (students, awaiting placement, active interns, completed) and the tasks that need attention: the first four, then "Show all". It fits one screen on a computer.
+- Charts left the dashboard. Weekly hours, distance and skills were already in Analytics; "How well students match" was added there. Analytics covers all semesters, not only the chosen batch.
+- When every student of the batch has finished and no task is left, the dashboard says so, with the hours, the evaluations and links to the Final Placement List, Analytics and Student Profiles.
+- The menu has a closed "Settings and tools" group: Monitoring Settings, AI Matching Model and the eight administration pages that were links at the bottom of the dashboard.
+- No page, address or permission changed. Other roles keep their dashboards and menus.
+
+## 2026-12-29: Hours add up across semesters
+
+- A practicum over two semesters (BSCRIM: 270 + 270 = 540) counts the hours of the student's earlier semesters of the same program. The first semester shows 270 of 540, the second 540 of 540. When the earlier semesters already reached the required hours, a new enrollment starts from zero. Test records never add to real ones.
+- Used everywhere hours are compared with the required hours: Internship Progress, the finishing checklist, ending and extending an internship, new placements, the hours plan, rotation, student portal and reports.
+- The student history window shows the total, for example "540 of 540 hours in total, with 270 from the earlier semester".
+- New: `EarlierHours.php` and `EarlierHoursTest.php`.
+
+## 2026-12-29: Internship Progress and Pending Approvals with fewer steps
+
+- **Internship Progress** lists each student once and shows the **next step** and who does it (You, Supervisor, Student, Dean). Earlier placements and stations are under "See all placements", each with its own records.
+- **Start ready students** and **Complete ready students** act on everyone who is ready, after the coordinator ticks the names. Each student is checked again when saved; anyone who cannot proceed is skipped with the reason. Completing certifies the hours and ends the internship together, or changes nothing.
+- **Remind supervisors** sends one notification a day to each supervisor with attendance to approve or evaluations to submit. Nothing is sent unless the button is pressed.
+- Programs with station rotation open the timetable and the Monday formation with the **Rotation and formation** button, so the students come first.
+- The records window shows a finishing checklist: hours, attendance, documents, supervisor's evaluation, student's evaluation.
+- **Pending Approvals:** "Approve selected" takes every ready student with a company, including companies marked Suitable, with one start date for all. After approving, the next step points to the Final Placement List. An empty batch says "No students in this batch yet" with a link to add them.
+- New: `InternshipSteps.php`, `InternshipProgressController.php`, `InternshipProgress.tsx`, `BulkActions.tsx`, `GET /internship-progress`, `POST /internship-progress/remind-supervisors`, `POST /placements/{id}/finish`. `CoordinatorMonitoring.tsx` is now `CoordinatorEvaluations.tsx` (evaluations only). No database change.
+
+## 2026-12-29: Final Placement List made by the system
+
+- The list fills itself from the approved placements. The coordinator checks it and presses **Send to Dean**; the PDF is made automatically. A signed copy can still be attached.
+- **Not ready** names students with no company, companies with no agreement for the internship dates, and companies with more students than slots. It is a reminder and does not block sending. The Dean sees the same notes.
+- After approval, only students on the approved list, at the same company, can start. Added, moved or removed students are sent as **changes** for the Dean to approve. New dates or a new supervisor at the same company need no new approval.
+- A batch whose internships have all ended says "For records: internship already finished".
+- The student table is on the first screen. A rotation student is one row, with the stations in a box.
+- Lists sent earlier as a file only are unchanged, and once approved they still count for the whole batch.
+- New: `FinalPlacementList.php` (service), `PlacementListTables.tsx`, `GET /placement-lists/{id}/students`, and four empty-by-default columns on `placement_list_submissions`.
+
+## 2026-12-29: Simpler AI Matching Model page
+
+- The maroon scorecard (big number, dots, legend, warning box) is now one sentence with the guessing comparison, above the tabs in the same card.
+- Precision, recall and F1 are only in the Accuracy tab, beside similarity alone. The four coloured boxes there are a plain list.
+
+## 2026-12-29: One colour, maroon
+
+- Green, amber, gold and blue are replaced by shades of maroon on every page, in light and dark mode, including the management panel.
+- Badges: deep maroon on light maroon for good or finished, rose for waiting, white on solid maroon for problems. Charts: the deeper, the more complete. Labels are unchanged.
+- Accessibility Map: maroon that gets lighter with distance. Rotation timetable: one shade of maroon per platoon.
+- Dark mode: buttons stay maroon with white text, and the shade behind pop-up boxes is dark (it was white).
+- Kept: the university seal, and the paper forms and signatures (white paper, blue ink).
+
+## 2026-12-29: Recommendations page
+
+- One screen: companies on the left, the students who fit the chosen company on the right, with their score, skills and quick answers. On a phone, tapping a company opens its students.
+- Suggested students first, or All. The full review (with Unsure and earlier reviews) opens from the student's name.
+- Removed from the page: the review-progress card, the green notice bar and the long explanations. The score help tip stays.
+- The judging box shows 10 students per page instead of 5, so there are half as many Next clicks. Answers are still sent five at a time.
+- `GET /recommendation-reviews` also accepts `overview=1`, `opportunity_id` and `program_term_id`. Ranking and saved data are unchanged.
+- New: `RecommendationsPage.tsx`, `RecommendationDialogs.tsx`. Removed: `RankingSummary.tsx`.
+
+## 2026-12-29: Faster loading
+
+- Port 8080 now serves the built app instead of the development server: about 80 files per page instead of 230. After a frontend change, run `docker compose restart frontend`; `FRONTEND_MODE=dev` brings live reload back. (`docker-compose.yml`, `frontend/serve-local.mjs`)
+- Judging box: a long batch is saved three pages at a time instead of one. The server still takes at most 5 answers per request. (`JudgeStudents` in `CoordinatorRecords.tsx`)
+
+## 2026-12-29: AI Matching Model page
+
+- **Main result:** one dot per student, showing how many the AI finds in its first 3 suggestions and how many guessing would find, with precision, recall and F1-score. It says so when the AI is no better than guessing.
+- **Details in tabs** (one after another on a phone): how it picks (the curve), accuracy (right, wrong, missed and left out, beside similarity alone), suggestions (what the AI looks at, companies most often in the first 3), stations (BSCRIM) and training (what it learns from, past trainings).
+- The example curve shown before a first training was removed. Without a model, the page says why and how far the first training is.
+- `GET /api/v1/matching-model` also returns `looks_at`, `history`, `suggestions` and the counts behind the scores. It only reads stored results; no model was trained again. Coordinators still get their own program only. (`RecommendationLearning.php`, `AiMatchingModel.tsx`, `MatchingCurve.tsx`)
+
+## 2026-12-29: One screen per page, and the new Accessibility Map
+
+- **Computer and tablet:** no page scrolls. What does not fit is on the next page: "Showing 1–6 of 42 students", Previous, "Page 1 of 7", Next. Every list uses this same pager, and shows as many rows as the window has room for. Page Up and Page Down also turn the page. (`ScreenPages.tsx`, `useFitRows.ts`, `PagerRow` in `ui.tsx`)
+- **Phone (under 768 px):** pages scroll down, with no Previous or Next. Lists load more by themselves near the end, wide tables become one card per row, filter tabs swipe sideways, and an arrow goes back to the top. (`listApi` in `lib/api.ts`, `useTableCards.ts`)
+- **Accessibility Map:** one map with one panel. Companies open in place in the list with their students. Companies close together are grouped, the 5 km and 10 km rings are drawn around a saved home, and on a phone the panel is a sheet that is pulled up over the map. The same data and rights as before. (`AccessibilityMap.tsx`, `MapCanvas.tsx`)
+- Student names in the map's labels are now plain text (they were inserted as HTML before).
+- The administration pages (`/manage`) use the same pager.
+
 ## Foundation (design system)
 
 | File | Change |
@@ -804,3 +999,97 @@ Recommendation ranking is unchanged (similarity score, then distance; raw score 
 - Migration `2026_12_14_100000_create_rotation_tables` (additive): `rotation_stations`, `rotation_platoons`, `rotation_assignments`, `students.sex`, `student_enrollments.rotation_platoon_id`.
 - Real BSCRIM Batch 3 (approved): Hours and duty saved: Mon-Sat, 6 hours, 6:00 AM - 12:00 PM, Aug 10 - Dec 19, 2026, UM Training Aug 10 - Oct 24 (counts toward 540), class SINAGDANGAL (CL 26-01). Monday formation is not part of duty hours.
 - Test supervisor accounts (test data, `.test` e-mails that cannot receive mail): Brenda P. Anoñuevo (UM Tagum College), Ramon D. Villanueva (Tagum City Jail - Male Dormitory), Liza M. Robles (Tagum City Jail - Female Dormitory). The two dormitory names are made up for testing.
+
+## Semesters stay current until the next one begins; automatic openings (2026-12-27)
+
+| File | Change |
+|---|---|
+| `backend/app/Console/Commands/AdvanceTerms.php` | Replaces `internmatch:close-ended-terms`. A semester closes only when the next semester of its environment (real or test) has begun. The latest begun semester is reopened if an earlier run closed it, unless closed by hand (audit `academic_term.availability_updated`). Each change is written to the audit trail. |
+| `backend/routes/console.php` | Daily `internmatch:advance-terms` at 00:10; hourly `internmatch:sync-openings`. |
+| `backend/app/Services/AutoOpenings.php` | `carryForward()`: a semester that has begun and has no company slots receives the slots of the most recent earlier semester of the same environment (active companies only). Semesters with any slots are never changed. Audit `company_slots.carried_forward`. |
+| `backend/app/Console/Commands/SyncAutoOpenings.php` | Carries slots forward, then syncs automatic openings. |
+| `backend/tests/Feature/AdvanceTermsTest.php`, `AutoOpeningsTest.php`, `TermHistoryAndDeploymentRulesTest.php` | Cover the new rule and carry-forward. The end-date test was removed because it encoded the old rule. |
+
+Applied to live data on 2026-12-27: the real semester "First Semester" (ended 2026-12-18) and the test semester "First Semester" were reopened as current. Eleven of the 15 automatic openings in the real semester were brought up to date with their companies' current details; the sync had skipped them while the semester was closed. Records were not deleted.
+
+## Practicum Coordinator has administrator access (2026-12-27)
+
+The Practicum Coordinator now holds the administrator's permissions for system work. The coordinator sidebar is unchanged. The admin screens are reached from one "Administration" card at the bottom of the coordinator dashboard (`frontend/src/components/im/CoordinatorDashboard.tsx`), and the coordinator routes (`frontend/src/pages/coordinator.tsx`) render the existing admin pages. The Roles & permissions table (`frontend/src/pages/admin.tsx`) now lists the coordinator for accounts, academic records and system management, matching `backend/app/Enums/Role.php`.
+
+| Area | Change |
+|---|---|
+| `backend/app/Enums/Role.php` | Coordinator adds `ManageSystem`, `ManageAccounts`, `ManageAcademicRecords`. |
+| `backend/app/Http/Controllers/BackupStatusController.php`, `BackupRestoreController.php`, `ChatController.php` | Backup and chat-availability checks use `ManageSystem` instead of the Admin role. |
+| `backend/app/Http/Controllers/AccountController.php`, `AccountAccessController.php`, `backend/app/Policies/UserPolicy.php` | Only an administrator can create, promote to, or edit an administrator account. |
+
+Unchanged on purpose: coordinators still see only their assigned program's students for student imports and account activation, and the audit trail stays limited to their programs. Program-level records (requirements, monitoring rules, program features, rotation schedules, enrollments, program edits) stay limited to the coordinator's assigned programs; the administrator bypass in those checks is now administrator-only. Global admin screens (overview, system settings, academic terms, accounts, backup, chat availability) are open to coordinators.
+
+Tests: `backend/tests/Feature/CoordinatorAdministrationTest.php` (new); `BackupStatusTest`, `BackupRestoreTest`, `RecordArchiveTest` and `AdminReferenceWorkspaceTest` updated for the coordinator's new permissions. Full backend suite: 574 passed, 1 skipped.
+
+## Role testing against the manual and practice model retraining (2026-12-27)
+
+Batch 4 data was used in a separate copy of the system, as Practicum Coordinator, Student, Dean and Supervisor.
+
+| Area | Change |
+|---|---|
+| Coordinator settings | The recommendation learning page no longer crashes. |
+| Excel import | More column names recognised, large workbooks accepted, values that sheets agree on are filled in, activation e-mails sent in the background. |
+| Judgments | A judgment follows the student and opportunity, so it is not lost when the recommendations are updated; the newest one is shown and used. |
+| Skills | Compared by name, so a skill recorded twice is not shown as missing. |
+| Evaluations | Several supervisors submitting at once no longer causes an error. |
+| Reports | Long PDF reports work (up to 3,500 rows; CSV or Excel above that). |
+| Recommendations | When the AI service is off, the message says so and the saved list stays. |
+| Learning model | New input: skill overlap. Labels refused for agreement or slots are left out. Practice model retrained; real students still use similarity, then distance. Details: `ai-service/ml/README.md`. |
+| Phone layout | Sideways overflow fixed. |
+| Preview banner | The "Development preview" line was removed from every page. |
+| Skills | A skill recorded without a level counts as a skill the student has (imported students showed "Has 0 of 5 skills"). |
+| Recommendations | Real data shows how real students are ranked (skills, then distance) and no longer shows "Test mode". A list made after a student was placed says so. When every internship has ended, the student is told that. |
+| Names | Letters typed as web codes in a workbook (`&#241;`) are read as letters (ñ). |
+| Supervisors | Two coordinators adding a supervisor at the same moment no longer causes an error. |
+| Recommendations | Grouped by company: the skills it needs, its slots and agreement, then the batch of students who fit it best. Suitable, Not suitable and Unsure are buttons beside each student. Works for current and past semesters. |
+| Pending Approvals | A placed student shows the company and the real status (Pending, Approved, Active or Completed). The note no longer says to start an internship that already ended. |
+| Lists over several pages | Records saved in the same second keep one order, so none is repeated or left out between pages (Dean Approvals, monitoring, accounts, companies, imports, notifications). |
+| Test data | Batch 4 sample files (BSA 50, BSIT 60, BSCRIM 196 students; AY 2024-2025, 2nd Semester) are in Test data only. Turn on the Test data switch and choose History. |
+| AI Matching Model | New page under Insights (coordinators): active or not, judgments, precision, recall, F1-score and the curve of the model. Real data and Test data never mix. Data: `GET /api/v1/matching-model`. |
+| Weekly Accomplishment Report | Met without a file when every week worked has an approved weekly report (`WeeklyReports`). A file that was sent is still judged on its own. |
+| Pending Approvals | No longer hidden behind "Loading" while the student proposals part is still loading. |
+| Recommendations, Pending Approvals | After a judgment, the message says when a student already has a company and nothing needs approval. When every student is placed, Pending Approvals says so. |
+| Dean Approvals | Student names on an endorsement letter show once. A note typed by the coordinator still shows. |
+| Final Placement List | Says in one line where the list is and what to do next, and shows the list on the page. The table of versions appears only when more than one was sent. |
+| Recommendations | Check suggested answers: the system suggests Suitable or Not suitable for every student of a company; the coordinator changes any and confirms. Confirmed answers show ticked with the name and date. Nothing is saved before confirming. `POST /api/v1/recommendation-reviews/confirm`. |
+| Approvals (Dean), Dean Approvals (coordinator) | Final placement lists still waiting are listed at the top, with a link to the page where they are approved or returned. |
+| Agreements (MOA) and other pages that show the end date | In-campus training shows "No expiration", and "Not needed" for the document. |
+| AI Matching Model | In real data the model learns from the final placement lists of BSA and BSIT (`MATCHING_LABEL_SOURCE=final_list`; set `judgments` to learn from coordinators' answers). The page says so and shows results by program. Real and test models are installed side by side. Judgments can be set aside: kept, but not counted. |
+
+## 2026-12-28: Requirements of completed students
+
+- Requirements tracking marks students whose internship is completed.
+- A completed student in a semester without a requirement list is counted under Complete, not under "Student still has to submit".
+
+## 2026-12-28: Learning from coordinator judgments
+
+- `MATCHING_LABEL_SOURCE` is now `auto` by default: the real model learns from coordinator judgments once training can use 30 suitable and 30 not suitable ones, and from the final placement lists until then. `ml:retrain --if-new-judgments` runs daily at 01:30.
+- Recommendations: **Judge students one by one** replaces "Check suggested answers". The suggestion is shown only after the answer is saved, and the server accepts one answer at a time.
+- AI Matching Model shows how many judgments count so far.
+
+## 2026-12-28: Fixes from the Alpha retest
+
+- Skills: real students and coordinators are offered real skills only; test skills show only in Test data, and each name is listed once.
+- Phone: the similarity score tip and the semester line wrap, so no page is wider than the screen. On Recommendations the score is under the company name.
+
+## 2026-12-29: AI Matching Model page
+
+- One screen without scrolling on a computer, in plain words. A coordinator sees only their own program.
+- New main result: how often the student's real company is in the AI's first 3 suggestions, beside plain guessing. It is measured with each student left out of training and saved with the model (`top3`, `top3_guess`, `top3_students`).
+- Precision, recall and F1 are unchanged. The curve is the installed model's, drawn for the average match of the program; the AI service sends `inputs` for this, so nothing is trained again.
+- BSCRIM: the page says it is placed by station rotation and shows the numbers that explain it.
+
+## 2026-12-29: Judging by batch, and the BSCRIM model page
+
+- Recommendations: **Judge this batch** replaces "Judge students one by one". Five students at a time, no scrolling, one switch each, already set to the system's suggestion, then **Next** and, at the end, **Save**. Closing early asks whether to save the students already checked. The server accepts at most five at once, and each answer records whether the suggestion was kept or changed. AI Matching Model says how many were only kept, because the score then partly repeats the suggestion. Without needed skills, the suggestion uses the student's 3 best matches.
+- AI Matching Model, BSCRIM: shows how many students are assigned to each station, on one screen.
+
+- BSCRIM has its own AI model, apart from the BSA and BSIT one. It learns only from the BSCRIM coordinator's judgments, needs 30 suitable and 30 not suitable, is used only if it ranks better than skills match alone, and trains by itself at night (`ml:retrain --if-new-judgments`; by hand: `ml:retrain --rotation`). The weekly rotation still places the students.
+- AI Matching Model, BSCRIM: shows how many judgments it has so far, then the same graph and scores as other programs.
+- Recommendations: a list saved before the company's skills were recorded now compares with the skills recorded today. For BSCRIM the suggestion goes by skills only, because the rotation sends students to almost every station.
+- Recommendations: the "Ranked by" card is gone once the coordinator's programs have 30 suitable and 30 not suitable answers.

@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { api, mutate } from "@/lib/api";
-import { Button, Card, CardTitle, FormField, Pill } from "./ui";
+import { RecordCard } from "./RecordWindow";
+import { Select } from "./Select";
+import { Button, FormField, Pill } from "./ui";
 import { inputClass } from "./formUtils";
 import { useSessionUser } from "./SessionGuard";
 
@@ -72,23 +74,25 @@ export function VisitLog({ placementId }: { placementId: number }) {
   const meetings = items?.filter((item) => item.kind === "meeting").length ?? 0;
 
   return (
-    <Card className="p-6">
-      <CardTitle>Meetings and company visits</CardTitle>
-      <p className="mt-1 text-sm text-muted-foreground">
-        {meetings} {meetings === 1 ? "meeting" : "meetings"} · {visits}{" "}
-        {visits === 1 ? "company visit" : "company visits"}
-      </p>
+    <RecordCard>
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4">
+        <h3 className="text-base font-semibold">Meetings and company visits</h3>
+        <p className="text-[0.9375rem] text-muted-foreground">
+          {meetings} {meetings === 1 ? "meeting" : "meetings"}, {visits}{" "}
+          {visits === 1 ? "company visit" : "company visits"}
+        </p>
+      </div>
       {canRecord && (
-        <div className="mt-4 grid gap-3 sm:grid-cols-4">
+        <div className="grid items-end gap-3 sm:grid-cols-3 md:grid-cols-[10rem_9.5rem_8.5rem_minmax(0,1fr)_auto]">
           <FormField label="What">
-            <select
+            <Select
               className={inputClass}
               value={form.kind}
               onChange={(event) => setForm({ ...form, kind: event.target.value })}
             >
               <option value="meeting">Weekly meeting</option>
               <option value="visit">Company visit</option>
-            </select>
+            </Select>
           </FormField>
           <FormField label="Date">
             <input
@@ -100,34 +104,33 @@ export function VisitLog({ placementId }: { placementId: number }) {
             />
           </FormField>
           <FormField label="How">
-            <select
+            <Select
               className={inputClass}
               value={form.mode}
               onChange={(event) => setForm({ ...form, mode: event.target.value })}
             >
               <option value="in_person">In person</option>
               <option value="online">Online</option>
-            </select>
+            </Select>
           </FormField>
-          <FormField label="Notes">
+          <FormField label="Notes (optional)" className="sm:col-span-2 md:col-span-1">
             <input
               className={inputClass}
               maxLength={5000}
+              placeholder="What did you talk about?"
               value={form.notes}
               onChange={(event) => setForm({ ...form, notes: event.target.value })}
             />
           </FormField>
-          <div className="sm:col-span-4">
-            <Button variant="outline" disabled={busy || !form.held_on} onClick={save}>
-              {busy ? "Saving…" : "Record"}
-            </Button>
-          </div>
+          <Button disabled={busy || !form.held_on} onClick={save}>
+            {busy ? "Saving…" : "Record"}
+          </Button>
         </div>
       )}
       {items === null ? (
-        <p className="mt-4 text-sm text-muted-foreground">Loading…</p>
+        <p className="mt-3 text-[0.9375rem] text-muted-foreground">Loading…</p>
       ) : items.length === 0 ? (
-        <p className="mt-4 text-sm text-muted-foreground">Nothing recorded yet.</p>
+        <p className="mt-3 text-[0.9375rem] text-muted-foreground">Nothing recorded yet.</p>
       ) : (
         <ul className="mt-4 divide-y rounded-lg border">
           {items.map((item) => (
@@ -163,6 +166,6 @@ export function VisitLog({ placementId }: { placementId: number }) {
           ))}
         </ul>
       )}
-    </Card>
+    </RecordCard>
   );
 }

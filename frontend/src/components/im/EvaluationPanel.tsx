@@ -1,5 +1,5 @@
 import { Select } from "./Select";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Download, FileText, Plus, RotateCcw, SquarePen } from "lucide-react";
 import { toast } from "sonner";
 import { api, mutate } from "@/lib/api";
@@ -20,6 +20,7 @@ import { ConfirmButton, ReasonButton } from "./actions";
 import { inputClass, toFormError, type FormError } from "./formUtils";
 import { OfficialEvaluationForm } from "./OfficialEvaluationForm";
 import { SignButton } from "./MySignature";
+import { RecordCard } from "./RecordWindow";
 import {
   detailsFrom,
   type FormContext,
@@ -67,7 +68,8 @@ type Draft = {
 /** The two official UM forms (Academic Affairs Office). */
 const STUDENT_FORM = "F-13050-010";
 const HTE_FORM = "F-13050-026";
-const HTE_PERIOD = "HTE evaluation";
+/** The student's rating of the company. */
+export const HTE_PERIOD = "HTE evaluation";
 const official = (rubric: Rubric) => rubric.code === STUDENT_FORM || rubric.code === HTE_FORM;
 
 /** Rating scales printed on the forms, 5 down to 1. */
@@ -203,7 +205,7 @@ function RatingSummary({ item }: { item: Evaluation }) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-4 rounded-xl border bg-gradient-to-br from-brand/5 to-transparent p-4">
-        <div className="grid size-16 place-items-center rounded-full bg-brand text-xl font-bold text-white">
+        <div className="grid size-16 place-items-center rounded-full bg-brand-solid text-xl font-bold text-brand-solid-foreground">
           {overall === null ? "—" : overall.toFixed(1)}
         </div>
         <div className="min-w-0">
@@ -334,58 +336,118 @@ export function EvaluationPanel({
       setEditor(fromEvaluation(item, data!.context));
     });
 
+  const staff = user.role === "coordinator" || user.role === "admin";
+  const show = (item: Evaluation) => {
+    setView("Summary");
+    setViewing(item);
+  };
+  const Frame = staff ? "div" : Card;
   return (
-    <Card>
-      <CardTitle>Evaluations</CardTitle>
+    <Frame>
+      {!staff && <CardTitle>Evaluations</CardTitle>}
       {message && (
         <p role="status" className="mb-3">
           {message}
         </p>
       )}
 
-      <section className="mb-6">
-        <h3 className="text-sm font-semibold">HTE to Intern: the supervisor rates the intern</h3>
-        <p className="mb-3 text-xs text-muted-foreground">
-          {data?.rubric
-            ? `${data.rubric.name}. Needed before the internship can be marked Completed.`
-            : "Filled in by the company supervisor."}
-        </p>
-        {data && !data.rubric && (
-          <p className="text-sm">No evaluation form is set up for this program yet.</p>
-        )}
-        {canEvaluate && data?.rubric && (
-          <div className="mb-3">
-            <Button onClick={() => setEditor(blank("student", data.rubric!, data.context))}>
-              <Plus size={16} aria-hidden="true" />
-              Fill in the evaluation
-            </Button>
-          </div>
-        )}
-        {data && bySupervisor.length === 0 && (
-          <p className="text-sm text-muted-foreground">No evaluation yet.</p>
-        )}
-        <div className="divide-y">
-          {bySupervisor.map((item) => (
-            <EvaluationRow
+      {staff && data && (
+        <div className="grid items-stretch gap-4 md:grid-cols-2">
+          {bySupervisor
+            .filter((item) => !item.period.startsWith(HTE_PERIOD))
+            .map((item, _, list) => (
+              <EvaluationCard
+                key={item.id}
+                title={`Supervisor’s rating of the student${list.length > 1 ? `: ${item.period}` : ""}`}
+                item={item}
+                about={null}
+                placementId={placementId}
+                onView={() => show(item)}
+              />
+            ))}
+          {!bySupervisor.some((item) => !item.period.startsWith(HTE_PERIOD)) && (
+            <MissingCard title="Supervisor’s rating of the student">
+              {data.rubric
+                ? "Not filled in yet. The supervisor does this before the internship can be completed."
+                : "No evaluation form is set up for this program yet."}
+            </MissingCard>
+          )}
+          {byStudent.map((item) => (
+            <EvaluationCard
               key={item.id}
+              title="Student’s rating of the company"
               item={item}
+              about={data.context.hte_name}
               placementId={placementId}
-              context={data!.context}
-              editable={canEvaluate && item.status === "draft"}
-              reopenable={mayReopen(item)}
-              onView={() => {
-                setView("Summary");
-                setViewing(item);
-              }}
-              onEdit={() => setEditor(fromEvaluation(item, data!.context))}
-              onReopen={() => editAgain(item)}
-              onDone={refresh}
+              onView={() => show(item)}
             />
           ))}
+          {!byStudent.length && data.hte_rubric && (
+            <MissingCard title="Student’s rating of the company">
+              Not filled in yet. The student does this before the internship can be completed.
+            </MissingCard>
+          )}
+          {bySupervisor
+            .filter((item) => item.period.startsWith(HTE_PERIOD))
+            .map((item) => (
+              <EvaluationCard
+                key={item.id}
+                title="Coordinator’s rating of the company"
+                item={item}
+                about={data.context.hte_name}
+                placementId={placementId}
+                onView={() => show(item)}
+              />
+            ))}
         </div>
-      </section>
+      )}
+      {staff && !data && !message && <p role="status">Loading evaluations…</p>}
 
-      {data?.hte_rubric && user.role !== "supervisor" && (
+      {!staff && (
+        <section className="mb-6">
+          <h3 className="text-sm font-semibold">HTE to Intern: the supervisor rates the intern</h3>
+          <p className="mb-3 text-xs text-muted-foreground">
+            {data?.rubric
+              ? `${data.rubric.name}. Needed before the internship can be marked Completed.`
+              : "Filled in by the company supervisor."}
+          </p>
+          {data && !data.rubric && (
+            <p className="text-sm">No evaluation form is set up for this program yet.</p>
+          )}
+          {canEvaluate && data?.rubric && (
+            <div className="mb-3">
+              <Button onClick={() => setEditor(blank("student", data.rubric!, data.context))}>
+                <Plus size={16} aria-hidden="true" />
+                Fill in the evaluation
+              </Button>
+            </div>
+          )}
+          {data && bySupervisor.length === 0 && (
+            <p className="text-sm text-muted-foreground">No evaluation yet.</p>
+          )}
+          <div className="divide-y">
+            {bySupervisor.map((item) => (
+              <EvaluationRow
+                key={item.id}
+                item={item}
+                placementId={placementId}
+                context={data!.context}
+                editable={canEvaluate && item.status === "draft"}
+                reopenable={mayReopen(item)}
+                onView={() => {
+                  setView("Summary");
+                  setViewing(item);
+                }}
+                onEdit={() => setEditor(fromEvaluation(item, data!.context))}
+                onReopen={() => editAgain(item)}
+                onDone={refresh}
+              />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {data?.hte_rubric && user.role === "student" && (
         <section className="border-t border-border pt-5">
           <h3 className="text-sm font-semibold">Intern to HTE: the intern rates the company</h3>
           <p className="mb-3 text-xs text-muted-foreground">
@@ -401,11 +463,7 @@ export function EvaluationPanel({
             </div>
           )}
           {byStudent.length === 0 && (
-            <p className="text-sm text-muted-foreground">
-              {user.role === "student"
-                ? "You have not evaluated the company yet."
-                : "Not submitted yet."}
-            </p>
+            <p className="text-sm text-muted-foreground">You have not evaluated the company yet.</p>
           )}
           <div className="divide-y">
             {byStudent.map((item) => (
@@ -519,7 +577,7 @@ export function EvaluationPanel({
                   </SignButton>
                 )}
               <a
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand px-3 text-sm font-medium text-white"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand-solid px-3 text-sm font-medium text-brand-solid-foreground"
                 href={pdfUrl(placementId, viewing.id)}
               >
                 <Download size={16} aria-hidden="true" />
@@ -597,7 +655,115 @@ export function EvaluationPanel({
           }}
         />
       )}
-    </Card>
+    </Frame>
+  );
+}
+
+function MissingCard({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <RecordCard>
+      <h3 className="text-base font-semibold">{title}</h3>
+      <p className="mt-1 text-[0.9375rem] text-muted-foreground">{children}</p>
+    </RecordCard>
+  );
+}
+
+/** Coordinator: one evaluation with its rating, the form and its PDF. */
+function EvaluationCard({
+  title,
+  item,
+  about,
+  placementId,
+  onView,
+}: {
+  title: string;
+  item: Evaluation;
+  /** The company that is rated; the rating is then on the form, not on the card. */
+  about: string | null;
+  placementId: number;
+  onView: () => void;
+}) {
+  const { evaluation_rubric: rubric, form_details: details } = item;
+  const rating = item.weighted_percentage === null ? null : (item.weighted_percentage / 100) * 5;
+  const scores = new Map(item.scores.map((score) => [score.evaluation_criterion_id, score]));
+  const returned = item.status === "draft" && details?.returned_reason;
+  return (
+    <RecordCard className="flex flex-col">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="text-base font-semibold">{title}</h3>
+          <p className="text-[0.9375rem] text-muted-foreground">
+            By {item.evaluator.name} · {official(rubric) ? `Form ${rubric.code}` : rubric.name}
+          </p>
+        </div>
+        <Pill tone={item.status === "submitted" ? "success" : returned ? "warn" : "muted"}>
+          {item.status === "submitted" ? "Submitted" : returned ? "Returned" : "Draft"}
+        </Pill>
+      </div>
+      {returned && (
+        <p className="mt-3 rounded-lg bg-warn-soft px-3 py-2 text-[0.9375rem] text-warn">
+          {details.returned_by ?? "The coordinator"} asked for a correction: {returned}
+        </p>
+      )}
+      <div className="flex min-h-14 flex-1 items-center gap-4 py-2 text-[0.9375rem]">
+        {rating === null ? (
+          <p>Not every item is rated yet</p>
+        ) : about ? (
+          <p>About {about}</p>
+        ) : (
+          <>
+            <p className="shrink-0 text-muted-foreground">
+              <strong className="text-3xl font-bold text-foreground tabular-nums">
+                {rating.toFixed(2)}
+              </strong>{" "}
+              out of 5
+            </p>
+            <span
+              aria-hidden="true"
+              className="h-2 flex-1 overflow-hidden rounded-full bg-foreground/10"
+            >
+              <span
+                className="block h-full rounded-full bg-brand"
+                style={{ width: `${(rating / 5) * 100}%` }}
+              />
+            </span>
+          </>
+        )}
+      </div>
+      {official(rubric) ? (
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={onView}>
+            <FileText size={16} aria-hidden="true" />
+            View form
+          </Button>
+          <a
+            className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-input bg-card px-5 text-sm font-semibold shadow-xs hover:bg-muted"
+            href={pdfUrl(placementId, item.id)}
+          >
+            <Download size={16} aria-hidden="true" />
+            Export PDF
+          </a>
+        </div>
+      ) : (
+        <>
+          <ul className="space-y-1 text-sm">
+            {rubric.criteria.map((criterion) => (
+              <li key={criterion.id}>
+                {criterion.name}:{" "}
+                {scores.has(criterion.id) ? Number(scores.get(criterion.id)!.score) : "Not scored"}{" "}
+                / {Number(criterion.max_score)}
+                {scores.get(criterion.id)?.comments && (
+                  <span className="block whitespace-pre-line text-muted-foreground">
+                    {scores.get(criterion.id)!.comments}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+          {item.comments && <p className="mt-2 text-[0.9375rem]">{item.comments}</p>}
+        </>
+      )}
+    </RecordCard>
   );
 }
 
@@ -639,7 +805,7 @@ function EvaluationRow({
         )}
       </div>
       {item.status === "draft" && item.form_details?.returned_reason && (
-        <p className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
+        <p className="rounded-lg border border-warn/40 bg-warn-soft p-2 text-foreground">
           {item.form_details.returned_by ?? "The coordinator"} asked for a correction:{" "}
           {item.form_details.returned_reason}
         </p>
@@ -851,7 +1017,7 @@ function EvaluationModal({
                               onClick={() => setScore(item.id, String(value))}
                               className={`h-9 min-w-9 rounded-lg border px-3 text-sm font-semibold transition-colors ${
                                 chosen
-                                  ? "border-brand bg-brand text-white"
+                                  ? "border-brand bg-brand-solid text-brand-solid-foreground"
                                   : "border-border bg-card hover:bg-muted"
                               }`}
                             >
@@ -991,7 +1157,7 @@ function OfficialEditor({
       }}
     >
       {returned && (
-        <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
+        <p className="rounded-lg border border-warn/40 bg-warn-soft p-3 text-sm text-foreground">
           {returned.by ?? "The coordinator"} asked for a correction: {returned.reason}
         </p>
       )}

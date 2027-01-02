@@ -3,6 +3,7 @@
 namespace App\Policies;
 
 use App\Enums\Permission;
+use App\Enums\Role;
 use App\Enums\SubmissionStatus;
 use App\Models\RequirementSubmission;
 use App\Models\User;
@@ -11,7 +12,7 @@ class RequirementSubmissionPolicy
 {
     public function view(User $user, RequirementSubmission $submission): bool
     {
-        return $user->hasPermission(Permission::ManageSystem)
+        return ($user->role === Role::Admin && $user->hasPermission(Permission::ManageSystem))
             || ($user->hasPermission(Permission::SubmitOwnRequirements)
             && $submission->studentEnrollment->student->user_id === $user->id)
             || ($user->hasPermission(Permission::ReviewRequirements)

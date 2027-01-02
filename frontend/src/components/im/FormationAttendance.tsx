@@ -62,18 +62,24 @@ export function FormationNote({ info, role }: { info: FormationInfo; role: strin
         </div>
         {info.next_on && <Pill tone="info">Next: {day(info.next_on)}</Pill>}
       </div>
-      {info.recent.length > 0 && (
-        <ul className="mt-4 flex flex-wrap gap-2">
-          {info.recent.map((r) => (
-            <li key={r.held_on} title={r.note ?? undefined}>
-              <Pill tone={tone(r.status)}>
-                {day(r.held_on)} · {label(r.status)}
-              </Pill>
-            </li>
-          ))}
-        </ul>
-      )}
+      <FormationMarks info={info} />
     </Card>
+  );
+}
+
+/** The latest formations: present, late, absent or excused. */
+export function FormationMarks({ info }: { info: FormationInfo }) {
+  if (!info.recent.length) return null;
+  return (
+    <ul className="mt-4 flex flex-wrap gap-2">
+      {info.recent.map((r) => (
+        <li key={r.held_on} title={r.note ?? undefined}>
+          <Pill tone={tone(r.status)}>
+            {day(r.held_on)} · {label(r.status)}
+          </Pill>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -255,7 +261,7 @@ export function FormationCard() {
                       role="radio"
                       aria-checked={d.status === key}
                       onClick={() => set({ status: key })}
-                      className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${d.status === key ? "bg-brand text-brand-foreground" : "hover:bg-muted"}`}
+                      className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${d.status === key ? "bg-brand-solid text-brand-solid-foreground" : "hover:bg-muted"}`}
                     >
                       {name}
                     </button>

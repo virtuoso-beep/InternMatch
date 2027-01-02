@@ -21,6 +21,9 @@ class ReportController extends Controller
 {
     public const SYNTHETIC_LABEL = 'Contains test data';
 
+    /** Longer reports are offered as Excel or CSV: a PDF of this many rows already has over 100 pages. */
+    public const MAX_PDF_ROWS = 3500;
+
     /** Columns and rows as shown and exported. Reports saved before 2026-11-22 used "synthetic" wording. */
     public static function columns(GeneratedReport $record): array
     {
@@ -174,6 +177,12 @@ class ReportController extends Controller
      */
     private function pdf(Request $request, GeneratedReport $record)
     {
+        $count = count($record->payload['rows']);
+        abort_if($count > self::MAX_PDF_ROWS, 422, 'This report has '.number_format($count).' rows, which is too long for a PDF. Download it as Excel or CSV instead.');
+        if ($count > 500) { // a batch's daily hours: more memory and time for this download only
+            ini_set('memory_limit', '640M');
+            set_time_limit(90);
+        }
         $html = view('reports.pdf', [
             'title' => 'InternMatch '.str_replace('_', ' ', (string) $record->kind).' report',
             'notice' => $record->contains_synthetic ? self::SYNTHETIC_LABEL.': this report includes test records.' : null,

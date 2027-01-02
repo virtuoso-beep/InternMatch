@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, quietApi } from "./api";
+import { listApi, quietApi } from "./api";
 
 /**
  * Loads a list page and remembers the answer for this browser tab, so going back to a tab, filter or page
@@ -40,7 +40,7 @@ export function useListQuery<T>(url: string | null, revision = 0) {
     if (remembered) setData(remembered);
     setLoading(true);
     setError("");
-    api<T>(url)
+    listApi<T>(url)
       .then((value) => {
         cache.set(url, value);
         if (ticket === latest.current) setData(value);

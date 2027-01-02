@@ -47,16 +47,16 @@ type Data = {
 };
 type Mode = "replace" | "append";
 
-/** One colour per platoon, in platoon order, the same everywhere on the page. */
+/** One shade of maroon per platoon, light next to dark, in platoon order, the same everywhere on the page. */
 const COLORS = [
-  "bg-sky-100 text-sky-900 dark:bg-sky-950 dark:text-sky-100",
-  "bg-violet-100 text-violet-900 dark:bg-violet-950 dark:text-violet-100",
-  "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-100",
-  "bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-100",
-  "bg-rose-100 text-rose-900 dark:bg-rose-950 dark:text-rose-100",
-  "bg-indigo-100 text-indigo-900 dark:bg-indigo-950 dark:text-indigo-100",
-  "bg-teal-100 text-teal-900 dark:bg-teal-950 dark:text-teal-100",
-  "bg-orange-100 text-orange-900 dark:bg-orange-950 dark:text-orange-100",
+  "bg-[oklch(0.35_0.11_18)] text-brand-solid-foreground",
+  "bg-[oklch(0.92_0.035_18)] text-[oklch(0.25_0.06_18)]",
+  "bg-[oklch(0.52_0.125_18)] text-brand-solid-foreground",
+  "bg-[oklch(0.84_0.06_18)] text-[oklch(0.25_0.06_18)]",
+  "bg-[oklch(0.24_0.045_18)] text-brand-solid-foreground",
+  "bg-[oklch(0.75_0.09_18)] text-[oklch(0.25_0.06_18)]",
+  "bg-[oklch(0.44_0.05_18)] text-brand-solid-foreground",
+  "bg-[oklch(0.97_0.01_18)] text-[oklch(0.25_0.06_18)]",
 ];
 const color = (index: number) => COLORS[index % COLORS.length];
 
@@ -637,7 +637,7 @@ function RotationWizard({
             className={cx(
               "rounded-full px-2.5 py-1 font-semibold",
               i === step
-                ? "bg-brand text-brand-foreground"
+                ? "bg-brand-solid text-brand-solid-foreground"
                 : i < step
                   ? "bg-brand-soft text-brand"
                   : "bg-muted text-muted-foreground",

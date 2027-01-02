@@ -9,6 +9,8 @@ const FinalPlacementList = lazy(() =>
 const DeanApprovals = lazy(() =>
   import("@/components/im/DeanApprovals").then((m) => ({ default: m.DeanApprovals })),
 );
+// Administration screens reuse the admin pages; reached from the coordinator dashboard, not the sidebar.
+const AdminSection = lazy(() => import("@/pages/admin").then((m) => ({ default: m.AdminSection })));
 const CoordinatorPlaceProposals = lazy(() =>
   import("@/components/im/PlaceProposals").then((m) => ({ default: m.CoordinatorPlaceProposals })),
 );
@@ -16,8 +18,8 @@ const CoordinatorStudents = lazy(() =>
   import("@/components/im/CoordinatorRecords").then((m) => ({ default: m.CoordinatorStudents })),
 );
 const CoordinatorRecommendations = lazy(() =>
-  import("@/components/im/CoordinatorRecords").then((m) => ({
-    default: m.CoordinatorRecommendations,
+  import("@/components/im/RecommendationsPage").then((m) => ({
+    default: m.RecommendationsPage,
   })),
 );
 const ChatWorkspace = lazy(() =>
@@ -32,15 +34,21 @@ const AllocationWorkspace = lazy(() =>
 const CoordinatorAnalytics = lazy(() =>
   import("@/components/im/CoordinatorAnalytics").then((m) => ({ default: m.CoordinatorAnalytics })),
 );
+const AiMatchingModel = lazy(() =>
+  import("@/components/im/AiMatchingModel").then((m) => ({ default: m.AiMatchingModel })),
+);
 const MoaWorkspace = lazy(() =>
   import("@/components/im/MoaWorkspace").then((m) => ({ default: m.MoaWorkspace })),
 );
 const CoordinatorDashboard = lazy(() =>
   import("@/components/im/CoordinatorDashboard").then((m) => ({ default: m.CoordinatorDashboard })),
 );
-const CoordinatorMonitoring = lazy(() =>
-  import("@/components/im/CoordinatorMonitoring").then((m) => ({
-    default: m.CoordinatorMonitoring,
+const InternshipProgress = lazy(() =>
+  import("@/components/im/InternshipProgress").then((m) => ({ default: m.InternshipProgress })),
+);
+const CoordinatorEvaluations = lazy(() =>
+  import("@/components/im/CoordinatorEvaluations").then((m) => ({
+    default: m.CoordinatorEvaluations,
   })),
 );
 const ProgramMonitoringSettings = lazy(() =>
@@ -59,6 +67,9 @@ const HostWorkspace = lazy(() =>
 );
 const AccessibilityMap = lazy(() =>
   import("@/components/im/AccessibilityMap").then((m) => ({ default: m.AccessibilityMap })),
+);
+const SettingsHome = lazy(() =>
+  import("@/components/im/SettingsHome").then((m) => ({ default: m.SettingsHome })),
 );
 const ProfileEditor = lazy(() =>
   import("@/components/im/ProfileEditor").then((m) => ({ default: m.ProfileEditor })),
@@ -103,7 +114,12 @@ function CoordinatorSectionBody({ section }: { section: string }) {
         <>
           <AllocationWorkspace
             key={importRevision}
-            studentProposals={<CoordinatorPlaceProposals />}
+            studentProposals={
+              // Its own boundary: while this part loads, the rest of the page stays visible.
+              <Suspense fallback={null}>
+                <CoordinatorPlaceProposals />
+              </Suspense>
+            }
           />
         </>
       );
@@ -116,28 +132,35 @@ function CoordinatorSectionBody({ section }: { section: string }) {
     case "hosts":
       return <HostWorkspace />;
     case "progress":
-      return <CoordinatorMonitoring key={`progress-${importRevision}`} mode="progress" />;
+      return <InternshipProgress key={`progress-${importRevision}`} />;
     case "requirements":
       return <RequirementWorkspace />;
     case "evaluations":
-      return <CoordinatorMonitoring key="evaluations" mode="evaluations" />;
+      return <CoordinatorEvaluations key="evaluations" />;
     case "monitoring-settings":
       return <ProgramMonitoringSettings />;
     case "analytics":
       return <CoordinatorAnalytics />;
+    case "ai-model":
+      return <AiMatchingModel />;
     case "map":
       return (
         <>
-          <PageHeader
-            title="Accessibility map"
-            subtitle="Placement distribution across host establishments in the Davao Region."
-          />
-          <AccessibilityMap
-            key={importRevision}
-            note="Use the map to balance placements against student travel burden."
-          />
+          <PageHeader title="Map" subtitle="Where your companies are." />
+          <AccessibilityMap key={importRevision} />
         </>
       );
+    case "all-settings":
+      return <SettingsHome />;
+    case "users":
+    case "roles":
+    case "student-import":
+    case "programs":
+    case "terms":
+    case "chat-settings":
+    case "backup":
+    case "settings":
+      return <AdminSection section={section} />;
     default:
       return <PageHeader title="Not found" subtitle="This coordinator page does not exist." />;
   }

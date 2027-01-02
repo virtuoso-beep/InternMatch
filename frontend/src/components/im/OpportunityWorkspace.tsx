@@ -1,10 +1,11 @@
+import { useSimpleLook } from "./look";
+import { useTermChoice } from "./useSemester";
 import { termName, termWithDates } from "@/lib/term";
 import { useIncludeSynthetic } from "./useIncludeSynthetic";
 import { PastTermSelect, TermSlot, TermTabs } from "./TermBar";
 import { Select } from "./Select";
 import { useEffect, useState } from "react";
-import { api, mutate } from "@/lib/api";
-import { ExcelImportButton } from "./ExcelImportButton";
+import { listApi, api, mutate } from "@/lib/api";
 import type { PlacementReference } from "@/lib/placement";
 import { ArrowRight, Copy as CopyIcon, Plus, Search } from "lucide-react";
 import { toast } from "sonner";
@@ -13,7 +14,6 @@ import { useSessionUser } from "./SessionGuard";
 import {
   Button,
   Card,
-  CardTitle,
   FormField,
   FormGrid,
   FormModal,
@@ -23,9 +23,17 @@ import {
   FilterTabs,
   ListToolbar,
   Pill,
+  Row,
+  ViewModal,
   statusTone,
+  Table,
 } from "./ui";
 import { inputClass, toFormError, type FormError } from "./formUtils";
+import { WORK_DAYS, scheduleText } from "@/lib/opportunitySchedule";
+
+/** Openings made from a company's slots (backend AutoOpenings). They can still be edited, archived or deleted. */
+const isAutomatic = (item: { source_id?: string | null }) =>
+  Boolean(item.source_id?.startsWith("AUTO-"));
 
 type Opportunity = {
   id: number;
@@ -38,11 +46,15 @@ type Opportunity = {
   min_year_level?: number | null;
   requires_cleared_requirements?: boolean;
   status: string;
+  source_id?: string | null;
   starts_on: string | null;
   ends_on: string | null;
+  work_days?: string[] | null;
+  daily_start?: string | null;
+  daily_end?: string | null;
   programs: { id: number; code: string; pivot: { capacity: number | null } }[];
-  competencies: { id: number }[];
-  host_establishment: { name: string };
+  competencies: { id: number; name: string }[];
+  host_establishment: { name: string; in_campus?: boolean };
   archived_at?: string | null;
 };
 type Form = {
@@ -58,6 +70,9 @@ type Form = {
   status: string;
   starts_on: string;
   ends_on: string;
+  work_days: string[];
+  daily_start: string;
+  daily_end: string;
   programs: { program_id: string; capacity: string }[];
   competency_ids: number[];
 };
@@ -73,6 +88,9 @@ const blank = (): Form => ({
   status: "draft",
   starts_on: "",
   ends_on: "",
+  work_days: [],
+  daily_start: "",
+  daily_end: "",
   programs: [{ program_id: "", capacity: "" }],
   competency_ids: [],
 });
@@ -81,12 +99,47 @@ export function OpportunityWorkspace() {
   const user = useSessionUser();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
+  const [viewing, setViewing] = useState<Opportunity | null>(null);
   const [items, setItems] = useState<Opportunity[]>([]);
   const [hosts, setHosts] = useState<{ id: number; name: string }[]>([]);
   const [reference, setReference] = useState<PlacementReference | null>(null);
   const [form, setForm] = useState<Form | null>(null);
+  // The programs picked in the form: only their competencies are offered.
+  const chosenPrograms = (form?.programs ?? [])
+    .map((row) => Number(row.program_id))
+    .filter(Boolean);
+  // A saved skill opens as the one offered now under the same name, so its box shows ticked.
+  const offeredSkill = (skill: { id: number; name: string }, item: Opportunity) =>
+    reference?.competencies.find(
+      (entry) =>
+        entry.name.trim().toLowerCase() === skill.name.trim().toLowerCase() &&
+        item.programs.some((program) => entry.program_ids.includes(program.id)),
+    )?.id ?? skill.id;
+  const formFrom = (item: Opportunity): Form => ({
+    id: item.id,
+    host_establishment_id: String(item.host_establishment_id),
+    academic_term_id: String(item.academic_term_id),
+    title: item.title,
+    description: item.description,
+    tasks: item.tasks ?? "",
+    qualifications: item.qualifications ?? "",
+    min_year_level: item.min_year_level ? String(item.min_year_level) : "",
+    requires_cleared_requirements: Boolean(item.requires_cleared_requirements),
+    status: item.status,
+    starts_on: item.starts_on?.slice(0, 10) ?? "",
+    ends_on: item.ends_on?.slice(0, 10) ?? "",
+    work_days: item.work_days ?? [],
+    daily_start: item.daily_start?.slice(0, 5) ?? "",
+    daily_end: item.daily_end?.slice(0, 5) ?? "",
+    programs: item.programs.map((program) => ({
+      program_id: String(program.id),
+      capacity: program.pivot.capacity?.toString() ?? "",
+    })),
+    competency_ids: [...new Set(item.competencies.map((skill) => offeredSkill(skill, item)))],
+  });
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const simple = useSimpleLook();
   const [formError, setFormError] = useState<FormError | null>(null);
   const [page, setPage] = useState(1);
   const [last, setLast] = useState(1);
@@ -96,8 +149,7 @@ export function OpportunityWorkspace() {
   // Typing waits a moment before searching, so each key press does not start a request.
   const [term, setTerm] = useState("");
   // Current term: this term's opportunities; earlier ones only under History.
-  const [period, setPeriod] = useState<"current" | "history">("current");
-  const [historyTerm, setHistoryTerm] = useState("");
+  const { period, setPeriod, historyTerm, setHistoryTerm } = useTermChoice();
   useEffect(() => {
     const timer = setTimeout(() => {
       setTerm(search.trim());
@@ -114,7 +166,7 @@ export function OpportunityWorkspace() {
     if (period === "history") params.set("period", "history");
     if (period === "history" && historyTerm) params.set("history_term_id", historyTerm);
     Promise.all([
-      api<{
+      listApi<{
         data: Opportunity[];
         last_page: number;
         total?: number;
@@ -139,11 +191,76 @@ export function OpportunityWorkspace() {
       active = false;
     };
   }, [page, revision, filter, term, period, historyTerm]);
+  const openingActions = (item: Opportunity) => {
+    const done = () => {
+      setViewing(null);
+      setRevision((value) => value + 1);
+    };
+    return (
+      <>
+        {user.role !== "supervisor" && (
+          <ConfirmButton
+            tone="danger"
+            variant="outline"
+            title={`Delete ${item.title}?`}
+            description="Only an opportunity that has never been recommended, received interest or been used by a placement can be deleted. This cannot be undone. Anything with history must be archived instead."
+            confirmLabel="Delete"
+            success="Opportunity deleted"
+            onConfirm={() => mutate(`/opportunities/${item.id}`, undefined, "DELETE")}
+            onDone={done}
+          >
+            Delete
+          </ConfirmButton>
+        )}
+        {user.role !== "supervisor" && !item.archived_at && (
+          <ConfirmButton
+            variant="outline"
+            tone="danger"
+            title={`Archive ${item.title}?`}
+            description={`The opportunity at ${item.host_establishment.name} is hidden from lists and no longer offered for recommendations or placements. Its history is kept, and you can restore it later. Opportunities with pending, approved or active placements cannot be archived.`}
+            confirmLabel="Archive"
+            success="Opportunity archived"
+            onConfirm={() => mutate(`/opportunities/${item.id}/archive`, {})}
+            onDone={done}
+          >
+            Archive
+          </ConfirmButton>
+        )}
+        {user.role !== "supervisor" && item.archived_at && (
+          <ConfirmButton
+            title={`Restore ${item.title}?`}
+            description="The opportunity returns to the lists. It is offered to students again only while it is published and eligible."
+            confirmLabel="Restore"
+            success="Opportunity restored"
+            onConfirm={() => mutate(`/opportunities/${item.id}/restore`, {})}
+            onDone={done}
+          >
+            Restore
+          </ConfirmButton>
+        )}
+        {!item.archived_at && (
+          <Button
+            onClick={() => {
+              setViewing(null);
+              setForm(formFrom(item));
+            }}
+          >
+            Edit opportunity
+          </Button>
+        )}
+      </>
+    );
+  };
+
   return (
     <>
       <PageHeader
-        title="Internship opportunities"
-        subtitle="Manage tasks, required competencies, and slots for each eligible program."
+        title={simple ? "Openings" : "Internship opportunities"}
+        subtitle={
+          simple
+            ? "Internships your companies offer. They appear here by themselves."
+            : "Openings appear here by themselves when a company has slots for the semester."
+        }
         aside={
           <TermSlot
             value={period}
@@ -163,18 +280,6 @@ export function OpportunityWorkspace() {
                 setPage(1);
               }}
             />
-            <ExcelImportButton module="opportunity" onImported={() => setRevision((v) => v + 1)} />
-            <Button
-              variant="outline"
-              onClick={() => {
-                setForm(blank());
-                setFormError(null);
-                setMessage("");
-              }}
-            >
-              <Plus size={16} aria-hidden="true" />
-              Add opportunity
-            </Button>
           </>
         }
       />
@@ -210,6 +315,8 @@ export function OpportunityWorkspace() {
                   academic_term_id: Number(form.academic_term_id),
                   starts_on: form.starts_on || null,
                   ends_on: form.ends_on || null,
+                  daily_start: form.daily_start || null,
+                  daily_end: form.daily_end || null,
                   qualifications: form.qualifications.trim() || null,
                   min_year_level: form.min_year_level ? Number(form.min_year_level) : null,
                   programs: form.programs.map((row) => ({
@@ -339,7 +446,10 @@ export function OpportunityWorkspace() {
                 All pre-deployment requirements must be approved first
               </label>
             </div>
-            <FormField label="Other qualifications (shown to students)">
+            <FormField
+              label="Other qualifications (shown to students)"
+              helper="Skills written here are also used in matching. Year level, sex and documents are not; separate each item with a semicolon."
+            >
               <textarea
                 name="qualifications"
                 maxLength={2000}
@@ -382,6 +492,51 @@ export function OpportunityWorkspace() {
                   <option value="published">Published</option>
                   <option value="closed">Closed</option>
                 </Select>
+              </FormField>
+            </div>
+            <fieldset>
+              <legend className="text-sm font-medium">Working days</legend>
+              <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2">
+                {WORK_DAYS.map(([key, label]) => (
+                  <label key={key} className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      name="work_days"
+                      checked={form.work_days.includes(key)}
+                      onChange={(event) =>
+                        setForm({
+                          ...form,
+                          work_days: event.target.checked
+                            ? [...form.work_days, key]
+                            : form.work_days.filter((day) => day !== key),
+                        })
+                      }
+                    />
+                    {label}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <FormField label="Daily start time">
+                <input
+                  type="time"
+                  name="daily_start"
+                  required={Boolean(form.daily_end)}
+                  className={inputClass}
+                  value={form.daily_start}
+                  onChange={(event) => setForm({ ...form, daily_start: event.target.value })}
+                />
+              </FormField>
+              <FormField label="Daily end time">
+                <input
+                  type="time"
+                  name="daily_end"
+                  required={Boolean(form.daily_start)}
+                  className={inputClass}
+                  value={form.daily_end}
+                  onChange={(event) => setForm({ ...form, daily_end: event.target.value })}
+                />
               </FormField>
             </div>
           </FormSection>
@@ -500,27 +655,38 @@ export function OpportunityWorkspace() {
             )}
           </FormSection>
           <FormSection title="Required competencies">
+            {chosenPrograms.length === 0 && (
+              <p className="text-sm text-muted-foreground">
+                Choose a program first. Only that program's competencies are shown.
+              </p>
+            )}
             <div
               data-field="competency_ids"
               className="grid max-h-56 gap-2 overflow-y-auto sm:grid-cols-2"
             >
-              {reference.competencies.map((item) => (
-                <label key={item.id} className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={form.competency_ids.includes(item.id)}
-                    onChange={(event) =>
-                      setForm({
-                        ...form,
-                        competency_ids: event.target.checked
-                          ? [...form.competency_ids, item.id]
-                          : form.competency_ids.filter((id) => id !== item.id),
-                      })
-                    }
-                  />
-                  {item.name}
-                </label>
-              ))}
+              {reference.competencies
+                .filter(
+                  (item) =>
+                    item.program_ids.some((id) => chosenPrograms.includes(id)) ||
+                    form.competency_ids.includes(item.id),
+                )
+                .map((item) => (
+                  <label key={item.id} className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={form.competency_ids.includes(item.id)}
+                      onChange={(event) =>
+                        setForm({
+                          ...form,
+                          competency_ids: event.target.checked
+                            ? [...form.competency_ids, item.id]
+                            : form.competency_ids.filter((id) => id !== item.id),
+                        })
+                      }
+                    />
+                    {item.name}
+                  </label>
+                ))}
             </div>
           </FormSection>
         </FormModal>
@@ -548,18 +714,15 @@ export function OpportunityWorkspace() {
         search={{
           value: search,
           onChange: (value) => setSearch(value),
-          placeholder: "Find an opportunity or company",
+          placeholder: simple ? "Search by position or company" : "Find an opportunity or company",
         }}
       />
-      <p className="mb-3 text-xs text-muted-foreground">
-        Slot figures are configured program capacities, not remaining vacancies.
-      </p>
       {reference && items.length === 0 && (
         <p className="rounded-xl border bg-card px-4 py-3 text-sm text-muted-foreground">
           {term || filter !== "all"
             ? "No opportunities match."
             : period === "current"
-              ? "No opportunities have been added for this term yet. Opportunities of earlier terms are under History; you can copy them below."
+              ? "No openings yet for this semester. They appear here by themselves when a company has slots for this semester (Companies)."
               : "No opportunities in this past term."}{" "}
           {(term || filter !== "all") && (
             <button
@@ -575,215 +738,192 @@ export function OpportunityWorkspace() {
           )}
         </p>
       )}
-      {period === "current" && (user.role === "coordinator" || user.role === "admin") && (
-        <CopyFromTerm onCopied={() => setRevision((value) => value + 1)} />
+      {items.length > 0 && (
+        <Card>
+          <Table
+            head={
+              simple
+                ? ["Position", "Slots", "Status", ""]
+                : ["Company", "Position", "Slots offered", "Status", ""]
+            }
+          >
+            {items.map((item) => (
+              <Row key={item.id}>
+                <td>
+                  <div>
+                    <span className="font-semibold">
+                      {simple ? item.title : item.host_establishment.name}
+                    </span>
+                    {simple && (
+                      <span className="block text-xs text-muted-foreground">
+                        {item.host_establishment.name}
+                      </span>
+                    )}
+                    {item.competencies.length === 0 && (
+                      <span className="block text-xs text-warn">No required skills listed</span>
+                    )}
+                  </div>
+                </td>
+                {!simple && <td>{item.title}</td>}
+                <td className="tabular-nums">
+                  {item.programs
+                    .map((program) =>
+                      // One program: the number says enough.
+                      simple && item.programs.length === 1
+                        ? String(program.pivot.capacity ?? "Not set")
+                        : `${program.code}: ${program.pivot.capacity ?? "unconfirmed"}`,
+                    )
+                    .join(" · ")}
+                </td>
+                <td>
+                  <span className="flex flex-wrap gap-1.5">
+                    {item.archived_at && <Pill tone="muted">Archived</Pill>}
+                    {item.host_establishment.in_campus && item.status === "published" ? (
+                      <Pill tone="info">Required for all students</Pill>
+                    ) : (
+                      <Pill tone={statusTone(item.status)}>{item.status}</Pill>
+                    )}
+                  </span>
+                </td>
+                <td className="text-right">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    aria-haspopup="dialog"
+                    aria-label={`View ${item.title} at ${item.host_establishment.name}`}
+                    onClick={() => setViewing(item)}
+                  >
+                    View
+                  </Button>
+                </td>
+              </Row>
+            ))}
+          </Table>
+        </Card>
       )}
-      <div className="grid gap-5 lg:grid-cols-2">
-        {items.map((item) => (
-          <Card key={item.id}>
-            <div className="flex items-start justify-between gap-3">
-              <CardTitle>{item.title}</CardTitle>
-              <div className="flex gap-2">
-                {item.archived_at && <Pill tone="muted">Archived</Pill>}
-                <Pill tone={statusTone(item.status)}>{item.status}</Pill>
-              </div>
-            </div>
-            <p className="text-sm text-muted-foreground">{item.host_establishment.name}</p>
-            <div className="my-3 flex flex-wrap gap-2">
-              {item.competencies.map((skill) => (
-                <Pill key={skill.id}>
-                  {reference?.competencies.find((entry) => entry.id === skill.id)?.name ??
-                    "Competency"}
-                </Pill>
-              ))}
-              {item.competencies.length === 0 && (
-                <span
-                  className="rounded-lg bg-warn-soft px-2.5 py-1 text-xs text-warn"
-                  title="Recommendations still include this opportunity, but they match students only by its title, description and tasks. Add the skills it needs for better matches."
-                >
-                  No required skills listed: matching uses only the title and tasks. Edit to add
-                  skills.
-                </span>
-              )}
-            </div>
-            <p>{item.description}</p>
-            <p>
-              {item.programs
-                .map(
-                  (program) =>
-                    `${program.code}: ${program.pivot.capacity ?? "unconfirmed"} ${program.pivot.capacity === 1 ? "slot" : "slots"}`,
-                )
-                .join(" · ")}
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {!item.archived_at && (
-                <Button
-                  variant="outline"
-                  onClick={() =>
-                    setForm({
-                      id: item.id,
-                      host_establishment_id: String(item.host_establishment_id),
-                      academic_term_id: String(item.academic_term_id),
-                      title: item.title,
-                      description: item.description,
-                      tasks: item.tasks ?? "",
-                      qualifications: item.qualifications ?? "",
-                      min_year_level: item.min_year_level ? String(item.min_year_level) : "",
-                      requires_cleared_requirements: Boolean(item.requires_cleared_requirements),
-                      status: item.status,
-                      starts_on: item.starts_on?.slice(0, 10) ?? "",
-                      ends_on: item.ends_on?.slice(0, 10) ?? "",
-                      programs: item.programs.map((program) => ({
-                        program_id: String(program.id),
-                        capacity: program.pivot.capacity?.toString() ?? "",
-                      })),
-                      competency_ids: item.competencies.map((competency) => competency.id),
-                    })
-                  }
-                >
-                  Edit opportunity
-                </Button>
-              )}
-              {user.role !== "supervisor" && !item.archived_at && (
-                <ConfirmButton
-                  tone="danger"
-                  title={`Archive ${item.title}?`}
-                  description={`The opportunity at ${item.host_establishment.name} is hidden from lists and no longer offered for recommendations or placements. Its history is kept, and you can restore it later. Opportunities with pending, approved or active placements cannot be archived.`}
-                  confirmLabel="Archive"
-                  success="Opportunity archived"
-                  onConfirm={() => mutate(`/opportunities/${item.id}/archive`, {})}
-                  onDone={() => setRevision((value) => value + 1)}
-                >
-                  Archive
-                </ConfirmButton>
-              )}
-              {user.role !== "supervisor" && item.archived_at && (
-                <ConfirmButton
-                  title={`Restore ${item.title}?`}
-                  description="The opportunity returns to the lists. It is offered to students again only while it is published and eligible."
-                  confirmLabel="Restore"
-                  success="Opportunity restored"
-                  onConfirm={() => mutate(`/opportunities/${item.id}/restore`, {})}
-                  onDone={() => setRevision((value) => value + 1)}
-                >
-                  Restore
-                </ConfirmButton>
-              )}
-              {user.role !== "supervisor" && (
-                <ConfirmButton
-                  tone="danger"
-                  variant="outline"
-                  title={`Delete ${item.title}?`}
-                  description="Only an opportunity that has never been recommended, received interest or been used by a placement can be deleted. This cannot be undone. Anything with history must be archived instead."
-                  confirmLabel="Delete"
-                  success="Opportunity deleted"
-                  onConfirm={() => mutate(`/opportunities/${item.id}`, undefined, "DELETE")}
-                  onDone={() => setRevision((value) => value + 1)}
-                >
-                  Delete
-                </ConfirmButton>
-              )}
-            </div>
-          </Card>
-        ))}
-      </div>
+      <ViewModal
+        open={viewing !== null}
+        onClose={() => setViewing(null)}
+        title={viewing?.title ?? "Opening"}
+        description={viewing?.host_establishment.name}
+        size="lg"
+        actions={viewing ? openingActions(viewing) : undefined}
+      >
+        {viewing && <OpeningDetails item={viewing} simple={simple} />}
+      </ViewModal>
       <ListPager
         page={page}
         lastPage={last}
         total={total}
         perPage={50}
-        noun="opportunities"
+        noun={simple ? "openings" : "opportunities"}
         onPage={setPage}
       />
     </>
   );
 }
 
-/**
- * Copy a past term's opportunities into the current term as drafts (title, tasks, slots, programs, skills), so they
- * do not have to be typed again each semester. Check them, then publish.
- */
-function CopyFromTerm({ onCopied }: { onCopied: () => void }) {
-  // Write requests do not carry the "Include test data" switch by themselves: send it, or test opportunities
-  // (all of the 2025 batches) would never be found and nothing would be copied.
-  const [includeSynthetic] = useIncludeSynthetic();
-  const [from, setFrom] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [current, setCurrent] = useState<{ id: number; label: string } | null>(null);
-  useEffect(() => {
-    api<{ current_id: number | null; data: { id: number; label: string }[] }>("/batches")
-      .then((value) => setCurrent(value.data.find((t) => t.id === value.current_id) ?? null))
-      .catch(() => setCurrent(null));
-  }, []);
-  if (!current) return null;
+const YEAR = ["", "1st", "2nd", "3rd", "4th", "5th"];
+const dateText = (value?: string | null) =>
+  value
+    ? new Date(value.slice(0, 10) + "T00:00:00").toLocaleDateString("en-PH", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      })
+    : "";
+
+function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="mb-4 rounded-xl border border-border bg-card p-4 text-sm">
-      <div className="flex items-start gap-3">
-        <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-brand-soft text-brand">
-          <CopyIcon size={16} aria-hidden="true" />
-        </span>
-        <div className="min-w-0">
-          <p className="font-semibold">Reuse the opportunities of an earlier semester</p>
-          <p className="text-muted-foreground">
-            They are copied into this semester as <span className="font-medium">drafts</span>, so
-            students do not see them until you check and publish each one.
-          </p>
-        </div>
+    <div className="rounded-lg bg-muted/50 px-3.5 py-2.5">
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <div className="mt-0.5 text-sm font-medium">{children}</div>
+    </div>
+  );
+}
+
+function Block({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section>
+      <h3 className="mb-1.5 text-sm font-semibold">{title}</h3>
+      <div className="text-sm leading-relaxed whitespace-pre-line text-foreground/90">
+        {children}
       </div>
-      <div className="mt-3 flex flex-wrap items-end gap-3">
-        <div className="w-full sm:w-[22rem]">
-          <p className="mb-1 text-xs font-medium text-muted-foreground">1. Copy from</p>
-          <PastTermSelect value={from} onChange={setFrom} placeholder="Choose a semester" />
-        </div>
-        <ArrowRight
-          size={18}
-          aria-hidden="true"
-          className="mb-2.5 hidden text-muted-foreground sm:block"
-        />
-        <div>
-          <p className="mb-1 text-xs font-medium text-muted-foreground">2. Into this semester</p>
-          <p className="flex min-h-10 items-center rounded-lg border border-border bg-muted/40 px-3 font-medium">
-            {current.label}
-          </p>
-        </div>
-        <ConfirmButton
-          variant="primary"
-          disabled={!from || busy}
-          title="Copy these opportunities into this semester?"
-          description={`They are added to ${current.label} as drafts (title, tasks, slots, programs and skills). Ones already in this semester, and those of archived companies, are skipped. Check each one, then publish it.`}
-          confirmLabel="Copy"
-          success=""
-          onConfirm={async () => {
-            setBusy(true);
-            try {
-              const result = await mutate<{ copied: number; skipped: number }>(
-                `/opportunities/copy-from-term${includeSynthetic ? "?include_synthetic=1" : ""}`,
-                { from_term_id: Number(from), to_term_id: current.id },
-              );
-              if (result.copied > 0)
-                toast.success(
-                  `${result.copied} ${result.copied === 1 ? "opportunity" : "opportunities"} copied as drafts${result.skipped ? ` (${result.skipped} already in this term)` : ""}. They are under Draft.`,
-                );
-              else if (result.skipped > 0)
-                toast.info(`Nothing new to copy: all ${result.skipped} are already in this term.`);
-              else
-                toast.warning(
-                  "Nothing to copy: that term has no opportunities you can see (its companies may be archived, or turn on Include test data).",
-                );
-            } finally {
-              setBusy(false);
-            }
-          }}
-          onDone={onCopied}
-        >
-          {busy ? "Copying…" : "Copy opportunities"}
-        </ConfirmButton>
+    </section>
+  );
+}
+
+/** What a coordinator reads when viewing one opening: facts first, then the text, then the skills. */
+function OpeningDetails({ item, simple }: { item: Opportunity; simple: boolean }) {
+  const dates =
+    item.starts_on || item.ends_on
+      ? `${dateText(item.starts_on) || "Open"} to ${dateText(item.ends_on) || "open"}`
+      : "";
+  const year = item.min_year_level
+    ? `${YEAR[item.min_year_level] ?? item.min_year_level} year and up`
+    : "";
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {item.archived_at && <Pill tone="muted">Archived</Pill>}
+        {item.host_establishment.in_campus && item.status === "published" ? (
+          <Pill tone="info">Required for all students</Pill>
+        ) : (
+          <Pill tone={statusTone(item.status)}>{item.status}</Pill>
+        )}
+        {isAutomatic(item) && <Pill tone="muted">Made from the company's slots</Pill>}
       </div>
-      {!from && (
-        <p className="mt-2 text-xs text-muted-foreground">
-          Choose the semester to copy from first.
-        </p>
-      )}
+
+      <div className="grid gap-2.5 sm:grid-cols-2">
+        <Fact label="Slots offered">
+          {item.programs.length === 0
+            ? "None"
+            : item.programs
+                .map((program) =>
+                  simple && item.programs.length === 1
+                    ? `${program.pivot.capacity ?? "Not set"} (${program.code})`
+                    : `${program.code}: ${program.pivot.capacity ?? "unconfirmed"}`,
+                )
+                .join(" · ")}
+        </Fact>
+        <Fact label="Schedule">{scheduleText(item) || "Not set"}</Fact>
+        {dates && <Fact label="Dates">{dates}</Fact>}
+        {(year || item.requires_cleared_requirements) && (
+          <Fact label="Student must have">
+            {[year, item.requires_cleared_requirements ? "cleared requirements" : ""]
+              .filter(Boolean)
+              .join(" · ")}
+          </Fact>
+        )}
+      </div>
+      <p className="-mt-3 text-xs text-muted-foreground">
+        Slots offered are the slots set for the program, not the ones still free.
+      </p>
+
+      {item.description && <Block title="About this opening">{item.description}</Block>}
+      {item.tasks && <Block title="What the student will do">{item.tasks}</Block>}
+      {item.qualifications && <Block title="Qualifications">{item.qualifications}</Block>}
+
+      <section>
+        <h3 className="mb-1.5 text-sm font-semibold">Required skills</h3>
+        {item.competencies.length ? (
+          <ul className="flex flex-wrap gap-1.5">
+            {item.competencies.map((skill) => (
+              <li
+                key={skill.id}
+                className="rounded-full bg-muted px-3 py-1 text-xs font-medium text-foreground"
+              >
+                {skill.name}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            None listed, so matching uses only the title and tasks.
+            {item.archived_at ? "" : " Edit the opening to add skills."}
+          </p>
+        )}
+      </section>
     </div>
   );
 }

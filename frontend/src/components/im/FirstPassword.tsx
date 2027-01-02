@@ -13,7 +13,7 @@ export function FirstPassword({ onChanged }: { onChanged: (user: SessionUser) =>
     <main className="mx-auto my-16 max-w-lg rounded-xl border bg-card p-8 shadow-sm">
       <h1 className="text-2xl font-semibold">Create your password</h1>
       <p className="my-4 text-muted-foreground">
-        Before entering the Student Portal, replace your temporary password. Use at least 12
+        Before you continue, replace the temporary password you were given. Use at least 12
         characters, including uppercase and lowercase letters, a number, and a symbol.
       </p>
       <form

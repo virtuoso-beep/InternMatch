@@ -82,6 +82,14 @@ final class RecommendationFreshness
             return ['No internship has been published for your program this semester yet. Check again later.'];
         }
         $open = $published->filter(fn ($o) => $eligibility->inspect($enrollment, $o) !== null)->count();
+        if ($published->every(fn ($o) => $o->ends_on && $o->ends_on->isBefore(today()))) {
+            return ['The internships listed for your program this semester have already ended. Ask your coordinator.'];
+        }
+        // The usual reason: the companies take only students whose pre-deployment requirements are all approved.
+        $unmet = $open === 0 && $published->contains('requires_cleared_requirements', true) ? app(PlacementReadiness::class)->unmetRequirements($enrollment) : [];
+        if ($unmet !== []) {
+            return ['The companies take students whose requirements are all approved. Still to finish: '.implode(', ', $unmet).'.'];
+        }
         if ($open === 0) {
             return [$published->count().' '.($published->count() === 1 ? 'internship is' : 'internships are')
                 .' listed for your program, but none can take a student right now: the slots are full or the company\'s Memorandum of Agreement is not valid today. Ask your coordinator.'];

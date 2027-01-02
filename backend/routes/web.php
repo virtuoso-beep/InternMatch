@@ -9,6 +9,7 @@ use App\Http\Controllers\AdminWorkspaceController;
 use App\Http\Controllers\AllocationController;
 use App\Http\Controllers\AuditController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\BackupRestoreController;
 use App\Http\Controllers\BackupStatusController;
 use App\Http\Controllers\ChatController;
 use App\Http\Controllers\CompetencyController;
@@ -22,6 +23,8 @@ use App\Http\Controllers\EventAttendanceController;
 use App\Http\Controllers\FormationController;
 use App\Http\Controllers\HostController;
 use App\Http\Controllers\HostSupervisorController;
+use App\Http\Controllers\InCampusLogController;
+use App\Http\Controllers\InternshipProgressController;
 use App\Http\Controllers\ManualStudentController;
 use App\Http\Controllers\MapController;
 use App\Http\Controllers\MoaController;
@@ -51,8 +54,11 @@ use App\Http\Controllers\ReportController;
 use App\Http\Controllers\RequirementController;
 use App\Http\Controllers\RequirementTrackingController;
 use App\Http\Controllers\RotationController;
+use App\Http\Controllers\SemesterController;
 use App\Http\Controllers\StudentManagementController;
+use App\Http\Controllers\StudentPlatoonController;
 use App\Http\Controllers\StudentPortalController;
+use App\Http\Controllers\StudentSexController;
 use App\Http\Middleware\RequirePrivacyConsent;
 use Illuminate\Support\Facades\Route;
 
@@ -115,6 +121,7 @@ Route::prefix('api/v1')->group(function (): void {
         Route::post('placement-lists', [PlacementListSubmissionController::class, 'store'])->middleware('throttle:20,1');
         Route::post('placement-lists/{submission}/approve', [PlacementListSubmissionController::class, 'approve'])->whereNumber('submission');
         Route::post('placement-lists/{submission}/return', [PlacementListSubmissionController::class, 'returnForRevision'])->whereNumber('submission');
+        Route::get('placement-lists/{submission}/students', [PlacementListSubmissionController::class, 'students'])->whereNumber('submission');
         Route::get('placement-lists/{submission}/file', [PlacementListSubmissionController::class, 'file'])->whereNumber('submission');
         Route::get('placement-lists/{submission}/slip', [PlacementListSubmissionController::class, 'slip'])->whereNumber('submission');
         Route::get('dean-approvals/options', [DeanApprovalController::class, 'options']);
@@ -137,6 +144,7 @@ Route::prefix('api/v1')->group(function (): void {
         Route::get('batches', [AcademicController::class, 'batches']);
         Route::get('program-analytics', ProgramAnalyticsController::class);
         Route::get('recommendation-reviews', [RecommendationReviewController::class, 'index']);
+        Route::post('recommendation-reviews/confirm', [RecommendationReviewController::class, 'confirm']);
         Route::post('recommendation-reviews/{recommendation}', [RecommendationReviewController::class, 'store']);
         Route::get('moas', [MoaController::class, 'index']);
         Route::post('moas/scan', [MoaController::class, 'scan']);
@@ -177,6 +185,8 @@ Route::prefix('api/v1')->group(function (): void {
         Route::delete('monitoring-visits/{visit}', [MonitoringVisitController::class, 'destroy']);
         Route::post('placements/{placement}/time-logs', [MonitoringController::class, 'time']);
         Route::post('time-logs/{timeLog}/verify', [MonitoringController::class, 'verify']);
+        Route::post('time-logs/{timeLog}/dispute', [MonitoringController::class, 'dispute']);
+        Route::post('time-logs/{timeLog}/resolve', [MonitoringController::class, 'resolve']);
         Route::post('placements/{placement}/journals', [MonitoringController::class, 'journal']);
         Route::post('journals/{journal}/review', [MonitoringController::class, 'reviewJournal']);
         Route::get('notifications', [NotificationController::class, 'index']);
@@ -191,6 +201,7 @@ Route::prefix('api/v1')->group(function (): void {
         Route::get('requirement-configuration', [RequirementController::class, 'configuration']);
         Route::get('requirement-tracking', RequirementTrackingController::class);
         Route::get('recommendation-learning', [RecommendationLearningController::class, 'show']);
+        Route::get('matching-model', [RecommendationLearningController::class, 'model']);
         Route::post('recommendation-learning/update', [RecommendationLearningController::class, 'update'])->middleware('throttle:6,1');
         Route::get('submissions/{submission}/document', [RequirementController::class, 'download']);
         Route::post('submissions/{submission}/review', [RequirementController::class, 'review']);
@@ -202,19 +213,27 @@ Route::prefix('api/v1')->group(function (): void {
         Route::post('users/activation', [AccountActivationController::class, 'issueMany'])->middleware('throttle:10,1');
         Route::get('placement-reference', [AcademicController::class, 'reference']);
         Route::post('academic-terms', [AcademicController::class, 'storeTerm']);
+        Route::get('semesters', [SemesterController::class, 'index']);
+        Route::post('semesters', [SemesterController::class, 'store'])->middleware('throttle:30,1');
+        Route::put('semesters/{semester}', [SemesterController::class, 'update'])->middleware('throttle:60,1');
+        Route::post('semesters/{semester}/batches', [SemesterController::class, 'storeBatch'])->middleware('throttle:30,1');
+        Route::patch('batches/{batch}', [SemesterController::class, 'updateBatch'])->middleware('throttle:60,1');
         Route::post('enrollments', [AcademicController::class, 'enroll']);
         Route::patch('enrollments/{enrollment}', [StudentManagementController::class, 'update']);
         Route::post('enrollments/{enrollment}/withdraw', [StudentManagementController::class, 'withdraw']);
+        Route::post('enrollments/{enrollment}/remove', [StudentManagementController::class, 'remove'])->middleware('throttle:30,1');
         Route::get('hosts', [HostController::class, 'index']);
         Route::get('hosts/next-code', [HostController::class, 'nextCode']);
         Route::post('hosts', [HostController::class, 'store']);
         Route::patch('hosts/{host}', [HostController::class, 'update']);
         Route::get('hosts/{host}/capacities', [HostController::class, 'capacities']);
         Route::get('hosts/{host}/interns', [HostController::class, 'interns']);
+        Route::get('placements/{placement}/intern-profile', [HostController::class, 'internProfile'])->whereNumber('placement');
         Route::get('hosts/{host}/supervisors', [HostSupervisorController::class, 'index']);
         Route::post('hosts/{host}/supervisors', [HostSupervisorController::class, 'store'])->middleware('throttle:20,1');
         Route::delete('hosts/{host}/supervisors/{user}', [HostSupervisorController::class, 'destroy'])->whereNumber('user');
         Route::patch('hosts/{host}/supervisors/{user}', [HostSupervisorController::class, 'update'])->whereNumber('user');
+        Route::post('hosts/{host}/supervisors/{user}/setup-link', [HostSupervisorController::class, 'setupLink'])->whereNumber('user')->middleware('throttle:20,1');
         Route::put('hosts/{host}/capacities', [HostController::class, 'updateCapacity']);
         // Archive instead of delete for records with history; delete only never-used records (RecordArchive).
         Route::post('{type}/{id}/archive', [RecordArchiveController::class, 'archive'])->where(['type' => 'hosts|moas|opportunities|academic-terms', 'id' => '[0-9]+']);
@@ -222,6 +241,9 @@ Route::prefix('api/v1')->group(function (): void {
         Route::delete('{type}/{id}', [RecordArchiveController::class, 'destroy'])->where(['type' => 'hosts|moas|opportunities|academic-terms', 'id' => '[0-9]+']);
         Route::post('placements/{placement}/start', [PlacementCompletionController::class, 'start']);
         Route::post('placements/{placement}/certify-hours', [PlacementCompletionController::class, 'certifyHours']);
+        Route::post('placements/{placement}/finish', [PlacementCompletionController::class, 'finish'])->whereNumber('placement');
+        Route::get('internship-progress', [InternshipProgressController::class, 'index']);
+        Route::post('internship-progress/remind-supervisors', [InternshipProgressController::class, 'remind'])->middleware('throttle:10,1');
         Route::post('placements/{placement}/end', [PlacementCompletionController::class, 'end']);
         Route::post('placements/{placement}/end-incomplete', [PlacementCompletionController::class, 'endIncomplete']);
         Route::post('placements/{placement}/extend', [PlacementCompletionController::class, 'extend']);
@@ -236,6 +258,8 @@ Route::prefix('api/v1')->group(function (): void {
         Route::put('admin/settings', [AdminWorkspaceController::class, 'saveSettings']);
         Route::get('branding', [AdminWorkspaceController::class, 'branding']);
         Route::get('backup-status', BackupStatusController::class);
+        Route::get('backups/{backup}/impact', [BackupRestoreController::class, 'impact']);
+        Route::post('backup-operations', [BackupRestoreController::class, 'store'])->middleware('throttle:10,1');
         Route::get('recommendation-batch-reports', [RecommendationBatchReportController::class, 'index']);
         Route::post('recommendation-batch-reports', [RecommendationBatchReportController::class, 'store']);
         Route::delete('recommendation-batch-reports/{report}', [RecommendationBatchReportController::class, 'destroy']);
@@ -280,6 +304,18 @@ Route::prefix('api/v1')->group(function (): void {
         Route::delete('endorsements/{endorsement}', [EndorsementController::class, 'destroy']);
         Route::get('endorsements/{endorsement}/file', [EndorsementController::class, 'file']);
         Route::get('endorsed-students', [EndorsementController::class, 'endorsedStudents']);
+        Route::get('enrollments/{enrollment}/platoon', [StudentPlatoonController::class, 'show'])->whereNumber('enrollment');
+        Route::put('enrollments/{enrollment}/platoon', [StudentPlatoonController::class, 'update'])->whereNumber('enrollment')->middleware('throttle:20,1');
+        // In-campus training hours (UM Training phase): student logs, coordinator approves.
+        // The student confirms their sex once (male-only and female-only companies).
+        Route::get('me/sex', [StudentSexController::class, 'show']);
+        Route::post('me/sex', [StudentSexController::class, 'store']);
+        Route::get('enrollments/{enrollment}/in-campus', [InCampusLogController::class, 'show'])->whereNumber('enrollment');
+        Route::post('enrollments/{enrollment}/in-campus', [InCampusLogController::class, 'store'])->whereNumber('enrollment')->middleware('throttle:30,1');
+        Route::delete('in-campus-logs/{log}', [InCampusLogController::class, 'destroy'])->whereNumber('log');
+        Route::get('in-campus-logs', [InCampusLogController::class, 'index']);
+        Route::post('in-campus-logs/approve', [InCampusLogController::class, 'approveMany'])->middleware('throttle:30,1');
+        Route::post('in-campus-logs/{log}/review', [InCampusLogController::class, 'review'])->whereNumber('log')->middleware('throttle:60,1');
         Route::get('enrollments/{enrollment}/recommendations', [StudentPortalController::class, 'recommendations']);
         Route::post('enrollments/{enrollment}/recommendations', [StudentPortalController::class, 'generate'])->middleware('throttle:10,1');
         Route::post('recommendations/batch', [StudentPortalController::class, 'generateMany'])->middleware('throttle:30,1');

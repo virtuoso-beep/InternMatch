@@ -44,7 +44,8 @@ class PhoneNumberController extends Controller
         }
 
         if ($forProfile) {
-            $taken = DB::table('user_profiles')->where('contact_number', $number)->where('user_id', '!=', $user->id)->exists();
+            $taken = DB::table('user_profiles')->where('contact_number', $number)->where('user_id', '!=', $user->id)
+                ->whereIn('user_id', DB::table('users')->select('id')->where('is_synthetic', (bool) $user->is_synthetic))->exists();
             if ($taken) {
                 $result['duplicate'] = true;
                 $result['blocking'] = true;

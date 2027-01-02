@@ -10,7 +10,9 @@ use App\Models\Student;
 use App\Models\StudentEnrollment;
 use App\Models\User;
 use App\Support\AcademicCalendar;
+use App\Support\SyntheticData;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 
@@ -21,7 +23,11 @@ class StudentAccountImport
     {
         $program = CoordinatorExcelImport::authorize($actor, (int) $input['program_id']);
         $term = AcademicTerm::findOrFail($input['academic_term_id']);
-        abort_unless($term->is_active, 422, 'The term '.$term->name.' is closed. Import into the current open term; earlier terms are kept under History.');
+        // Test data and real data are separate worlds: only the world being imported into is read, so a test student
+        // and a real student may share a Student ID or e-mail, and neither is ever matched or changed by the other.
+        $test = self::testWorld($term);
+        // Students can be added to any semester, old or current (no year limit); only archived semesters are closed.
+        abort_if($term->archived_at !== null, 422, 'This semester is archived. Choose another semester.');
         $rows = [];
         $ids = [];
         $emails = [];
@@ -55,7 +61,7 @@ class StudentAccountImport
             }
             $rules = ['student_id' => ['required', 'string', 'regex:/^[0-9]{6}$/'], 'name' => 'required|string|max:255',
                 'first_name' => 'nullable|string|max:100', 'middle_name' => 'nullable|string|max:100', 'last_name' => 'nullable|string|max:100',
-                'email' => 'nullable|email|max:255', 'year_level' => 'required|integer|between:1,10',
+                'email' => 'nullable|email|max:255', 'year_level' => 'required|integer|min:1|max:99',
                 'enrolled_on' => 'nullable|date_format:Y-m-d', 'student_address' => 'nullable|string|max:255'];
             $errors = Validator::make($row, $rules, [
                 'student_id.required' => 'Student ID is missing.',
@@ -63,7 +69,8 @@ class StudentAccountImport
                 'name.required' => 'First Name and Last Name are missing.',
                 'year_level.required' => 'Year Level is missing.',
                 'year_level.integer' => 'Year Level must be a number from 1 to 10.',
-                'year_level.between' => 'Year Level must be a number from 1 to 10.',
+                'year_level.min' => 'Year Level must be 1 or higher.',
+                'year_level.max' => 'Year Level must be a number from 1 up.',
                 'email.email' => 'E-mail address is not valid.',
             ])->errors()->all();
             if ($parts && empty($row['first_name']) && empty($row['last_name'])) {
@@ -87,7 +94,7 @@ class StudentAccountImport
             $matched = [];
             $warnings = [];
             $action = 'new_account';
-            $student = Student::with(['user' => fn ($q) => $q->withTrashed()])->where('student_number', $row['student_id'] ?? '')->first();
+            $student = Student::with(['user' => fn ($q) => $q->withTrashed()])->where('student_number', $row['student_id'] ?? '')->where('is_synthetic', $test)->first();
             $enrollment = null;
             if ($student) {
                 $matched['student_id'] = $student->id;
@@ -117,7 +124,7 @@ class StudentAccountImport
                     }
                 }
             } elseif (filled($row['email'] ?? null)) {
-                $user = User::withTrashed()->where('email', $row['email'])->first();
+                $user = User::withTrashed()->where('email', $row['email'])->where('is_synthetic', $test)->first();
                 if ($user) {
                     if ($user->trashed() || $user->role !== Role::Student || $user->student || CoordinatorExcelImport::norm($user->name) !== CoordinatorExcelImport::norm($row['name'] ?? '')) {
                         $errors[] = 'Email belongs to another or unavailable identity. Administrator review is required.';
@@ -231,6 +238,15 @@ class StudentAccountImport
         return preg_replace('/\s*-\s*/', '-', CoordinatorExcelImport::norm($value));
     }
 
+    /** Test world: saving with the Test data switch on (or as a test account). The semester must be of the same world. */
+    public static function testWorld(AcademicTerm $term): bool
+    {
+        // Test students go only into test semesters, real students only into real semesters.
+        SyntheticData::ensureSameEnvironment($term);
+
+        return SyntheticData::savingAsTest();
+    }
+
     public static function save(User $actor, array $preview, array $entry, array &$credentials): string
     {
         $r = $entry['row'];
@@ -238,20 +254,26 @@ class StudentAccountImport
         $program = CoordinatorExcelImport::authorize($actor, $preview['program_id']);
         $student = isset($m['student_id']) ? Student::findOrFail($m['student_id']) : null;
         $created = false;
+        $test = self::testWorld(AcademicTerm::findOrFail($preview['academic_term_id']));
         if (! $student) {
             $user = isset($m['user_id']) ? User::findOrFail($m['user_id']) : null;
             if (! $user) {
                 // Spec §17A-B: no usable password. The account stays pending until the student opens the
                 // one-time activation link, sets their own password and acknowledges the privacy notice.
-                $user = new User(['name' => $r['name'], 'email' => strtolower($r['email']), 'password' => Str::random(64)]);
-                $user->forceFill(['role' => Role::Student, 'status' => AccountStatus::Pending, 'must_change_password' => false])->save();
+                // Nobody knows this password, so one hash serves the whole import (hashing takes 0.2 s each).
+                static $unusable;
+                $unusable ??= Hash::make(Str::random(64));
+                $user = new User(['name' => $r['name'], 'email' => strtolower($r['email']), 'password' => $unusable]);
+                $user->forceFill(['role' => Role::Student, 'status' => AccountStatus::Pending, 'must_change_password' => false, 'is_synthetic' => $test])->save();
                 $credentials[] = ['student_id' => $r['student_id'], 'activate_user_id' => $user->id];
             }
-            $student = Student::create(['user_id' => $user->id, 'student_number' => $r['student_id']]);
+            $student = (new Student(['user_id' => $user->id, 'student_number' => $r['student_id']]))->forceFill(['is_synthetic' => $test]);
+            $student->save();
             $user->profile()->firstOrCreate([], ['address' => $r['student_address'] ?? null]);
             $created = true;
         }
         $pt = ProgramTerm::firstOrCreate(['program_id' => $program->id, 'academic_term_id' => $preview['academic_term_id']], ['required_minutes' => $program->required_ojt_hours * 60]);
+        abort_if(! $pt->wasRecentlyCreated && $pt->is_active === false, 422, 'This batch is turned off. Turn it on in Add student, Manage semesters first.');
         $enrollment = StudentEnrollment::firstOrCreate(['student_id' => $student->id, 'program_term_id' => $pt->id], [
             'year_level' => $r['year_level'], 'required_minutes' => $program->required_ojt_hours * 60, 'status' => 'enrolled', 'enrolled_on' => filled($r['enrolled_on'] ?? null) ? $r['enrolled_on'] : now()->toDateString()]);
         // Students imported into a TEST term are test data too (only records created by this import), so the

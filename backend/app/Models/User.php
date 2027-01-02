@@ -37,8 +37,15 @@ class User extends Authenticatable implements FilamentUser, HasName
     /** Password reset e-mail links to the portal's reset page (PasswordResetController). */
     public function sendPasswordResetNotification($token): void
     {
-        $url = config('internmatch.portal_url').'/reset-password?token='.urlencode($token).'&email='.urlencode((string) $this->email);
+        $url = config('internmatch.portal_url').'/reset-password?token='.urlencode($token).'&email='.urlencode((string) $this->email)
+            .($this->is_synthetic ? '&test=1' : '');
         $this->notify(new PasswordResetLink($url, (int) config('auth.passwords.users.expire', 60)));
+    }
+
+    /** Reset tokens are kept per world, so a test account and a real account with the same e-mail never share one. */
+    public function getEmailForPasswordReset(): string
+    {
+        return ($this->is_synthetic ? 'test:' : '').$this->email;
     }
 
     public function canAccessPanel(Panel $panel): bool

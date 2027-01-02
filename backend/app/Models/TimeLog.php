@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-#[Fillable(['placement_id', 'work_date', 'time_in', 'time_out', 'break_minutes', 'credited_minutes', 'status', 'verified_by', 'verified_at', 'notes'])]
+#[Fillable(['placement_id', 'work_date', 'time_in', 'time_out', 'break_minutes', 'credited_minutes', 'status', 'verified_by', 'verified_at', 'notes', 'dispute_reason', 'disputed_at'])]
 class TimeLog extends Model
 {
     /** @use HasFactory<TimeLogFactory> */

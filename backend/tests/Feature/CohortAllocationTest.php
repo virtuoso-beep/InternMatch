@@ -7,10 +7,14 @@ use App\Models\Moa;
 use App\Models\Opportunity;
 use App\Models\Placement;
 use App\Models\ProgramTermRequirement;
+use App\Models\Recommendation;
 use App\Models\RequirementSubmission;
 use App\Models\RequirementType;
 use App\Models\StudentEnrollment;
 use App\Models\User;
+use App\Services\CohortAllocation;
+use App\Services\OpportunityEligibility;
+use App\Services\RecommendationReview;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -46,6 +50,54 @@ class CohortAllocationTest extends TestCase
         }
 
         return [$enrollment, $coordinator, $supervisor, $opportunity, $requirement];
+    }
+
+    public function test_pending_approvals_selects_the_company_marked_suitable(): void
+    {
+        [$e, $coordinator] = $this->fixture();
+        $e->programTerm->academicTerm->update(['is_active' => true]);
+        $recommendation = Recommendation::where('student_enrollment_id', $e->id)->firstOrFail();
+        $reason = 'Skills and location fit this internship.';
+        $student = fn () => collect($this->actingAs($coordinator)->getJson('/api/v1/allocation')->assertOk()->json('students'))->firstWhere('id', $e->id);
+        $this->assertSame([], $student()['reasons']);
+        $this->assertNull($student()['suitable_opportunity_id']);
+        RecommendationReview::record($coordinator, $recommendation, ['judgment' => 'suitable', 'reason' => $reason, 'confirm' => true]);
+        $this->assertSame($recommendation->opportunity_id, $student()['suitable_opportunity_id']);
+        $this->assertSame([$recommendation->opportunity_id], $student()['suitable_opportunity_ids']);
+        // The newest judgment counts: a later "unsuitable" removes the pick.
+        RecommendationReview::record($coordinator, $recommendation, ['judgment' => 'unsuitable', 'reason' => $reason, 'confirm' => true]);
+        $this->assertNull($student()['suitable_opportunity_id']);
+        $this->assertSame([], $student()['suitable_opportunity_ids']);
+    }
+
+    public function test_a_male_only_or_female_only_company_is_never_matched_or_approved_for_the_other_sex(): void
+    {
+        [$e, $coordinator, $supervisor, $opportunity] = $this->fixture();
+        $e->programTerm->academicTerm->update(['is_active' => true]);
+        $host = $opportunity->hostEstablishment;
+        $eligibility = app(OpportunityEligibility::class);
+        $host->update(['accepts_sex' => 'male']);
+        $e->student->forceFill(['sex' => 'female'])->save();
+        $this->assertNull($eligibility->inspect($e->fresh(), $opportunity->fresh()));
+        // Old saved recommendations to that company are hidden from the review list.
+        $this->actingAs($coordinator)->getJson('/api/v1/recommendation-reviews')->assertOk()
+            ->assertJsonMissing(['student_enrollment_id' => $e->id]);
+        // The proposal batch gives her no company, and approving it by hand is refused with a clear reason.
+        $id = $this->postJson('/api/v1/program-terms/'.$e->program_term_id.'/allocation')->assertCreated()->json('id');
+        $item = DB::table('placement_proposal_items')->where('placement_proposal_id', $id)->where('student_enrollment_id', $e->id)->first();
+        $this->assertNull($item->opportunity_id);
+        $decision = ['decision' => 'approve', 'opportunity_id' => $opportunity->id, 'reason' => 'Coordinator reviewed synthetic test eligibility.', 'supervisor_id' => $supervisor->id, 'starts_on' => today()->toDateString(), 'ends_on' => today()->addMonth()->toDateString()];
+        $this->postJson("/api/v1/allocation-items/{$item->id}/decision", $decision)->assertStatus(422)
+            ->assertJsonPath('message', $host->name.' accepts male students only. Choose another company.');
+        // Sex not recorded: also not placed at a male-only company.
+        $e->student->forceFill(['sex' => null])->save();
+        $this->assertNull($eligibility->inspect($e->fresh(), $opportunity->fresh()));
+        // A male student, or a company open to all, is fine.
+        $e->student->forceFill(['sex' => 'male'])->save();
+        $this->assertNotNull($eligibility->inspect($e->fresh(), $opportunity->fresh()));
+        $host->update(['accepts_sex' => null]);
+        $e->student->forceFill(['sex' => 'female'])->save();
+        $this->assertNotNull($eligibility->inspect($e->fresh(), $opportunity->fresh()));
     }
 
     public function test_proposal_reserves_capacity_without_finalizing_and_only_scoped_coordinator_can_decide(): void
@@ -189,5 +241,35 @@ class CohortAllocationTest extends TestCase
         ], ['Accept' => 'application/json'])->assertCreated();
         $this->assertSame([], $reasons());
         $this->postJson('/api/v1/enrollments/'.$e->id.'/manual-placement', $place)->assertCreated();
+    }
+
+    public function test_a_judgment_still_counts_after_the_list_is_generated_again(): void
+    {
+        [$e, $coordinator] = $this->fixture();
+        $e->programTerm->academicTerm->update(['is_active' => true]);
+        $old = Recommendation::where('student_enrollment_id', $e->id)->firstOrFail();
+        RecommendationReview::record($coordinator, $old, ['judgment' => 'suitable', 'reason' => 'Skills and location fit.', 'confirm' => true]);
+        RecommendationReview::record($coordinator, $old, ['judgment' => 'unsuitable', 'reason' => 'Conflict at this company.', 'confirm' => true]);
+        $generation = (string) Str::uuid();
+        DB::table('recommendation_generations')->insert(['generation_id' => $generation, 'student_enrollment_id' => $e->id, 'created_by' => $coordinator->id, 'generated_at' => now()]);
+        $new = $old->replicate()->fill(['generation_id' => $generation]);
+        $new->save();
+
+        // The batch leaves the company out for this student only.
+        $proposal = app(CohortAllocation::class)->generate($coordinator, $e->programTerm);
+        $items = DB::table('placement_proposal_items')->where('placement_proposal_id', $proposal)->pluck('opportunity_id', 'student_enrollment_id');
+        $this->assertNull($items[$e->id]);
+        $this->assertCount(1, $items->filter());
+
+        // The review list shows the company once, with the newest judgment first.
+        $rows = collect($this->actingAs($coordinator)->getJson('/api/v1/recommendation-reviews')->assertOk()->json('data'))->where('student_name', $e->student->user->name)->values();
+        $this->assertCount(1, $rows);
+        $this->assertSame($new->id, $rows[0]['id']);
+        $this->assertSame(['unsuitable', 'suitable'], array_column($rows[0]['history'], 'judgment'));
+
+        // Judging the new list again replaces the earlier answer, also on Pending Approvals.
+        RecommendationReview::record($coordinator, $new, ['judgment' => 'suitable', 'reason' => 'The conflict was settled.', 'confirm' => true]);
+        $student = collect($this->getJson('/api/v1/allocation')->json('students'))->firstWhere('id', $e->id);
+        $this->assertSame($old->opportunity_id, $student['suitable_opportunity_id']);
     }
 }

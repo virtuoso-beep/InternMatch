@@ -14,6 +14,7 @@ use App\Models\ProgramTerm;
 use App\Models\Student;
 use App\Models\StudentEnrollment;
 use App\Models\User;
+use App\Support\SyntheticData;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
@@ -43,6 +44,7 @@ class CoordinatorExcelImport
         $term = isset($input['academic_term_id']) ? AcademicTerm::findOrFail($input['academic_term_id']) : null;
         if ($term) {
             abort_unless($term->is_active, 422, 'The term '.$term->name.' is closed. Import into the current open term; earlier terms are kept under History.');
+            SyntheticData::ensureSameEnvironment($term);
         }
         abort_if(! $term && collect($input['rows'])->contains(fn ($row) => ($row['kind'] ?? '') !== 'agreement'), 422, 'Academic term is required.');
         $results = [];
@@ -68,7 +70,7 @@ class CoordinatorExcelImport
                 'host_name' => 'nullable|string|max:255', 'host_address' => 'nullable|string|max:255', 'city' => 'nullable|string|max:255',
                 'host_code' => 'nullable|string|max:50', 'host_id' => 'nullable|integer|min:1',
                 'latitude' => 'nullable|required_with:longitude|numeric|between:-90,90', 'longitude' => 'nullable|required_with:latitude|numeric|between:-180,180',
-                'year_level' => 'nullable|integer|between:1,10', 'enrolled_on' => 'nullable|date_format:Y-m-d',
+                'year_level' => 'nullable|integer|min:1|max:99', 'enrolled_on' => 'nullable|date_format:Y-m-d',
                 'starts_on' => 'nullable|date_format:Y-m-d', 'ends_on' => 'nullable|date_format:Y-m-d|after_or_equal:starts_on',
                 'opportunity_id' => 'nullable|integer|min:1', 'keep_existing' => 'sometimes|boolean', 'fill_missing' => 'sometimes|boolean',
                 'opportunity_title' => 'nullable|string|max:255', 'tasks' => 'nullable|string|max:10000', 'capacity' => 'nullable|integer|between:1,100000',
@@ -108,7 +110,8 @@ class CoordinatorExcelImport
                 if (empty($row['student_id'])) {
                     $errors[] = 'Student ID is required. Names are never used as student identifiers.';
                 } else {
-                    $student = Student::where('student_number', $row['student_id'])->with('user')->first();
+                    // Only the world being saved into (test with the Test data switch on, else real) is read.
+                    $student = Student::where('student_number', $row['student_id'])->where('is_synthetic', SyntheticData::savingAsTest())->with('user')->first();
                 }
                 if ($student) {
                     if (! $student->user || $student->user->role !== Role::Student) {
@@ -153,7 +156,7 @@ class CoordinatorExcelImport
                         $errors[] = 'New students require a real full name and email; enter missing information or skip this row.';
                     }
                     if (! empty($row['email'])) {
-                        $user = User::withTrashed()->where('email', $row['email'])->first();
+                        $user = User::withTrashed()->where('email', $row['email'])->where('is_synthetic', SyntheticData::savingAsTest())->first();
                         if ($user) {
                             if ($user->trashed() || $user->role !== Role::Student || $user->student || self::norm($user->name) !== self::norm($row['name'] ?? '')) {
                                 $errors[] = 'Email belongs to another identity or unavailable account; administrator review is required.';
@@ -416,6 +419,10 @@ class CoordinatorExcelImport
             }
             if ($preview['academic_term_id'] && filled($r['host_capacity'] ?? null)) {
                 $changed = DB::table('host_program_capacity')->insertOrIgnore(['host_establishment_id' => $host->id, 'program_id' => $program->id, 'academic_term_id' => $preview['academic_term_id'], 'capacity' => (int) $r['host_capacity'], 'created_at' => now(), 'updated_at' => now()]) > 0 || $changed;
+                // An opportunity row brings its own opening; other rows get the automatic one.
+                if ($r['kind'] !== 'opportunity') {
+                    AutoOpenings::sync($host->id, (int) $preview['academic_term_id'], $actor);
+                }
             }
         }
         if ($r['kind'] === 'agreement' && ! isset($m['moa_id'])) {
@@ -449,6 +456,7 @@ class CoordinatorExcelImport
                 }
             }
             $programTerm = ProgramTerm::firstOrCreate(['program_id' => $program->id, 'academic_term_id' => $preview['academic_term_id']], ['required_minutes' => $program->required_ojt_hours * 60]);
+            abort_if(! $programTerm->wasRecentlyCreated && $programTerm->is_active === false, 422, 'This batch is turned off. Turn it on in Add student, Manage semesters first.');
             $enrollment = StudentEnrollment::firstOrCreate(['student_id' => $student->id, 'program_term_id' => $programTerm->id], [
                 'year_level' => $r['year_level'] ?? null, 'required_minutes' => $program->required_ojt_hours * 60, 'status' => 'enrolled', 'enrolled_on' => $r['enrolled_on'] ?? null]);
             if ($enrollment->wasRecentlyCreated) {

@@ -29,7 +29,7 @@ class AcademicController extends Controller
     {
         $user = $request->user();
         $terms = AcademicTerm::query()->whereNull('archived_at')
-            ->when(SyntheticData::excluded($request), fn ($query) => $query->where('is_synthetic', false))
+            ->where('is_synthetic', SyntheticData::testView($request))
             ->when($user->role === Role::Supervisor, fn ($query) => $query->whereIn('id', ProgramTerm::query()
                 ->whereIn('id', StudentEnrollment::query()->whereHas('placements', fn ($p) => $p->whereIn('id', PlacementAccess::query($user)->select('id')))->select('program_term_id'))
                 ->select('academic_term_id')))
@@ -38,7 +38,7 @@ class AcademicController extends Controller
         if ($request->boolean('closed')) {
             $terms = $terms->reject(fn (AcademicTerm $term) => $term->is_active)->values();
         }
-        $current = AcademicCalendar::current($terms->where('is_synthetic', false)->isNotEmpty() ? $terms->where('is_synthetic', false) : $terms);
+        $current = AcademicCalendar::current($terms);
         // Students per batch that this person can see, real and test apart, so the page can tell an empty batch
         // and move to one with test data when "Include test data" is turned on.
         $visible = $user->role === Role::Supervisor
@@ -74,12 +74,22 @@ class AcademicController extends Controller
         if (in_array($request->user()->role, [Role::Coordinator, Role::Dean], true)) {
             $programs->whereIn('id', $request->user()->programs()->select('programs.id'));
         }
+        // Competencies come from the programs' own lists, each with the programs it belongs to, so a coordinator
+        // only sees (and the form only offers) the competencies of the programs chosen, never another program's.
+        $programIds = (clone $programs)->pluck('id');
+        $lists = DB::table('program_competencies')->whereIn('program_id', $programIds)->get(['competency_id', 'program_id'])->groupBy('competency_id');
+        // Test skills show only in Test data, and only where the program has no real skill with the same name.
+        $skills = SyntheticData::shared($request, Competency::where('is_active', true))->where('code', 'not like', 'STU-%')->whereIn('id', $lists->keys())->orderBy('name')->get(['id', 'name', 'is_synthetic']);
+        $real = $skills->where('is_synthetic', false)->flatMap(fn ($c) => $lists[$c->id]->map(fn ($row) => $row->program_id.'|'.Competency::nameKey($c->name)))->flip();
+        $competencies = $skills->map(fn ($c) => ['id' => $c->id, 'name' => $c->name, 'program_ids' => $lists[$c->id]->pluck('program_id')
+            ->reject(fn ($id) => $c->is_synthetic && $real->has($id.'|'.Competency::nameKey($c->name)))->map(fn ($id) => (int) $id)->values()])
+            ->filter(fn ($c) => $c['program_ids']->isNotEmpty())->values();
 
         return response()->json([
-            'hosts' => SyntheticData::hide($request, HostAccess::query($request->user()), 'host_establishments.is_synthetic')->orderBy('name')->get(['id', 'name']),
+            'hosts' => SyntheticData::shared($request, HostAccess::query($request->user()), 'host_establishments.is_synthetic')->orderBy('name')->get(['id', 'name']),
             'programs' => $programs->orderByRaw(Program::DISPLAY_ORDER)->get(['id', 'code', 'name', 'required_ojt_hours']),
-            'terms' => AcademicTerm::where('is_active', true)->whereNull('archived_at')->orderByDesc('starts_on')->get(),
-            'competencies' => Competency::where('is_active', true)->orderBy('name')->get(['id', 'name']),
+            'terms' => AcademicTerm::where('is_active', true)->whereNull('archived_at')->where('is_synthetic', SyntheticData::testView($request))->orderByDesc('starts_on')->get(),
+            'competencies' => $competencies,
         ]);
     }
 
@@ -92,7 +102,9 @@ class AcademicController extends Controller
             'starts_on' => ['required', 'date'], 'ends_on' => ['required', 'date', 'after_or_equal:starts_on'],
         ]);
         $term = DB::transaction(function () use ($request, $data) {
-            $term = AcademicTerm::create($data);
+            // A semester belongs to the environment it was added in: Test data switch on = a test semester.
+            $term = new AcademicTerm($data);
+            $term->forceFill(['is_synthetic' => SyntheticData::savingAsTest()])->save();
             Audit::record($request->user(), 'academic_term.created', $term, $data);
 
             return $term;

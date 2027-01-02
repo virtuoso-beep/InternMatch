@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Notifications\AccountActivationLink;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Tests\TestCase;
 
@@ -48,6 +49,7 @@ class HostOpportunityTest extends TestCase
     {
         [$host, $program, $term] = $this->setupHost();
         $competency = Competency::factory()->create();
+        $program->competencies()->attach($competency); // on this program's list
         $payload = ['host_establishment_id' => $host->id, 'academic_term_id' => $term->id,
             'title' => 'Systems support intern', 'description' => 'Assist the IT department', 'tasks' => 'Maintain systems and document issues',
             'status' => 'published', 'programs' => [['program_id' => $program->id, 'capacity' => 2]], 'competency_ids' => [$competency->id]];
@@ -64,6 +66,53 @@ class HostOpportunityTest extends TestCase
         $this->putJson('/api/v1/opportunities/'.$id, $payload)->assertUnprocessable();
     }
 
+    public function test_opportunity_schedule_is_saved_in_week_order_checked_and_kept_when_not_sent(): void
+    {
+        [$host, $program, $term] = $this->setupHost();
+        $payload = ['host_establishment_id' => $host->id, 'academic_term_id' => $term->id, 'title' => 'Front desk intern', 'description' => 'Assist clients',
+            'tasks' => 'Receive documents', 'status' => 'published', 'programs' => [['program_id' => $program->id, 'capacity' => 1]], 'competency_ids' => []];
+        // Without a schedule it is still valid.
+        $id = $this->postJson('/api/v1/opportunities', $payload)->assertCreated()->assertJsonPath('data.work_days', null)->json('data.id');
+        $url = '/api/v1/opportunities/'.$id;
+        $schedule = ['work_days' => ['fri', 'mon', 'wed'], 'daily_start' => '08:00', 'daily_end' => '17:00'];
+        $this->putJson($url, $payload + $schedule)->assertOk()->assertJsonPath('data.work_days', ['mon', 'wed', 'fri']);
+        $this->assertDatabaseHas('opportunities', ['id' => $id, 'daily_start' => '08:00:00', 'daily_end' => '17:00:00']);
+
+        $this->putJson($url, $payload + ['work_days' => ['someday']])->assertUnprocessable()->assertJsonValidationErrors('work_days.0');
+        $this->putJson($url, $payload + ['daily_start' => '08:00', 'daily_end' => null])->assertUnprocessable()->assertJsonValidationErrors('daily_end');
+        $this->putJson($url, $payload + ['daily_end' => '17:00'])->assertUnprocessable()->assertJsonValidationErrors('daily_start');
+        $this->putJson($url, $payload + ['daily_start' => '08:00', 'daily_end' => '08:00'])->assertUnprocessable()->assertJsonValidationErrors('daily_end');
+
+        // A save that does not mention the schedule keeps it; an empty one clears it. A night duty may end the next day.
+        $this->putJson($url, $payload)->assertOk()->assertJsonPath('data.work_days', ['mon', 'wed', 'fri']);
+        $this->putJson($url, $payload + ['daily_start' => '22:00', 'daily_end' => '06:00'])->assertOk();
+        $this->putJson($url, $payload + ['work_days' => [], 'daily_start' => null, 'daily_end' => null])->assertOk()->assertJsonPath('data.work_days', null);
+        $this->assertDatabaseHas('opportunities', ['id' => $id, 'daily_start' => null, 'daily_end' => null]);
+    }
+
+    public function test_a_coordinator_sees_and_sets_only_their_own_programs_competencies(): void
+    {
+        [$host, $crim, $term] = $this->setupHost();
+        $it = Program::factory()->create();
+        $crimSkill = Competency::factory()->create(['name' => 'Crime scene documentation']);
+        $itSkill = Competency::factory()->create(['name' => 'Network troubleshooting']);
+        $crim->competencies()->attach($crimSkill);
+        $it->competencies()->attach($itSkill);
+        $coordinator = User::factory()->withRole(Role::Coordinator)->create();
+        $coordinator->programs()->attach($crim);
+        $this->actingAs($coordinator);
+
+        $names = collect($this->getJson('/api/v1/placement-reference')->assertOk()->json('competencies'))->pluck('name');
+        $this->assertContains('Crime scene documentation', $names);
+        $this->assertNotContains('Network troubleshooting', $names);
+
+        $payload = ['host_establishment_id' => $host->id, 'academic_term_id' => $term->id, 'title' => 'Investigation aide', 'description' => 'Assist investigators',
+            'tasks' => 'Document scenes', 'status' => 'draft', 'programs' => [['program_id' => $crim->id, 'capacity' => 1]], 'competency_ids' => [$itSkill->id]];
+        $this->postJson('/api/v1/opportunities', $payload)->assertUnprocessable()->assertJsonValidationErrors('competency_ids');
+        $payload['competency_ids'] = [$crimSkill->id];
+        $this->postJson('/api/v1/opportunities', $payload)->assertCreated();
+    }
+
     public function test_coordinator_adds_a_supervisor_by_name_and_email_from_the_company_page(): void
     {
         Notification::fake();
@@ -72,15 +121,40 @@ class HostOpportunityTest extends TestCase
         $coordinator->programs()->attach($program);
         $this->actingAs($coordinator);
 
-        $this->postJson("/api/v1/hosts/{$host->id}/supervisors", ['name' => 'Maria Santos', 'email' => 'Maria.Santos@Example.test'])
-            ->assertCreated()->assertJsonPath('new_account', true)->assertJsonPath('activation_sent', true);
+        // A new supervisor gets a one-time setup link by e-mail. The link is not sent back to the coordinator's screen,
+        // no password is shown, and the link does not expire.
+        $sv = "/api/v1/hosts/{$host->id}/supervisors";
+        $this->postJson($sv, ['name' => 'Maria Santos', 'email' => 'Maria.Santos@Example.test'])
+            ->assertCreated()->assertJsonPath('new_account', true)->assertJsonPath('link_made', true)->assertJsonPath('emailed', true)->assertJsonPath('setup_token', null);
         $maria = User::where('email', 'maria.santos@example.test')->sole();
+        $token = $this->mailedToken($maria);
         $this->assertSame(Role::Supervisor, $maria->role);
         $this->assertSame('pending', $maria->status->value);
         $this->assertTrue($host->supervisors()->whereKey($maria->id)->exists());
-        Notification::assertSentTo($maria, AccountActivationLink::class);
-        $this->getJson("/api/v1/hosts/{$host->id}/supervisors")->assertOk()->assertJsonFragment(['name' => 'Maria Santos', 'activation' => 'link_sent']);
-        $this->postJson("/api/v1/users/{$maria->id}/activation")->assertStatus(202); // re-send
+        $this->assertDatabaseHas('account_activations', ['user_id' => $maria->id, 'token_hash' => hash('sha256', $token), 'delivery' => 'hand']);
+        Notification::assertSentTo($maria, AccountActivationLink::class, function (AccountActivationLink $mail) use ($maria, $token) {
+            $text = implode(' ', $mail->toMail($maria)->introLines).' '.$mail->toMail($maria)->actionUrl;
+
+            return str_contains($text, $token) && ! str_contains($text, 'expires');
+        });
+        $this->assertStringNotContainsString($token, DB::table('audit_logs')->get()->toJson());
+        $this->getJson($sv)->assertOk()->assertJsonFragment(['name' => 'Maria Santos', 'activation' => 'link_sent']);
+
+        // Lost: a new link replaces it. Edit of someone not set up yet also gives a new link automatically.
+        $this->postJson("{$sv}/{$maria->id}/setup-link")->assertOk()->assertJsonPath('data.emailed', true)->assertJsonPath('data.setup_token', null);
+        $again = $this->mailedToken($maria);
+        $this->getJson('/api/v1/activation/'.$token)->assertStatus(410);
+        $this->patchJson("{$sv}/{$maria->id}", ['name' => 'Maria Santos', 'email' => 'maria.santos@example.test'])->assertOk()->assertJsonPath('link_made', true)->assertJsonPath('setup_token', null);
+        $this->getJson('/api/v1/activation/'.$again)->assertStatus(410);
+
+        // Has their own password: Edit makes a link only when ticked, and their password keeps working meanwhile.
+        $maria->forceFill(['status' => 'active', 'password' => 'Own-Pass-2026!x', 'must_change_password' => false])->save();
+        $this->patchJson("{$sv}/{$maria->id}", ['name' => 'Maria Santos', 'email' => 'maria.santos@example.test'])->assertOk()->assertJsonPath('link_made', false);
+        $this->patchJson("{$sv}/{$maria->id}", ['name' => 'Maria Santos', 'email' => 'maria.santos@example.test', 'new_link' => true])->assertOk()->assertJsonPath('link_made', true)->assertJsonPath('emailed', true);
+        $this->assertTrue(Hash::check('Own-Pass-2026!x', $maria->fresh()->password));
+        $maria->forceFill(['status' => 'disabled'])->save();
+        $this->postJson("{$sv}/{$maria->id}/setup-link")->assertUnprocessable();
+        $maria->forceFill(['status' => 'active'])->save();
         $this->postJson("/api/v1/hosts/{$host->id}/supervisors", ['name' => 'Maria Santos', 'email' => 'maria.santos@example.test'])->assertUnprocessable(); // already here
 
         // An e-mail of another kind of account is refused; a supervisor of another company is only linked.
@@ -101,6 +175,47 @@ class HostOpportunityTest extends TestCase
 
         // Students cannot do this.
         $this->actingAs(User::factory()->withRole(Role::Student)->create())->postJson("/api/v1/hosts/{$host->id}/supervisors", ['name' => 'Y', 'email' => 'y@example.test'])->assertForbidden();
+    }
+
+    public function test_a_supervisor_setup_link_never_expires_and_works_once(): void
+    {
+        Notification::fake();
+        [$host, $program] = $this->setupHost();
+        $coordinator = User::factory()->withRole(Role::Coordinator)->create();
+        $coordinator->programs()->attach($program);
+        $this->actingAs($coordinator)->postJson("/api/v1/hosts/{$host->id}/supervisors", ['name' => 'Maria Santos', 'email' => 'maria@example.test'])->assertCreated();
+        $token = $this->mailedToken(User::where('email', 'maria@example.test')->sole());
+        $this->app['auth']->forgetGuards();
+
+        $this->travel(5)->years();
+        $this->getJson('/api/v1/activation/'.$token)->assertOk();
+        $this->postJson('/api/v1/activation', ['token' => $token, 'password' => 'My-Own-Pass-2026!', 'password_confirmation' => 'My-Own-Pass-2026!'])->assertOk();
+        $maria = User::where('email', 'maria@example.test')->sole();
+        $this->assertSame('active', $maria->status->value);
+        $this->assertNull($maria->email_verified_at); // a supervisor link may have been copied, so it does not prove the e-mail
+        $this->postJson('/api/v1/login', ['email' => 'maria@example.test', 'password' => 'My-Own-Pass-2026!'])->assertOk()->assertJsonPath('data.must_change_password', false);
+        $this->postJson('/api/v1/activation', ['token' => $token, 'password' => 'Other-Pass-2026!', 'password_confirmation' => 'Other-Pass-2026!'])->assertStatus(410); // once only
+    }
+
+    public function test_when_the_email_fails_the_coordinator_gets_the_link_to_copy(): void
+    {
+        config(['mail.default' => 'broken', 'mail.mailers.broken' => ['transport' => 'smtp', 'host' => '127.0.0.1', 'port' => 1, 'timeout' => 1]]);
+        [$host, $program] = $this->setupHost();
+        $coordinator = User::factory()->withRole(Role::Coordinator)->create();
+        $coordinator->programs()->attach($program);
+        $token = $this->actingAs($coordinator)->postJson("/api/v1/hosts/{$host->id}/supervisors", ['name' => 'Maria Santos', 'email' => 'maria@example.test'])
+            ->assertCreated()->assertJsonPath('link_made', true)->assertJsonPath('emailed', false)->json('setup_token');
+        $this->assertSame(64, strlen($token));
+        $this->getJson('/api/v1/activation/'.$token)->assertOk();
+    }
+
+    /** The token inside the latest activation e-mail sent to this person. */
+    private function mailedToken(User $user): string
+    {
+        $url = Notification::sent($user, AccountActivationLink::class)->last()->toMail($user)->actionUrl;
+        parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+
+        return $query['token'];
     }
 
     public function test_coordinator_cannot_manage_capacity_of_another_program_at_a_shared_host(): void

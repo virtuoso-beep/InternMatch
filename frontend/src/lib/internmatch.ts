@@ -1,6 +1,7 @@
 export type RoleKey = "student" | "coordinator" | "supervisor" | "dean" | "admin";
 
-export type NavItem = { label: string; section: string };
+/** `about`: one line on the settings page of the coordinator. */
+export type NavItem = { label: string; section: string; about?: string };
 export type NavGroup = { group: string; items: NavItem[] };
 
 export type RoleConfig = {
@@ -13,6 +14,7 @@ export type RoleConfig = {
   nav: NavGroup[];
 };
 
+// Except for the administrator, each group is one line in the menu and its pages are the tabs at the top (SubTabs).
 export const ROLES: Record<RoleKey, RoleConfig> = {
   student: {
     key: "student",
@@ -22,24 +24,18 @@ export const ROLES: Record<RoleKey, RoleConfig> = {
     initials: "TT",
     base: "/student",
     nav: [
+      { group: "Dashboard", items: [{ label: "Dashboard", section: "" }] },
+      { group: "Skills", items: [{ label: "Skills", section: "competencies" }] },
       {
-        group: "Main",
+        group: "Companies",
         items: [
-          { label: "Dashboard", section: "" },
-
-          { label: "Competencies", section: "competencies" },
-          { label: "Opportunities", section: "opportunities" },
-          { label: "Recommendations", section: "recommendations" },
+          { label: "Suggestions", section: "recommendations" },
+          { label: "Openings", section: "opportunities" },
+          { label: "Map", section: "map" },
         ],
       },
-      {
-        group: "Internship",
-        items: [
-          { label: "My Internship", section: "internship" },
-          { label: "Requirements", section: "requirements" },
-          { label: "Accessibility Map", section: "map" },
-        ],
-      },
+      { group: "My internship", items: [{ label: "My internship", section: "internship" }] },
+      { group: "Requirements", items: [{ label: "Requirements", section: "requirements" }] },
     ],
   },
   coordinator: {
@@ -50,35 +46,66 @@ export const ROLES: Record<RoleKey, RoleConfig> = {
     initials: "AP",
     base: "/coordinator",
     nav: [
-      { group: "Overview", items: [{ label: "Dashboard", section: "" }] },
+      { group: "Dashboard", items: [{ label: "Dashboard", section: "" }] },
+      {
+        group: "Students",
+        items: [
+          { label: "All students", section: "students" },
+          { label: "Requirements", section: "requirements" },
+          { label: "Import from Excel", section: "student-import" },
+        ],
+      },
+      {
+        group: "Companies",
+        items: [
+          { label: "All companies", section: "hosts" },
+          { label: "Agreements", section: "moa" },
+          { label: "Openings", section: "opportunities" },
+          { label: "Map", section: "map" },
+        ],
+      },
       {
         group: "Placement",
         items: [
-          // Work order: who the students are, where they can go, then matching and approvals.
-          { label: "Student Profiles", section: "students" },
-          { label: "Host Establishments", section: "hosts" },
-          { label: "Agreements (MOA)", section: "moa" },
-          { label: "Opportunities", section: "opportunities" },
-          { label: "Recommendations", section: "recommendations" },
-          { label: "Pending Approvals", section: "approvals" },
-          { label: "Dean Approvals", section: "dean-approvals" },
-          { label: "Final Placement List", section: "placement-list" },
+          { label: "AI suggestions", section: "recommendations" },
+          { label: "To approve", section: "approvals" },
+          { label: "Final list", section: "placement-list" },
+          { label: "Sent to the Dean", section: "dean-approvals" },
         ],
       },
       {
         group: "Monitoring",
         items: [
-          { label: "Internship Progress", section: "progress" },
-          { label: "Monitoring Settings", section: "monitoring-settings" },
-          { label: "Requirements", section: "requirements" },
+          { label: "Hours", section: "progress" },
           { label: "Evaluations", section: "evaluations" },
         ],
       },
+      { group: "Reports", items: [{ label: "Reports", section: "analytics" }] },
       {
-        group: "Insights",
+        group: "Settings",
         items: [
-          { label: "Analytics", section: "analytics" },
-          { label: "Accessibility Map", section: "map" },
+          { label: "All settings", section: "all-settings" },
+          {
+            label: "Monitoring Settings",
+            section: "monitoring-settings",
+            about: "Reports, health checks and alerts",
+          },
+          {
+            label: "Programs & Curriculum",
+            section: "programs",
+            about: "Required hours and skills",
+          },
+          { label: "Academic Terms", section: "terms", about: "Semesters and their dates" },
+          { label: "User Accounts", section: "users", about: "Add people and manage access" },
+          { label: "Roles & Permissions", section: "roles", about: "What each role can do" },
+          {
+            label: "AI Matching Model",
+            section: "ai-model",
+            about: "How well the AI suggests companies",
+          },
+          { label: "Chat Availability", section: "chat-settings", about: "When people can chat" },
+          { label: "Backup & Recovery", section: "backup", about: "Save and restore data" },
+          { label: "System Settings", section: "settings", about: "General system options" },
         ],
       },
     ],
@@ -91,21 +118,16 @@ export const ROLES: Record<RoleKey, RoleConfig> = {
     initials: "RF",
     base: "/supervisor",
     nav: [
-      { group: "Overview", items: [{ label: "Dashboard", section: "" }] },
+      { group: "Dashboard", items: [{ label: "Dashboard", section: "" }] },
+      { group: "Interns", items: [{ label: "Interns", section: "interns" }] },
+      { group: "Hours", items: [{ label: "Hours", section: "attendance" }] },
+      { group: "Evaluations", items: [{ label: "Evaluations", section: "evaluations" }] },
       {
-        group: "Interns",
+        group: "Company",
         items: [
-          { label: "Assigned Interns", section: "interns" },
-          { label: "Attendance & Hours", section: "attendance" },
-          { label: "Evaluations", section: "evaluations" },
-        ],
-      },
-      {
-        group: "Establishment",
-        items: [
-          { label: "Company Profile", section: "company" },
-          { label: "Internship Opportunities", section: "opportunities" },
-          { label: "Agreements (MOA)", section: "moa" },
+          { label: "Profile", section: "company" },
+          { label: "Openings", section: "opportunities" },
+          { label: "Agreements", section: "moa" },
         ],
       },
     ],
@@ -118,29 +140,29 @@ export const ROLES: Record<RoleKey, RoleConfig> = {
     initials: "RV",
     base: "/dean",
     nav: [
+      { group: "Dashboard", items: [{ label: "Dashboard", section: "" }] },
       {
-        group: "Overview",
+        group: "Approvals",
         items: [
-          { label: "Executive Dashboard", section: "" },
-          { label: "Approvals", section: "approvals" },
-          { label: "Final Placement Lists", section: "placement-lists" },
+          { label: "To approve", section: "approvals" },
+          { label: "Final lists", section: "placement-lists" },
         ],
       },
       {
         group: "Programs",
         items: [
-          { label: "Program Performance", section: "performance" },
-          { label: "Host Establishments", section: "hosts" },
-          { label: "Placement Equity", section: "equity" },
+          { label: "Performance", section: "performance" },
+          { label: "Distance", section: "equity" },
         ],
       },
+      { group: "Companies", items: [{ label: "Companies", section: "hosts" }] },
       {
-        group: "Reporting",
+        group: "Reports",
         items: [
-          { label: "Analytics", section: "analytics" },
-          { label: "Accreditation Reports", section: "accreditation" },
-          { label: "Export Data", section: "export" },
-          { label: "Audit Trail", section: "audit" },
+          { label: "Overview", section: "analytics" },
+          { label: "Accreditation", section: "accreditation" },
+          { label: "Export data", section: "export" },
+          { label: "Audit trail", section: "audit" },
         ],
       },
     ],

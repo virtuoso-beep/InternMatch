@@ -41,9 +41,10 @@ class DepartmentRoster
                 $program->update(['name' => $name, 'cluster' => $department, 'is_active' => true]);
             }
             foreach (self::COORDINATORS as $email => [$name, $code]) {
-                $user = User::withTrashed()->where('email', $email)->lockForUpdate()->first();
+                // The roster is the real department: test accounts are a separate world and are never read or changed.
+                $user = User::withTrashed()->where('email', $email)->where('is_synthetic', false)->lockForUpdate()->first();
                 if ($email === 'r.misa@umindanao.edu.ph' && ! $user) {
-                    $user = User::withTrashed()->where('email', 'r.misa@example.com')->lockForUpdate()->first();
+                    $user = User::withTrashed()->where('email', 'r.misa@example.com')->where('is_synthetic', false)->lockForUpdate()->first();
                 }
                 if ($user && $user->role !== Role::Coordinator) {
                     throw new RuntimeException("Roster email belongs to a non-coordinator: {$email}");
@@ -61,7 +62,7 @@ class DepartmentRoster
                 CoordinatorAssignment::set($user, [Program::where('code', $code)->sole()->id]);
                 $user->programTerms()->detach();
             }
-            foreach (User::where('role', Role::Coordinator)->whereNotIn('email', array_keys(self::COORDINATORS))->lockForUpdate()->get() as $user) {
+            foreach (User::where('role', Role::Coordinator)->where('is_synthetic', false)->whereNotIn('email', array_keys(self::COORDINATORS))->lockForUpdate()->get() as $user) {
                 self::audit($user, 'account.retired', $user->only(['name', 'email', 'status']) + ['program_ids' => $user->programs()->pluck('programs.id')->all()]);
                 CoordinatorAssignment::set($user, []);
                 $user->programTerms()->detach();

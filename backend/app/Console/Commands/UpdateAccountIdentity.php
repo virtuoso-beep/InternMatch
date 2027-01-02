@@ -18,6 +18,7 @@ class UpdateAccountIdentity extends Command
 {
     protected $signature = 'internmatch:update-account-identity
         {email : Current e-mail of the account}
+        {--test : The test account with this e-mail (test and real accounts are separate)}
         {--name= : New display name}
         {--new-email= : New e-mail address}
         {--actor= : E-mail of the admin recorded as making the change}';
@@ -26,8 +27,8 @@ class UpdateAccountIdentity extends Command
 
     public function handle(): int
     {
-        $user = User::withTrashed()->where('email', (string) $this->argument('email'))->first();
-        $actor = User::where('email', (string) $this->option('actor'))->first();
+        $user = User::withTrashed()->where('email', (string) $this->argument('email'))->where('is_synthetic', (bool) $this->option('test'))->first();
+        $actor = User::where('email', (string) $this->option('actor'))->where('is_synthetic', false)->first();
         $changes = array_filter(['name' => $this->option('name'), 'email' => $this->option('new-email')], fn ($v) => $v !== null && $v !== '');
         $errors = [];
         if (! $user) {
@@ -41,7 +42,7 @@ class UpdateAccountIdentity extends Command
         }
         $validator = Validator::make($changes, ['name' => ['sometimes', 'string', 'min:2', 'max:255'], 'email' => ['sometimes', 'email:rfc', 'max:255']]);
         array_push($errors, ...$validator->errors()->all());
-        if ($user && isset($changes['email']) && User::withTrashed()->where('email', $changes['email'])->whereKeyNot($user->id)->exists()) {
+        if ($user && isset($changes['email']) && User::withTrashed()->where('email', $changes['email'])->where('is_synthetic', (bool) $user->is_synthetic)->whereKeyNot($user->id)->exists()) {
             $errors[] = "{$changes['email']} already belongs to another account.";
         }
         if ($errors) {

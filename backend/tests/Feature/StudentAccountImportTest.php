@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Enums\AccountStatus;
 use App\Enums\Role;
+use App\Jobs\SendImportActivationLink;
 use App\Models\AcademicTerm;
 use App\Models\Program;
 use App\Models\Student;
@@ -14,6 +15,7 @@ use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use Tests\TestCase;
@@ -91,6 +93,7 @@ class StudentAccountImportTest extends TestCase
     public function test_new_accounts_are_pending_and_activated_only_through_an_emailed_link(): void
     {
         Notification::fake();
+        config(['queue.default' => 'sync']); // the worker's job runs at once
         [$actor, $program, $term] = $this->setupData();
         [$id, $missing] = $this->preview($actor, $program, $term, [$this->row(['email' => ''])]);
         $this->assertNotEmpty($missing['rows'][0]['errors']); // spec §17A-B: e-mail required for a new account
@@ -213,5 +216,25 @@ class StudentAccountImportTest extends TestCase
         $program->update(['is_active' => false]);
         $this->getJson("/api/v1/coordinator-students/$enrollment->id/history")->assertNotFound();
         $this->postJson("/api/v1/coordinator-imports/$id/credentials")->assertNotFound();
+    }
+
+    public function test_activation_links_are_sent_by_the_worker_and_a_failed_email_is_shown_in_the_history(): void
+    {
+        Queue::fake();
+        [$actor, $program, $term] = $this->setupData();
+        [$id, $preview] = $this->preview($actor, $program, $term, [$this->row(), $this->row(['student_id' => '001235', 'email' => 'second.student@example.com', 'last_name' => 'Second'])]);
+        $this->confirm($id, $preview)->assertOk()->assertJsonPath('activation_links_sent', 2)->assertJsonPath('activation_email_failed', 0);
+        Queue::assertPushed(SendImportActivationLink::class, 2);
+
+        // Two students of one import never share a usable password: neither can sign in before activating.
+        $this->assertSame(2, User::where('role', Role::Student)->where('status', 'pending')->count());
+
+        $job = Queue::pushed(SendImportActivationLink::class)->first(fn ($job) => $job->studentId === '001234');
+        $job->failed();
+        $job->failed(); // reported twice: counted once
+        $result = json_decode(DB::table('excel_imports')->where('id', $id)->value('result'), true);
+        $this->assertSame([1, 1], [$result['activation_links_sent'], $result['activation_email_failed']]);
+        $this->assertSame('email_failed', collect($result['rows'])->firstWhere('student_id', '001234')['activation']);
+        $this->assertSame('link_sent', collect($result['rows'])->firstWhere('student_id', '001235')['activation']);
     }
 }

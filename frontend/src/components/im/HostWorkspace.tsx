@@ -1,3 +1,5 @@
+import { useSimpleLook } from "./look";
+import { pageRows } from "@/lib/smallScreen";
 import { capitalizeName } from "@/lib/personName";
 import { termName as termLabel, termWithDates } from "@/lib/term";
 import { displayPhone } from "@/lib/phone";
@@ -8,8 +10,9 @@ import { HostInterns } from "./HostInterns";
 import { HostSupervisors } from "./HostSupervisors";
 import { ArchiveTabs } from "./TermBar";
 import { useEffect, useState } from "react";
-import { api, mutate } from "@/lib/api";
-import { Plus } from "lucide-react";
+import { listApi, api, mutate } from "@/lib/api";
+import { MapPin, MapPinned, Phone, Plus, SquarePen } from "lucide-react";
+import type { ReactNode } from "react";
 import { toast } from "sonner";
 import {
   Button,
@@ -47,8 +50,14 @@ type Host = {
   contact_number: string | null;
   latitude: string | null;
   longitude: string | null;
+  in_campus?: boolean;
+  /** Who the company accepts: null = all students, "male" or "female" = that sex only. */
+  accepts_sex?: string | null;
   archived_at?: string | null;
 };
+/** A company without a saved place on the map. */
+const unmapped = (host: Host) => host.latitude == null || host.longitude == null;
+
 export function HostWorkspace() {
   const user = useSessionUser();
   const [hosts, setHosts] = useState<Host[] | null>(null);
@@ -58,7 +67,11 @@ export function HostWorkspace() {
   const [last, setLast] = useState(1);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
-  const [coordinates, setCoordinates] = useState("");
+  // The dashboard opens the page on the companies that still need a location.
+  const [coordinates, setCoordinates] = useState(() =>
+    new URLSearchParams(window.location.search).get("show") === "missing" ? "missing" : "",
+  );
+  const simple = useSimpleLook();
   const [selected, setSelected] = useState<number | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   // Admins and coordinators get the list (details open in a window); a supervisor sees their company profile.
@@ -86,7 +99,7 @@ export function HostWorkspace() {
     if (term) params.set("search", term);
     if (coordinates) params.set("location", coordinates);
     Promise.all([
-      api<{
+      listApi<{
         data: Host[];
         last_page: number;
         total?: number;
@@ -110,34 +123,43 @@ export function HostWorkspace() {
       active = false;
     };
   }, [page, revision, showArchived, term, coordinates]);
+  const archiveTabs = (
+    <ArchiveTabs
+      label="Establishments"
+      value={showArchived ? "archive" : "current"}
+      onChange={(next) => {
+        setSelected(null);
+        setPage(1);
+        setShowArchived(next === "archive");
+      }}
+    />
+  );
   return (
     <>
-      <PageHeader
-        title={user.role === "supervisor" ? "Company profile" : "Host establishments"}
-        subtitle="Contact details and coordinates for establishments in your access scope."
-        action={
-          listView && (
-            <>
-              <ArchiveTabs
-                label="Establishments"
-                value={showArchived ? "archive" : "current"}
-                onChange={(next) => {
-                  setSelected(null);
-                  setPage(1);
-                  setShowArchived(next === "archive");
-                }}
-              />
-              <ExcelImportButton module="host" onImported={() => setRevision((v) => v + 1)} />
-              {reference && (
-                <CreateHost
-                  reference={reference}
-                  onCreated={() => setRevision((value) => value + 1)}
-                />
-              )}
-            </>
-          )
-        }
-      />
+      {user.role !== "supervisor" && (
+        <PageHeader
+          title={simple ? "Companies" : "Host establishments"}
+          subtitle={
+            simple
+              ? "Companies that accept your interns."
+              : "Companies that accept your interns. Open one for its slots, supervisors and agreement."
+          }
+          action={
+            listView && (
+              <>
+                {!simple && archiveTabs}
+                <ExcelImportButton module="host" onImported={() => setRevision((v) => v + 1)} />
+                {reference && (
+                  <CreateHost
+                    reference={reference}
+                    onCreated={() => setRevision((value) => value + 1)}
+                  />
+                )}
+              </>
+            )
+          }
+        />
+      )}
       {error && (
         <p role="alert" className="mb-4 text-sm text-destructive">
           {error}
@@ -164,9 +186,12 @@ export function HostWorkspace() {
             search={{
               value: search,
               onChange: setSearch,
-              placeholder: "Find a company, code or city",
+              placeholder: simple ? "Search by company or city" : "Find a company, code or city",
             }}
-          ></ListToolbar>
+            filtered={showArchived ? "Archive" : undefined}
+          >
+            {simple && archiveTabs}
+          </ListToolbar>
           {!hosts && !error && (
             <p role="status" className="py-10 text-center text-sm text-muted-foreground">
               Loading establishments…
@@ -193,33 +218,46 @@ export function HostWorkspace() {
                   )}
                 </p>
               ) : (
-                <Table head={["Company", "City", "Contact", "Location", ""]}>
+                <Table head={["Company", "City", simple ? "Map location" : "Contact", ""]}>
                   {visible.map((host) => (
                     <Row key={host.id}>
                       <td>
-                        <span className="font-semibold">{host.name}</span>{" "}
-                        {host.archived_at && <Pill tone="muted">Archived</Pill>}
-                        <span className="block text-xs text-muted-foreground">{host.code}</span>
+                        <div>
+                          <span className="font-semibold">{host.name}</span>{" "}
+                          {host.archived_at && <Pill tone="muted">Archived</Pill>}
+                          {!simple && (
+                            <span className="block text-xs text-muted-foreground">{host.code}</span>
+                          )}
+                        </div>
                       </td>
-                      <td>{host.city || "Not recorded"}</td>
                       <td>
-                        {host.contact_name || "Not recorded"}
-                        {host.contact_email && (
-                          <span className="block text-xs text-muted-foreground">
-                            {host.contact_email}
+                        {host.city || "Not recorded"}
+                        {!simple && unmapped(host) && (
+                          <span className="mt-1 block">
+                            <Pill tone="warn">Map location missing</Pill>
                           </span>
                         )}
                       </td>
                       <td>
-                        {host.latitude != null && host.longitude != null ? (
-                          <Pill tone="success">Recorded</Pill>
+                        {simple ? (
+                          <Pill tone={unmapped(host) ? "danger" : "success"}>
+                            {unmapped(host) ? "Missing" : "On the map"}
+                          </Pill>
                         ) : (
-                          <Pill tone="warn">Missing</Pill>
+                          <>
+                            {host.contact_name || "Not recorded"}
+                            {host.contact_email && (
+                              <span className="block text-xs text-muted-foreground">
+                                {host.contact_email}
+                              </span>
+                            )}
+                          </>
                         )}
                       </td>
                       <td className="text-right">
                         <Button size="sm" variant="outline" onClick={() => setSelected(host.id)}>
-                          View <span className="sr-only">{host.name}</span>
+                          {simple && unmapped(host) && !host.archived_at ? "Add location" : "View"}{" "}
+                          <span className="sr-only">{host.name}</span>
                         </Button>
                       </td>
                     </Row>
@@ -233,7 +271,7 @@ export function HostWorkspace() {
             lastPage={last}
             total={total}
             perPage={50}
-            noun="establishments"
+            noun={simple ? "companies" : "establishments"}
             onPage={(next) => {
               setSelected(null);
               setPage(next);
@@ -272,39 +310,50 @@ export function HostWorkspace() {
           {hosts?.length === 0 && <Card>No host establishments are assigned to your account.</Card>}
           {hosts?.map((host) => (
             <div key={host.id}>
-              <div className="grid items-start gap-5 xl:grid-cols-[2fr_1fr]">
+              <div className="grid items-start gap-5 lg:grid-cols-2">
                 <HostForm
                   key={`${host.id}:${host.archived_at ?? ""}`}
+                  profile={user.role === "supervisor"}
                   host={host}
                   onChanged={() => {
                     setSelected(null);
                     setRevision((value) => value + 1);
                   }}
                 />
-                {reference && (
-                  <Card>
-                    <CardTitle>Program capacity</CardTitle>
-                    <HostCapacity
-                      host={host}
-                      reference={reference}
-                      readOnly={Boolean(host.archived_at)}
-                    />
-                  </Card>
-                )}
+                {reference &&
+                  (user.role === "supervisor" ? (
+                    <Card>
+                      <HostCapacity
+                        compact
+                        host={host}
+                        reference={reference}
+                        readOnly={Boolean(host.archived_at)}
+                      />
+                    </Card>
+                  ) : (
+                    <Card>
+                      <CardTitle>Program capacity</CardTitle>
+                      <HostCapacity
+                        host={host}
+                        reference={reference}
+                        readOnly={Boolean(host.archived_at)}
+                      />
+                    </Card>
+                  ))}
               </div>
               {user.role === "coordinator" && !host.archived_at && (
                 <div className="mt-5">
                   <HostEndorsements hostId={host.id} />
                 </div>
               )}
+              <div className="mt-5">
+                <HostInterns hostId={host.id} bySemester={user.role === "supervisor"} />
+              </div>
               {user.role === "supervisor" && (
                 <div className="mt-5">
                   <EndorsedStudents hostId={host.id} />
                 </div>
               )}
-              <div className="mt-5">
-                <HostInterns hostId={host.id} />
-              </div>
             </div>
           ))}
         </div>
@@ -320,6 +369,7 @@ function CreateHost({
   reference: PlacementReference;
   onCreated: () => void;
 }) {
+  const simple = useSimpleLook();
   const [creating, setCreating] = useState(false);
   const empty = {
     code: "",
@@ -341,7 +391,6 @@ function CreateHost({
   return (
     <>
       <Button
-        variant="outline"
         onClick={() => {
           setError(null);
           setCreating(true);
@@ -354,12 +403,12 @@ function CreateHost({
         }}
       >
         <Plus size={16} aria-hidden="true" />
-        Add host
+        {simple ? "Add company" : "Add host"}
       </Button>
       <FormModal
         open={creating}
         onClose={close}
-        title="Add host establishment"
+        title={simple ? "Add company" : "Add host establishment"}
         description="Record the establishment and its first program capacity."
         submitLabel="Save establishment"
         busy={busy}
@@ -556,10 +605,13 @@ function HostCapacity({
   host,
   reference,
   readOnly,
+  compact = false,
 }: {
   host: Host;
   reference: PlacementReference;
   readOnly: boolean;
+  /** The company supervisor's page: this semester's free slots first, then one short line per semester. */
+  compact?: boolean;
 }) {
   const [rows, setRows] = useState<CapacityRow[] | null>(null);
   const [message, setMessage] = useState("");
@@ -583,7 +635,7 @@ function HostCapacity({
   const perPage = 8;
   const list = rows ?? [];
   const lastPage = Math.max(1, Math.ceil(list.length / perPage));
-  const shown = list.slice((page - 1) * perPage, page * perPage);
+  const shown = pageRows(list, page, perPage);
   const programCode = (row: CapacityRow) =>
     row.program_code ??
     reference.programs.find((item) => item.id === row.program_id)?.code ??
@@ -607,97 +659,179 @@ function HostCapacity({
     setError(null);
     setOpen(true);
   };
+  const now = list.filter((row) => row.term_is_active && !row.term_archived);
+  const nowSlots = now.reduce((sum, row) => sum + row.capacity, 0);
+  const nowFree = now.reduce((sum, row) => sum + Math.max(0, row.capacity - (row.used ?? 0)), 0);
+  const nowCodes = [...new Set(now.map(programCode))].join(", ");
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-muted-foreground">
-          How many interns of each program {host.name} can take in a semester.
-        </p>
-        {!readOnly && (
-          <Button variant="outline" onClick={() => openForm()}>
-            <Plus size={16} aria-hidden="true" />
-            Add program capacity
-          </Button>
-        )}
-      </div>
-      {message && <p role="alert">{message}</p>}
-      {rows === null && !message && <p role="status">Loading capacity…</p>}
-      {rows !== null && list.length === 0 && (
-        <p className="rounded-lg border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
-          No program capacity yet. Add one so students of that program can be placed here.
-        </p>
-      )}
-      {shown.length > 0 && (
-        <div className="overflow-x-auto rounded-lg border border-border">
-          <table className="w-full text-sm">
-            <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
-              <tr>
-                <th className="px-3 py-2 font-medium">Program</th>
-                <th className="px-3 py-2 font-medium">Semester</th>
-                <th className="px-3 py-2 text-right font-medium">Slots</th>
-                <th className="px-3 py-2 text-right font-medium">Taken</th>
-                <th className="px-3 py-2 text-right font-medium">Left</th>
-                {!readOnly && (
-                  <th className="px-3 py-2 font-medium">
-                    <span className="sr-only">Actions</span>
-                  </th>
-                )}
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((row) => {
-                const used = row.used ?? 0;
-                const left = Math.max(0, row.capacity - used);
-                return (
-                  <tr
-                    key={`${row.program_id}:${row.academic_term_id}`}
-                    className="border-t border-border"
-                  >
-                    <td className="px-3 py-2 font-medium">{programCode(row)}</td>
-                    <td className="px-3 py-2">
-                      {termText(row)}
-                      {row.term_is_active && (
-                        <span className="ml-2">
-                          <Pill tone="info">Current</Pill>
-                        </span>
-                      )}
-                      {row.term_archived && (
-                        <span className="ml-2">
-                          <Pill tone="muted">Archived</Pill>
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-3 py-2 text-right tabular-nums">{row.capacity}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{used}</td>
-                    <td className="px-3 py-2 text-right">
-                      <Pill tone={left === 0 ? "warn" : "success"}>
-                        {left === 0 ? "Full" : `${left} left`}
-                      </Pill>
-                    </td>
-                    {!readOnly && (
-                      <td className="px-3 py-2 text-right">
-                        {!row.term_archived && (
-                          <Button size="sm" variant="outline" onClick={() => openForm(row)}>
-                            Edit
-                          </Button>
-                        )}
-                      </td>
+      {compact && (
+        <div className="space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <h2 className="text-lg font-semibold">Slots for interns</h2>
+            {!readOnly && (
+              <Button variant="outline" onClick={() => openForm()}>
+                Add slots
+              </Button>
+            )}
+          </div>
+          {message && <p role="alert">{message}</p>}
+          {rows === null && !message && <p role="status">Loading slots…</p>}
+          {rows !== null && list.length === 0 && (
+            <p className="rounded-lg border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
+              No slots yet. Add some so students of a program can be placed here.
+            </p>
+          )}
+          {now.length > 0 && (
+            <div>
+              <p className="text-muted-foreground">
+                <span className="text-4xl font-semibold text-foreground">{nowFree}</span> of{" "}
+                {nowSlots} {nowCodes} slots free this semester
+              </p>
+              <div className="mt-3 h-2 overflow-hidden rounded-full bg-muted">
+                <div
+                  className="h-full rounded-full bg-brand"
+                  style={{ width: `${nowSlots ? ((nowSlots - nowFree) / nowSlots) * 100 : 0}%` }}
+                />
+              </div>
+            </div>
+          )}
+          {shown.length > 0 && (
+            <ul className="divide-y divide-border border-t border-border text-sm">
+              {shown.map((row) => (
+                <li
+                  key={`${row.program_id}:${row.academic_term_id}`}
+                  className="flex items-center justify-between gap-3 py-3"
+                >
+                  <span className="min-w-0">
+                    {list.some((other) => other !== row && programCode(other) !== programCode(row))
+                      ? `${programCode(row)} · `
+                      : ""}
+                    {termText(row)}
+                  </span>
+                  <span className="flex shrink-0 items-center gap-3">
+                    <span className="text-muted-foreground tabular-nums">
+                      {row.used ?? 0} of {row.capacity} taken
+                    </span>
+                    {!readOnly && !row.term_archived && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        aria-label={`Edit slots, ${programCode(row)} ${termText(row)}`}
+                        onClick={() => openForm(row)}
+                      >
+                        Edit
+                      </Button>
                     )}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <ListPager
+            page={page}
+            lastPage={lastPage}
+            total={list.length}
+            perPage={perPage}
+            noun="capacities"
+            onPage={setPage}
+          />
         </div>
       )}
-      <ListPager
-        page={page}
-        lastPage={lastPage}
-        total={list.length}
-        perPage={perPage}
-        noun="capacities"
-        onPage={setPage}
-      />
+      {!compact && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm text-muted-foreground">
+              How many interns of each program {host.name} can take in a semester. Students of that
+              program see this company automatically when it has slots and a valid MOA.
+            </p>
+            {!readOnly && (
+              <Button variant="outline" onClick={() => openForm()}>
+                <Plus size={16} aria-hidden="true" />
+                Add program capacity
+              </Button>
+            )}
+          </div>
+          {message && <p role="alert">{message}</p>}
+          {rows === null && !message && <p role="status">Loading capacity…</p>}
+          {rows !== null && list.length === 0 && (
+            <p className="rounded-lg border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
+              No program capacity yet. Add one so students of that program can be placed here.
+            </p>
+          )}
+          {shown.length > 0 && (
+            <div className="overflow-x-auto rounded-lg border border-border">
+              <table className="w-full text-sm">
+                <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
+                  <tr>
+                    <th className="px-3 py-2 font-medium">Program</th>
+                    <th className="px-3 py-2 font-medium">Semester</th>
+                    <th className="px-3 py-2 text-right font-medium">Slots</th>
+                    <th className="px-3 py-2 text-right font-medium">Taken</th>
+                    <th className="px-3 py-2 text-right font-medium">Left</th>
+                    {!readOnly && (
+                      <th className="px-3 py-2 font-medium">
+                        <span className="sr-only">Actions</span>
+                      </th>
+                    )}
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((row) => {
+                    const used = row.used ?? 0;
+                    const left = Math.max(0, row.capacity - used);
+                    return (
+                      <tr
+                        key={`${row.program_id}:${row.academic_term_id}`}
+                        className="border-t border-border"
+                      >
+                        <td className="px-3 py-2 font-medium">{programCode(row)}</td>
+                        <td className="px-3 py-2">
+                          {termText(row)}
+                          {row.term_is_active && (
+                            <span className="ml-2">
+                              <Pill tone="info">Current</Pill>
+                            </span>
+                          )}
+                          {row.term_archived && (
+                            <span className="ml-2">
+                              <Pill tone="muted">Archived</Pill>
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 text-right tabular-nums">{row.capacity}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{used}</td>
+                        <td className="px-3 py-2 text-right">
+                          <Pill tone={left === 0 ? "warn" : "success"}>
+                            {left === 0 ? "Full" : `${left} left`}
+                          </Pill>
+                        </td>
+                        {!readOnly && (
+                          <td className="px-3 py-2 text-right">
+                            {!row.term_archived && (
+                              <Button size="sm" variant="outline" onClick={() => openForm(row)}>
+                                Edit
+                              </Button>
+                            )}
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <ListPager
+            page={page}
+            lastPage={lastPage}
+            total={list.length}
+            perPage={perPage}
+            noun="capacities"
+            onPage={setPage}
+          />
+        </>
+      )}
       <FormModal
         open={open}
         onClose={() => setOpen(false)}
@@ -767,7 +901,16 @@ function HostCapacity({
   );
 }
 
-function HostForm({ host, onChanged }: { host: Host; onChanged: () => void }) {
+function HostForm({
+  host,
+  onChanged,
+  profile = false,
+}: {
+  host: Host;
+  onChanged: () => void;
+  /** The company supervisor's page: the name as the heading, then "About the company". */
+  profile?: boolean;
+}) {
   const user = useSessionUser();
   const [saved, setSaved] = useState(host);
   const [value, setValue] = useState(host);
@@ -786,6 +929,7 @@ function HostForm({ host, onChanged }: { host: Host; onChanged: () => void }) {
     ["latitude", "Latitude"],
     ["longitude", "Longitude"],
   ] as const;
+  const manages = user.role === "admin" || user.role === "coordinator";
   /** Save the edit form. An untouched contact number is not sent, so an old one never blocks other fields. */
   const save = async () => {
     const numberChanged = (value.contact_number ?? "") !== (saved.contact_number ?? "");
@@ -799,6 +943,9 @@ function HostForm({ host, onChanged }: { host: Host; onChanged: () => void }) {
       ),
       ...(numberChanged ? { contact_number: phone.number } : {}),
       description: value.description || null,
+      ...(manages
+        ? { in_campus: Boolean(value.in_campus), accepts_sex: value.accepts_sex || null }
+        : {}),
     };
     try {
       const result = await mutate<{ data: Host }>(`/hosts/${host.id}`, payload, "PATCH");
@@ -813,85 +960,8 @@ function HostForm({ host, onChanged }: { host: Host; onChanged: () => void }) {
     }
   };
   const archived = Boolean(saved.archived_at);
-  const manages = user.role === "admin" || user.role === "coordinator";
-  return (
-    <Card>
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-        <CardTitle>
-          Establishment details · {saved.code} {archived && <Pill tone="muted">Archived</Pill>}
-        </CardTitle>
-        <div className="flex flex-wrap gap-2">
-          {!archived && (
-            <Button
-              variant="outline"
-              onClick={() => {
-                setValue(saved);
-                setError(null);
-                setEditing(true);
-              }}
-            >
-              Edit profile
-            </Button>
-          )}
-          {manages && !archived && (
-            <ConfirmButton
-              tone="danger"
-              title={`Archive ${saved.name}?`}
-              description="The establishment is hidden from lists and is no longer offered for new recommendations or placements. Its history is kept, and you can restore it later. Establishments with pending, approved or active placements cannot be archived."
-              confirmLabel="Archive"
-              success="Establishment archived"
-              onConfirm={() => mutate(`/hosts/${saved.id}/archive`, {})}
-              onDone={onChanged}
-            >
-              Archive
-            </ConfirmButton>
-          )}
-          {manages && archived && (
-            <ConfirmButton
-              title={`Restore ${saved.name}?`}
-              description="The establishment returns to the lists and can be used for new opportunities and placements."
-              confirmLabel="Restore"
-              success="Establishment restored"
-              onConfirm={() => mutate(`/hosts/${saved.id}/restore`, {})}
-              onDone={onChanged}
-            >
-              Restore
-            </ConfirmButton>
-          )}
-          {manages && (
-            <ConfirmButton
-              tone="danger"
-              variant="outline"
-              title={`Delete ${saved.name}?`}
-              description="Only an establishment that has never had opportunities, agreements or placements can be deleted. This cannot be undone. Anything with history must be archived instead."
-              confirmLabel="Delete"
-              success="Establishment deleted"
-              onConfirm={() => mutate(`/hosts/${saved.id}`, undefined, "DELETE")}
-              onDone={onChanged}
-            >
-              Delete
-            </ConfirmButton>
-          )}
-        </div>
-      </div>
-      <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
-        {fields.map(([key, label]) => (
-          <div key={key} className={key === "address" ? "sm:col-span-2" : undefined}>
-            <dt className="mb-0.5 text-xs text-muted-foreground">{label}</dt>
-            <dd className="break-words">
-              {key === "contact_number"
-                ? displayPhone(saved.contact_number) || "Not provided"
-                : (saved[key] ?? "Not provided")}
-            </dd>
-          </div>
-        ))}
-        <div className="sm:col-span-2 lg:col-span-3">
-          <dt className="text-xs text-muted-foreground">About the establishment</dt>
-          <dd className="mt-0.5 whitespace-pre-wrap">
-            {saved.description || "No description provided."}
-          </dd>
-        </div>
-      </dl>
+  const modals = (
+    <>
       <FormModal
         open={editing}
         size="lg"
@@ -979,6 +1049,44 @@ function HostForm({ host, onChanged }: { host: Host; onChanged: () => void }) {
             }
           />
         </FormField>
+        {manages && (
+          <label className="flex items-start gap-3 rounded-lg border border-border p-3 text-sm">
+            <input
+              type="checkbox"
+              name="in_campus"
+              className="mt-1"
+              checked={Boolean(value.in_campus)}
+              onChange={(event) =>
+                setValue((current) => ({ ...current, in_campus: event.target.checked }))
+              }
+            />
+            <span>
+              <span className="font-medium">In-campus training</span>
+              <span className="block text-muted-foreground">
+                Every student must train here. Students see it as required, never as a choice in
+                recommendations or placements.
+              </span>
+            </span>
+          </label>
+        )}
+        {manages && (
+          <FormField
+            label="Students accepted"
+            helper="Male only or Female only: students of the other gender are never recommended or placed here. A student whose gender is not recorded is not placed here either."
+          >
+            <Select
+              aria-label="Students accepted"
+              value={value.accepts_sex ?? ""}
+              onChange={(event) =>
+                setValue((current) => ({ ...current, accepts_sex: event.target.value || null }))
+              }
+            >
+              <option value="">All students</option>
+              <option value="male">Male students only</option>
+              <option value="female">Female students only</option>
+            </Select>
+          </FormField>
+        )}
       </FormModal>
       <ConfirmDialog
         open={confirmNumber}
@@ -993,6 +1101,183 @@ function HostForm({ host, onChanged }: { host: Host; onChanged: () => void }) {
           void save();
         }}
       />
+    </>
+  );
+  if (profile) {
+    const noContact = !saved.contact_name || !saved.contact_email || !saved.contact_number;
+    const missing = [
+      !saved.contact_name && "contact person",
+      !saved.contact_email && "email",
+      !saved.contact_number && "phone number",
+    ].filter(Boolean) as string[];
+    const rows: [string, ReactNode, ReactNode][] = [
+      [
+        "Address",
+        <MapPin key="a" size={18} aria-hidden="true" />,
+        (saved.city && !saved.address?.toLowerCase().includes(saved.city.toLowerCase())
+          ? [saved.address, saved.city]
+          : [saved.address]
+        )
+          .filter(Boolean)
+          .join(", ") || "Not provided",
+      ],
+      [
+        "Map",
+        <MapPinned key="m" size={18} aria-hidden="true" />,
+        saved.latitude && saved.longitude ? "Location saved" : "Not set yet",
+      ],
+      [
+        "Contact",
+        <Phone key="c" size={18} aria-hidden="true" />,
+        [saved.contact_name, saved.contact_email, displayPhone(saved.contact_number)]
+          .filter(Boolean)
+          .join(" · ") || "Not provided",
+      ],
+    ];
+    return (
+      <>
+        <div className="flex flex-wrap items-start justify-between gap-3 lg:col-span-2">
+          <div className="min-w-0">
+            <h1 className="text-2xl font-semibold sm:text-3xl">{saved.name}</h1>
+            <p className="mt-0.5 flex flex-wrap items-center gap-2 text-muted-foreground">
+              Company profile
+              {archived && <Pill tone="muted">Archived</Pill>}
+              {saved.in_campus && <Pill tone="info">In-campus training</Pill>}
+            </p>
+          </div>
+          {!archived && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                setValue(saved);
+                setError(null);
+                setEditing(true);
+              }}
+            >
+              <SquarePen size={16} aria-hidden="true" />
+              Edit profile
+            </Button>
+          )}
+        </div>
+        {noContact && !archived && (
+          <p className="flex items-center gap-3 rounded-xl bg-warn-soft px-4 lg:col-span-2 py-3 text-sm text-warn">
+            <Phone size={18} aria-hidden="true" className="shrink-0" />
+            <span>
+              <strong>Add your contact details.</strong> The{" "}
+              {missing.length > 1
+                ? `${missing.slice(0, -1).join(", ")} and ${missing.at(-1)}`
+                : missing[0]}{" "}
+              {missing.length === 1 ? "is" : "are"} missing.
+            </span>
+          </p>
+        )}
+        <Card>
+          <h2 className="mb-4 text-lg font-semibold">About the company</h2>
+          <dl className="space-y-4 text-sm">
+            {rows.map(([label, icon, text]) => (
+              <div key={label} className="flex gap-3">
+                <span className="mt-0.5 shrink-0 text-brand">{icon}</span>
+                <div className="min-w-0">
+                  <dt className="text-xs text-muted-foreground">{label}</dt>
+                  <dd className="font-medium break-words">{text}</dd>
+                </div>
+              </div>
+            ))}
+            {saved.description && (
+              <div>
+                <dt className="sr-only">About</dt>
+                <dd className="whitespace-pre-wrap text-muted-foreground">{saved.description}</dd>
+              </div>
+            )}
+          </dl>
+        </Card>
+        {modals}
+      </>
+    );
+  }
+  return (
+    <Card>
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+        <CardTitle>
+          Establishment details · {saved.code} {archived && <Pill tone="muted">Archived</Pill>}{" "}
+          {saved.in_campus && <Pill tone="info">In-campus training</Pill>}{" "}
+          {saved.accepts_sex && (
+            <Pill tone="warn">{saved.accepts_sex === "male" ? "Male only" : "Female only"}</Pill>
+          )}
+        </CardTitle>
+        <div className="flex flex-wrap gap-2">
+          {!archived && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                setValue(saved);
+                setError(null);
+                setEditing(true);
+              }}
+            >
+              Edit profile
+            </Button>
+          )}
+          {manages && !archived && (
+            <ConfirmButton
+              tone="danger"
+              title={`Archive ${saved.name}?`}
+              description="The establishment is hidden from lists and is no longer offered for new recommendations or placements. Its history is kept, and you can restore it later. Establishments with pending, approved or active placements cannot be archived."
+              confirmLabel="Archive"
+              success="Establishment archived"
+              onConfirm={() => mutate(`/hosts/${saved.id}/archive`, {})}
+              onDone={onChanged}
+            >
+              Archive
+            </ConfirmButton>
+          )}
+          {manages && archived && (
+            <ConfirmButton
+              title={`Restore ${saved.name}?`}
+              description="The establishment returns to the lists and can be used for new opportunities and placements."
+              confirmLabel="Restore"
+              success="Establishment restored"
+              onConfirm={() => mutate(`/hosts/${saved.id}/restore`, {})}
+              onDone={onChanged}
+            >
+              Restore
+            </ConfirmButton>
+          )}
+          {manages && (
+            <ConfirmButton
+              tone="danger"
+              variant="outline"
+              title={`Delete ${saved.name}?`}
+              description="Only an establishment that has never had opportunities, agreements or placements can be deleted. This cannot be undone. Anything with history must be archived instead."
+              confirmLabel="Delete"
+              success="Establishment deleted"
+              onConfirm={() => mutate(`/hosts/${saved.id}`, undefined, "DELETE")}
+              onDone={onChanged}
+            >
+              Delete
+            </ConfirmButton>
+          )}
+        </div>
+      </div>
+      <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
+        {fields.map(([key, label]) => (
+          <div key={key} className={key === "address" ? "sm:col-span-2" : undefined}>
+            <dt className="mb-0.5 text-xs text-muted-foreground">{label}</dt>
+            <dd className="break-words">
+              {key === "contact_number"
+                ? displayPhone(saved.contact_number) || "Not provided"
+                : (saved[key] ?? "Not provided")}
+            </dd>
+          </div>
+        ))}
+        <div className="sm:col-span-2 lg:col-span-3">
+          <dt className="text-xs text-muted-foreground">About the establishment</dt>
+          <dd className="mt-0.5 whitespace-pre-wrap">
+            {saved.description || "No description provided."}
+          </dd>
+        </div>
+      </dl>
+      {modals}
     </Card>
   );
 }

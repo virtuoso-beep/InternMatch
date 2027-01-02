@@ -10,5 +10,13 @@ export const RANKING_LINE = {
   learned: "Ranked by skills match, distance, and past coordinator judgments",
 } as const;
 
+/** What the model learned from: coordinators' answers, or where students were really placed. */
+export type LabelSource = "judgments" | "final_list";
+
+export const rankingLine = (mode: keyof typeof RANKING_LINE, source?: LabelSource) =>
+  mode === "learned" && source === "final_list"
+    ? "Ranked by skills match, distance, and past placements"
+    : RANKING_LINE[mode];
+
 export const TEST_MODE_LINE =
   "Test mode: rankings use practice data, not real coordinator judgments.";

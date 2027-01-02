@@ -13,6 +13,8 @@ use App\Models\TimeLog;
 use App\Models\User;
 use App\Notifications\PortalNotification;
 use App\Support\AcademicCalendar;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -33,24 +35,9 @@ class PlacementCompletion
         return DB::transaction(function () use ($actor, $placementId) {
             $placement = self::lock($actor, $placementId);
             abort_unless($placement->status === PlacementStatus::Approved, 409, 'Only an approved placement can be started.');
-            abort_unless($placement->supervisor_id, 422, 'Assign a supervisor to this placement before starting the deployment.');
-            abort_unless(DeanApprovals::placementCleared($placement->id, (int) $placement->studentEnrollment->programTerm->program_id), 422,
-                'The Dean has not approved the final placement list for this batch yet. Submit it under Final Placement List, then start the deployment.');
-            $today = now(config('internmatch.timezone'))->toDateString();
-            abort_if($placement->starts_on === null || $placement->starts_on->toDateString() > $today, 422, 'The deployment cannot start before its start date ('.$placement->starts_on?->toDateString().').');
-            abort_if($placement->ends_on !== null && $placement->ends_on->toDateString() < $today, 422, 'The placement period has already ended.');
             // Requirements can change after approval (an approval undone, a document returned): check again now.
-            $enrollment = $placement->studentEnrollment;
-            abort_unless($enrollment->status->value === 'enrolled', 422, 'The student is no longer enrolled, so the deployment cannot start.');
-            $readiness = app(PlacementReadiness::class);
-            $unmet = $readiness->unmetRequirements($enrollment);
-            abort_if($unmet !== [], 422, 'The deployment cannot start until these requirements are approved: '.implode(', ', $unmet).'.');
-            // Health checks this program requires (switched on in Monitoring settings → Program features).
-            $clearances = ProgramFeatures::pendingClearances($enrollment);
-            abort_if($clearances !== [], 422, 'The deployment cannot start until these are marked Cleared in Student profiles: '.implode(', ', $clearances).'.');
-            $required = (int) $enrollment->programTerm->program->required_ojt_hours;
-            $done = PlacementReadiness::certifiedMinutes([$enrollment->id])[$enrollment->id] ?? 0;
-            abort_if($required > 0 && $done >= $required * 60, 422, 'This student has already completed the required '.$required.' internship hours.');
+            $problems = self::startProblems(collect([$placement]))[$placement->id];
+            abort_if($problems !== [], 422, (string) reset($problems));
             $placement->forceFill(['status' => PlacementStatus::Active])->save();
             Audit::record($actor, 'placement.started', $placement, [], $placement->studentEnrollment->programTerm->program_id);
             $body = 'The deployment at '.$placement->hostEstablishment->name.' has started. Time logs and journals can now be submitted.';
@@ -61,6 +48,65 @@ class PlacementCompletion
         });
     }
 
+    /**
+     * Why each approved placement cannot start today, in the order they are told; empty when it can. start() and the
+     * Internship Progress page use the same list, so the page never promises what the button would refuse.
+     *
+     * @param  Collection<int, Placement>  $placements
+     * @return array<int, array<string, string>> per placement id: code => message
+     */
+    public static function startProblems(Collection $placements): array
+    {
+        if ($placements->isEmpty()) {
+            return [];
+        }
+        $enrollments = new EloquentCollection($placements->map(fn (Placement $p) => $p->studentEnrollment)->unique('id')->values()->all());
+        $enrollments->loadMissing('programTerm.program');
+        $dean = DeanApprovals::placementBlocks($placements->pluck('id')->all());
+        $unmet = app(PlacementReadiness::class)->unmetRequirementsForMany($enrollments);
+        $inCampus = InCampusTraining::approvedMinutes($enrollments->filter(fn ($e) => InCampusTraining::phase($e->programTerm) !== null)->pluck('id')->all());
+        $certified = PlacementReadiness::certifiedMinutes($enrollments->pluck('id')->all());
+        $today = now(config('internmatch.timezone'))->toDateString();
+        $result = [];
+        foreach ($placements as $placement) {
+            $enrollment = $enrollments->firstWhere('id', $placement->student_enrollment_id);
+            $required = (int) $enrollment->programTerm->program->required_ojt_hours;
+            // Health checks this program requires (switched on in Monitoring settings → Program features).
+            $clearances = ProgramFeatures::pendingClearances($enrollment);
+            // The in-campus training comes first when the batch sets required in-campus hours.
+            $training = InCampusTraining::unmetReason($enrollment, $inCampus[$enrollment->id] ?? 0);
+            $result[$placement->id] = array_filter([
+                'supervisor' => $placement->supervisor_id ? null : 'Assign a supervisor to this placement before starting the deployment.',
+                'dean' => $dean[$placement->id] ?? null,
+                'not_yet' => $placement->starts_on === null || $placement->starts_on->toDateString() > $today
+                    ? 'The deployment cannot start before its start date ('.$placement->starts_on?->toDateString().').' : null,
+                'period_ended' => $placement->ends_on !== null && $placement->ends_on->toDateString() < $today ? 'The placement period has already ended.' : null,
+                'not_enrolled' => $enrollment->status->value === 'enrolled' ? null : 'The student is no longer enrolled, so the deployment cannot start.',
+                'documents' => $unmet[$enrollment->id] === [] ? null
+                    : 'The deployment cannot start until these requirements are approved: '.implode(', ', $unmet[$enrollment->id]).'.',
+                'clearances' => $clearances === [] ? null
+                    : 'The deployment cannot start until these are marked Cleared in Student profiles: '.implode(', ', $clearances).'.',
+                'in_campus' => $training === null ? null : 'The deployment cannot start yet. '.$training,
+                'hours_done' => $required > 0 && ($certified[$enrollment->id] ?? 0) >= $required * 60
+                    ? 'This student has already completed the required '.$required.' internship hours.' : null,
+            ], fn ($message) => $message !== null);
+        }
+
+        return $result;
+    }
+
+    /** Both closing steps in one go: certify the hours, then end the deployment. If either is refused, nothing changes. */
+    public static function finish(User $actor, int $placementId): Placement
+    {
+        return DB::transaction(function () use ($actor, $placementId) {
+            if (self::lock($actor, $placementId)->hours_certified_at === null) {
+                self::certifyHours($actor, $placementId);
+            }
+
+            return self::end($actor, $placementId);
+        });
+    }
+
     public static function certifyHours(User $actor, int $placementId): Placement
     {
         return DB::transaction(function () use ($actor, $placementId) {
@@ -68,7 +114,8 @@ class PlacementCompletion
             abort_unless($placement->status === PlacementStatus::Active, 409, 'Only an active deployment can have its hours certified.');
             abort_if($placement->hours_certified_at !== null, 409, 'Hours for this deployment are already certified.');
             $logs = TimeLog::where('placement_id', $placement->id);
-            abort_if((clone $logs)->where('status', 'pending')->exists(), 409, 'Some time logs are still pending. The supervisor must certify or return them first.');
+            abort_if((clone $logs)->where('status', 'pending')->exists(), 409, 'Some attendance records are still pending. The supervisor must approve or reject them first.');
+            abort_if((clone $logs)->where('status', 'disputed')->exists(), 409, 'Some attendance records are disputed. Decide them first (Approve or Return).');
             $minutes = (int) (clone $logs)->where('status', 'verified')->sum('credited_minutes');
             $placement->forceFill(['hours_certified_at' => now(), 'hours_certified_by' => $actor->id, 'certified_minutes' => $minutes])->save();
             Audit::record($actor, 'placement.hours_certified', $placement, ['certified_minutes' => $minutes], $placement->studentEnrollment->programTerm->program_id);
@@ -141,20 +188,35 @@ class PlacementCompletion
      */
     public static function missingEvaluations(Placement $placement): array
     {
-        $submitted = Evaluation::query()->where('placement_id', $placement->id)->where('status', 'submitted')->with('evaluationRubric:id,code')->get();
-        $rubricId = $placement->studentEnrollment->programTerm->program->evaluation_rubric_id;
-        $official = $rubricId !== null && EvaluationRubric::whereKey($rubricId)->value('code') === EvaluationRubric::STUDENT_FORM;
-        $missing = [];
-        $bySupervisor = $submitted->contains(fn (Evaluation $e) => ! EvaluationRubric::isHtePeriod($e->period)
-            && (! $official || $e->evaluationRubric?->code === EvaluationRubric::STUDENT_FORM));
-        if (! $bySupervisor) {
-            $missing[] = $official ? "the supervisor's Individual Practicum Evaluation (F-13050-010)" : "the supervisor's evaluation";
-        }
-        if (! $submitted->contains(fn (Evaluation $e) => $e->evaluationRubric?->code === EvaluationRubric::HTE_FORM)) {
-            $missing[] = "the intern's HTE Evaluation (F-13050-026)";
+        return array_values(self::missingEvaluationsForMany(collect([$placement]))[$placement->id]);
+    }
+
+    /**
+     * @param  Collection<int, Placement>  $placements
+     * @return array<int, array<string, string>> per placement id: supervisor|student => what is missing
+     */
+    public static function missingEvaluationsForMany(Collection $placements): array
+    {
+        $submitted = Evaluation::query()->whereIn('placement_id', $placements->pluck('id'))->where('status', 'submitted')->with('evaluationRubric:id,code')->get()->groupBy('placement_id');
+        $rubrics = EvaluationRubric::query()->whereIn('id', $placements->map(fn (Placement $p) => $p->studentEnrollment->programTerm->program->evaluation_rubric_id)->filter()->unique())->pluck('code', 'id');
+        $result = [];
+        foreach ($placements as $placement) {
+            $rubricId = $placement->studentEnrollment->programTerm->program->evaluation_rubric_id;
+            $official = $rubricId !== null && ($rubrics[$rubricId] ?? null) === EvaluationRubric::STUDENT_FORM;
+            $mine = $submitted->get($placement->id, collect());
+            $missing = [];
+            $bySupervisor = $mine->contains(fn (Evaluation $e) => ! EvaluationRubric::isHtePeriod($e->period)
+                && (! $official || $e->evaluationRubric?->code === EvaluationRubric::STUDENT_FORM));
+            if (! $bySupervisor) {
+                $missing['supervisor'] = $official ? "the supervisor's Individual Practicum Evaluation (F-13050-010)" : "the supervisor's evaluation";
+            }
+            if (! $mine->contains(fn (Evaluation $e) => $e->evaluationRubric?->code === EvaluationRubric::HTE_FORM)) {
+                $missing['student'] = "the intern's HTE Evaluation (F-13050-026)";
+            }
+            $result[$placement->id] = $missing;
         }
 
-        return $missing;
+        return $result;
     }
 
     /** Certified minutes from the enrollment's other, finished placements. */
@@ -173,15 +235,20 @@ class PlacementCompletion
             abort_if(Placement::query()->where('student_enrollment_id', $enrollment->id)->whereIn('status', ['pending', 'approved', 'active', 'completed'])->exists(),
                 409, 'This student already has a current or completed internship.');
             $required = (int) $enrollment->programTerm->program->required_ojt_hours * 60;
-            $done = (int) Placement::query()->where('student_enrollment_id', $enrollment->id)->whereIn('status', ['completed', 'incomplete'])->sum('certified_minutes');
+            $done = (int) $placement->certified_minutes + self::earlierMinutes($placement);
             $left = max(0, $required - $done);
             abort_if($left === 0, 409, 'The required hours are already complete.');
             $today = AcademicCalendar::today();
             abort_if($endsOn < $today, 422, 'The new end date cannot be in the past.');
             abort_if($placement->hostEstablishment?->archived_at !== null, 409, 'The company is archived. Restore it, or place the student at another company.');
             $moa = $placement->moa;
-            abort_unless($moa && $moa->archived_at === null && $moa->expires_on && $moa->expires_on->toDateString() >= $endsOn, 422,
-                'The agreement with this company does not cover the new dates. Renew the agreement or choose an earlier end date.');
+            if ($placement->hostEstablishment?->in_campus && $moa && $moa->archived_at === null) {
+                // In-campus sites need no agreement: their placeholder record simply widens to the new end date.
+                $moa->expires_on && $moa->expires_on->toDateString() < $endsOn && $moa->forceFill(['expires_on' => $endsOn])->save();
+            } else {
+                abort_unless($moa && $moa->archived_at === null && $moa->expires_on && $moa->expires_on->toDateString() >= $endsOn, 422,
+                    'The agreement with this company does not cover the new dates. Renew the agreement or choose an earlier end date.');
+            }
             $extension = new Placement;
             $extension->forceFill([
                 'student_enrollment_id' => $enrollment->id, 'host_establishment_id' => $placement->host_establishment_id, 'opportunity_id' => $placement->opportunity_id,
@@ -202,8 +269,11 @@ class PlacementCompletion
 
     private static function earlierMinutes(Placement $placement): int
     {
+        // Approved in-campus training hours count too when the batch says so, and so do earlier semesters.
         return (int) Placement::query()->where('student_enrollment_id', $placement->student_enrollment_id)->whereKeyNot($placement->id)
-            ->whereIn('status', ['completed', 'incomplete'])->sum('certified_minutes');
+            ->whereIn('status', ['completed', 'incomplete'])->sum('certified_minutes')
+            + (InCampusTraining::countingMinutes(collect([$placement->studentEnrollment]))[$placement->student_enrollment_id] ?? 0)
+            + EarlierHours::minutes($placement->student_enrollment_id);
     }
 
     private static function lock(User $actor, int $placementId): Placement

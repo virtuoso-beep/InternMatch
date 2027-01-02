@@ -459,18 +459,23 @@ export function DonutChartView({
   totalLabel,
   unit = "",
   onSelect,
+  stacked = false,
 }: {
   title: string;
   slices: Slice[];
   totalLabel: string;
   unit?: string;
   onSelect?: (label: string) => void;
+  /** The legend always sits under the ring (a narrow card). */
+  stacked?: boolean;
 }) {
   const reduced = usePrefersReducedMotion();
   const total = slices.reduce((sum, s) => sum + s.value, 0);
   const share = (v: number) => (total ? Math.round((v / total) * 100) : 0);
   return (
-    <figure className="flex flex-col items-center gap-5 sm:flex-row sm:items-center">
+    <figure
+      className={`flex flex-col items-center gap-5 ${stacked ? "" : "sm:flex-row sm:items-center"}`}
+    >
       <div className="relative size-44 shrink-0" aria-hidden="true">
         <ResponsiveContainer width="100%" height="100%">
           <PieChart>

@@ -7,6 +7,7 @@ import { Button, FormField, FormGrid, FormModal } from "./ui";
 import { Select } from "./Select";
 import { inputClass, selectClass, toFormError, type FormError } from "./formUtils";
 import { useIncludeSynthetic } from "./useIncludeSynthetic";
+import { SemesterForm, SemesterManagerDialog } from "./SemesterManagement";
 
 type Term = {
   id: number;
@@ -19,7 +20,7 @@ type Term = {
 type Reference = {
   programs: { id: number; code: string }[];
   terms: Term[];
-  program_terms?: { program_id: number; academic_term_id: number }[];
+  program_terms?: { program_id: number; academic_term_id: number; is_active?: boolean }[];
 };
 
 const empty = {
@@ -36,8 +37,15 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const onlyName = (text: string) =>
   capitalizeName(text.replace(/[^\p{L}\s.'-]/gu, "").replace(/\s{2,}/g, " "));
 const onlyDigits = (text: string) => text.replace(/\D/g, "");
-const termText = (t: Term) =>
-  `${t.label_with_dates ?? t.label ?? t.name}${t.is_synthetic ? " · test data" : ""}`;
+/** Middle initial: one letter, capitalised, with a period ("e" becomes "E."). */
+const onlyInitial = (text: string) => {
+  const letter = text
+    .replace(/[^\p{L}]/gu, "")
+    .slice(0, 1)
+    .toUpperCase();
+  return letter ? `${letter}.` : "";
+};
+const termText = (t: Term) => t.label_with_dates ?? t.label ?? t.name;
 
 /**
  * Student profiles → Add student: one student typed in by hand, checked and saved exactly like one row of the
@@ -47,7 +55,7 @@ export function AddStudentButton({ onAdded }: { onAdded: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button variant="outline" onClick={() => setOpen(true)}>
+      <Button onClick={() => setOpen(true)}>
         <UserPlus size={16} aria-hidden="true" />
         Add student
       </Button>
@@ -72,17 +80,22 @@ function AddStudentDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
   const [value, setValue] = useState(empty);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FormError | null>(null);
+  // Semesters are added or managed right here (no separate page): a new one is picked straight away.
+  const [semesterWindow, setSemesterWindow] = useState<"new" | "manage" | null>(null);
+  const [reloads, setReloads] = useState(0);
+  const [wanted, setWanted] = useState<string | null>(null);
   useEffect(() => {
     api<Reference>("/coordinator-imports/reference")
       .then((result) => {
         setReference(result);
         const first = result.programs[0];
-        if (result.programs.length === 1 && first) setProgram(String(first.id));
+        if (result.programs.length === 1 && first) setProgram((p) => p || String(first.id));
       })
       .catch((cause: Error) => setError({ message: cause.message, fields: {} }));
-  }, []);
+  }, [reloads]);
 
-  // Open terms of the chosen program: real ones first; test terms only while "Include test data" is on.
+  // Every semester of the environment (the server sends test semesters only while Test data is on, real ones
+  // otherwise), old or new with no year limit: open ones first; ended ones are marked.
   const terms = useMemo(() => {
     if (!reference) return [];
     const linked = new Set(
@@ -90,18 +103,32 @@ function AddStudentDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
         .filter((pt) => String(pt.program_id) === program)
         .map((pt) => pt.academic_term_id),
     );
-    return reference.terms
-      .filter((t) => t.is_active && (includeTest || !t.is_synthetic))
+    // A batch turned off in Semesters & batches takes no new students.
+    const off = new Set(
+      (reference.program_terms ?? [])
+        .filter((pt) => String(pt.program_id) === program && pt.is_active === false)
+        .map((pt) => pt.academic_term_id),
+    );
+    return [...reference.terms]
+      .filter((t) => !off.has(t.id))
       .sort(
         (a, b) =>
-          Number(Boolean(a.is_synthetic)) - Number(Boolean(b.is_synthetic)) ||
+          Number(Boolean(b.is_active)) - Number(Boolean(a.is_active)) ||
           Number(linked.has(b.id)) - Number(linked.has(a.id)),
       );
-  }, [reference, program, includeTest]);
-  // Pick the first (the real current semester) whenever the chosen one is no longer in the list.
+  }, [reference, program]);
+  // Pick the first (the current semester) whenever the chosen one is no longer in the list; a semester just
+  // added with + New semester is picked as soon as the reloaded list has it.
   useEffect(() => {
+    if (wanted) {
+      if (terms.some((t) => String(t.id) === wanted)) {
+        setTerm(wanted);
+        setWanted(null);
+      }
+      return;
+    }
     if (!terms.some((t) => String(t.id) === term)) setTerm(terms[0] ? String(terms[0].id) : "");
-  }, [terms, term]);
+  }, [terms, term, wanted]);
 
   const set =
     (key: keyof typeof empty, clean: (text: string) => string = (t) => t) =>
@@ -115,6 +142,8 @@ function AddStudentDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
   if (value.student_id.length !== 6) problems.push("Student ID needs exactly 6 digits.");
   if (!value.first_name.trim()) problems.push("Type the first name.");
   if (!value.last_name.trim()) problems.push("Type the last name.");
+  if (!value.year_level || Number(value.year_level) < 1)
+    problems.push("Type the year level (1 or higher).");
   if (value.email.trim() && !EMAIL.test(value.email.trim()))
     problems.push("The e-mail address is not complete (example: name@umindanao.edu.ph).");
 
@@ -186,7 +215,9 @@ function AddStudentDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
           className="sm:col-span-2"
           required
           helper={
-            reference && terms.length === 0 ? "No open term. Open one in Academic setup first." : ""
+            reference && terms.length === 0
+              ? "No semester yet. Use + New semester."
+              : "Any semester, old or current."
           }
         >
           <Select
@@ -195,13 +226,29 @@ function AddStudentDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
             value={term}
             onChange={(e) => setTerm(e.target.value)}
           >
-            {terms.length === 0 && <option value="">No open term</option>}
+            {terms.length === 0 && <option value="">No semester</option>}
             {terms.map((t) => (
               <option key={t.id} value={t.id}>
                 {termText(t)}
               </option>
             ))}
           </Select>
+          <div className="mt-1.5 flex gap-4 text-sm">
+            <button
+              type="button"
+              className="font-medium text-brand hover:underline"
+              onClick={() => setSemesterWindow("new")}
+            >
+              + New semester
+            </button>
+            <button
+              type="button"
+              className="text-muted-foreground hover:text-foreground hover:underline"
+              onClick={() => setSemesterWindow("manage")}
+            >
+              Manage semesters
+            </button>
+          </div>
         </FormField>
         <FormField
           label="Student ID"
@@ -220,19 +267,21 @@ function AddStudentDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
             onChange={set("student_id", onlyDigits)}
           />
         </FormField>
-        <FormField label="Year level" required>
-          <Select
+        <FormField
+          label="Year level"
+          required
+          helper="Any year level, 1 and up (for example 4, 5 or 6)."
+        >
+          <input
             name="year_level"
-            className={selectClass}
+            type="number"
+            inputMode="numeric"
+            min="1"
+            required
+            className={inputClass}
             value={value.year_level}
-            onChange={set("year_level")}
-          >
-            {[1, 2, 3, 4, 5].map((year) => (
-              <option key={year} value={year}>
-                {["1st", "2nd", "3rd", "4th", "5th"][year - 1]} year
-              </option>
-            ))}
-          </Select>
+            onChange={set("year_level", onlyDigits)}
+          />
         </FormField>
         <FormField label="First name" required>
           <input
@@ -245,14 +294,21 @@ function AddStudentDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
             onChange={set("first_name", onlyName)}
           />
         </FormField>
-        <FormField label="Middle name">
+        <FormField label="Middle initial" helper="One letter, for example E.">
           <input
             name="middle_name"
-            maxLength={100}
+            maxLength={2}
             autoComplete="off"
             className={inputClass}
             value={value.middle_name}
-            onChange={set("middle_name", onlyName)}
+            onChange={(event) => {
+              // Backspace on "E." clears the initial.
+              const text = event.target.value;
+              setValue((v) => ({
+                ...v,
+                middle_name: text.length < v.middle_name.length ? "" : onlyInitial(text),
+              }));
+            }}
           />
         </FormField>
         <FormField label="Last name" required>
@@ -299,6 +355,26 @@ function AddStudentDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
             ))}
           </ul>
         </div>
+      )}
+      {semesterWindow === "new" && (
+        <SemesterForm
+          semester={null}
+          programs={[]}
+          onClose={() => setSemesterWindow(null)}
+          onSaved={(id) => {
+            setSemesterWindow(null);
+            setReloads((n) => n + 1);
+            if (id) setWanted(String(id));
+          }}
+        />
+      )}
+      {semesterWindow === "manage" && (
+        <SemesterManagerDialog
+          onClose={() => {
+            setSemesterWindow(null);
+            setReloads((n) => n + 1);
+          }}
+        />
       )}
     </FormModal>
   );

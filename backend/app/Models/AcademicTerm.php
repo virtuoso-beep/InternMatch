@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\TestTwin;
 use App\Support\AcademicCalendar;
 use Database\Factories\AcademicTermFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -13,6 +14,12 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 #[Fillable(['code', 'academic_year', 'name', 'starts_on', 'ends_on', 'is_active'])]
 class AcademicTerm extends Model
 {
+    protected static function booted(): void
+    {
+        // A real semester's changes follow into its test twin (never the other way).
+        static::updated(fn (AcademicTerm $term) => TestTwin::semesterChanged($term));
+    }
+
     /** @use HasFactory<AcademicTermFactory> */
     use HasFactory;
 

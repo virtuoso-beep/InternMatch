@@ -6,6 +6,7 @@ import { ExcelImportWorkspace, type ImportModule } from "./ExcelImportWorkspace"
 import { StudentImport } from "./StudentImport";
 import { QuickImport } from "./QuickImport";
 import { AppLink } from "./ds";
+import { MoreMenu } from "./MoreMenu";
 
 export function ExcelImportButton({
   module,
@@ -34,20 +35,22 @@ export function ExcelImportButton({
   const title = module === "student" ? "Import students" : "Import from Excel";
   return (
     <>
-      {/* Every Import button has its history next to it (one page, one tab per import type). */}
-      {user.role === "coordinator" && (
-        <AppLink
-          to={`/coordinator/import-history?type=${module}`}
-          className="relative inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-input bg-card px-4 py-2 text-sm font-semibold whitespace-nowrap text-foreground shadow-xs transition-colors duration-150 hover:bg-muted"
-        >
-          <History size={16} aria-hidden="true" />
-          Import history
-        </AppLink>
-      )}
       <Button variant="outline" onClick={() => setOpen(true)}>
         <Upload size={16} aria-hidden="true" />
         {module === "student" ? "Import students" : "Import Excel"}
       </Button>
+      {/* Every Import button has its history next to it (one page, one tab per import type). */}
+      {user.role === "coordinator" && (
+        <MoreMenu>
+          <AppLink
+            to={`/coordinator/import-history?type=${module}`}
+            className="min-h-10 items-center gap-2 rounded-lg px-4 py-2 text-sm text-foreground hover:bg-muted"
+          >
+            <History size={16} aria-hidden="true" />
+            Import history
+          </AppLink>
+        </MoreMenu>
+      )}
       <Modal open={open} onClose={() => setOpen(false)} size="lg" title={title}>
         <section aria-label={`Import ${module} records`}>
           {module === "student" ? (

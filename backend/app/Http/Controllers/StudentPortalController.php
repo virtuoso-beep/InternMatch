@@ -10,10 +10,12 @@ use App\Models\Placement;
 use App\Models\Recommendation;
 use App\Models\StudentEnrollment;
 use App\Services\AccountActivation;
+use App\Services\EarlierHours;
 use App\Services\Endorsements;
 use App\Services\GenerateRecommendations;
 use App\Services\Haversine;
 use App\Services\OpportunityEligibility;
+use App\Services\PlacementReadiness;
 use App\Services\ProgramFeatures;
 use App\Services\RecommendationFreshness;
 use App\Services\StudentAccess;
@@ -38,16 +40,22 @@ class StudentPortalController extends Controller
         // the endorsement letter, each placement's supervisor, hours, evaluations and why it ended early, and
         // whether the student was moved to another term or is not continuing.
         $labels = fn ($id) => ($e = StudentEnrollment::with('programTerm.academicTerm')->find($id)) && $e->programTerm?->academicTerm ? AcademicCalendar::label($e->programTerm->academicTerm) : null;
+        // Hours so far at the end of each semester, and how many of them came from earlier semesters.
+        $total = PlacementReadiness::certifiedMinutes($history->modelKeys());
+        $before = EarlierHours::minutesForMany($history->modelKeys());
         foreach ($history as $enrollment) {
+            $enrollment->setAttribute('hours_total', round(($total[$enrollment->id] ?? 0) / 60, 2));
+            $enrollment->setAttribute('hours_before', round(($before[$enrollment->id] ?? 0) / 60, 2));
             $term = $enrollment->programTerm->academicTerm;
             $enrollment->setAttribute('term_label', $term ? AcademicCalendar::label($term, true) : null);
             $latest = DB::table('requirement_submissions')->where('student_enrollment_id', $enrollment->id)->orderBy('revision')->get(['program_term_requirement_id', 'status'])
                 ->keyBy('program_term_requirement_id');
             $letter = Endorsements::covering($enrollment->id);
+            $letterWaiting = ! $letter && isset(Endorsements::waitingOn([$enrollment->id])[$enrollment->id]);
             $enrollment->setAttribute('requirements', DB::table('program_term_requirements as r')->join('requirement_types as t', 't.id', '=', 'r.requirement_type_id')
                 ->where('r.program_term_id', $enrollment->program_term_id)->orderBy('t.name')->get(['r.id', 't.name', 't.coordinator_provided', 'r.is_required'])
                 ->map(fn ($r) => ['name' => $r->name, 'required' => (bool) $r->is_required, 'status' => $r->coordinator_provided
-                    ? ($letter ? 'approved' : 'missing')
+                    ? ($letter ? 'approved' : ($letterWaiting ? 'waiting_dean' : 'missing'))
                     : match ($latest->get($r->id)?->status) {
                         'approved' => 'approved', 'rejected' => 'returned', null => 'missing', default => 'review'
                     }])->values());
@@ -138,7 +146,11 @@ class StudentPortalController extends Controller
             ?? (clone $query)->orderByDesc('generated_at')->orderByDesc('id')->value('generation_id');
 
         // Read only stored generation facts, never join today's capacity/MOA into an old explanation.
-        $rows = $generation ? $query->where('generation_id', $generation)->orderBy('rank')->get() : collect();
+        // In-campus training is required for all, never a choice: hidden even from lists made before it was marked.
+        $rows = $generation ? $query->where('generation_id', $generation)
+            ->whereDoesntHave('opportunity.hostEstablishment', fn ($h) => $h->where('in_campus', true))
+            ->whereRaw(OpportunityEligibility::SAVED_SEX_FILTER)
+            ->orderBy('rank')->get() : collect();
         $student->loadMissing('programTerm.academicTerm', 'programTerm.program');
 
         return response()->json(['data' => $rows,
@@ -192,6 +204,9 @@ class StudentPortalController extends Controller
             ->whereIn('status', ['completed', 'incomplete'])->groupBy('student_enrollment_id')
             ->selectRaw('student_enrollment_id, SUM(certified_minutes) as minutes, MAX(CASE WHEN status = "completed" THEN 1 ELSE 0 END) as done, MAX(id) as last_id')
             ->get()->keyBy('student_enrollment_id');
+        foreach (EarlierHours::minutesForMany($owing->keys()->all()) as $id => $minutes) {
+            $owing[$id]->minutes += $minutes;
+        }
         $hoursText = fn (int $minutes) => rtrim(rtrim(number_format($minutes / 60, 2, '.', ''), '0'), '.');
         foreach ($rows as $row) {
             $required = (int) ($row->programTerm->program->required_ojt_hours ?? 0);
@@ -279,10 +294,18 @@ class StudentPortalController extends Controller
                 $result[] = ['id' => $opportunity->id, 'title' => $opportunity->title,
                     'description' => $opportunity->description, 'tasks' => $opportunity->tasks,
                     'host_name' => $opportunity->hostEstablishment->name, 'city' => $opportunity->hostEstablishment->city,
+                    'starts_on' => $opportunity->starts_on?->toDateString(), 'ends_on' => $opportunity->ends_on?->toDateString(),
+                    'work_days' => $opportunity->work_days, 'daily_start' => $opportunity->daily_start, 'daily_end' => $opportunity->daily_end,
                     'eligibility' => $facts, 'distance_km' => $distance, 'distance_kind' => 'straight_line'];
             }
         }
 
-        return response()->json(['data' => $result], headers: ['Cache-Control' => 'no-store']);
+        // In-campus training every student of the program must attend: shown as required, never as a choice.
+        $required = $candidates->filter(fn ($o) => $o->hostEstablishment->in_campus && $o->hostEstablishment->archived_at === null
+            && $o->hostEstablishment->is_active)
+            ->map(fn ($o) => ['id' => $o->id, 'title' => $o->title, 'host_name' => $o->hostEstablishment->name,
+                'city' => $o->hostEstablishment->city, 'description' => $o->description])->values();
+
+        return response()->json(['data' => $result, 'required' => $required], headers: ['Cache-Control' => 'no-store']);
     }
 }

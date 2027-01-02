@@ -1,8 +1,9 @@
+import { MoreMenu } from "./MoreMenu";
 import { useIncludeSynthetic } from "./useIncludeSynthetic";
 import { useCallback, useEffect, useState } from "react";
 import { api, mutate } from "@/lib/api";
 import { SYNTHETIC_LABEL, withSynthetic } from "@/lib/synthetic";
-import { History, RefreshCw } from "lucide-react";
+import { History } from "lucide-react";
 import { toast } from "sonner";
 import {
   Button,
@@ -175,14 +176,15 @@ export function RecommendationBatch({ done }: { done: () => void }) {
   );
   return (
     <>
-      <Button variant="outline" disabled={busy} onClick={() => setHistoryOpen(true)}>
-        <History size={16} aria-hidden="true" />
-        Past updates
+      <Button variant="outline" disabled={busy} onClick={() => void preview()}>
+        Update suggestions
       </Button>
-      <Button disabled={busy} onClick={() => void preview()}>
-        <RefreshCw size={16} aria-hidden="true" />
-        Update recommendations
-      </Button>
+      <MoreMenu icon label="More for suggestions">
+        <Button variant="outline" disabled={busy} onClick={() => setHistoryOpen(true)}>
+          <History size={16} aria-hidden="true" />
+          Past updates
+        </Button>
+      </MoreMenu>
       {error && (
         <p role="alert" className="basis-full text-sm text-destructive">
           {error}

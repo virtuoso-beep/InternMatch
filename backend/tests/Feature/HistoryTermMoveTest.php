@@ -119,7 +119,7 @@ class HistoryTermMoveTest extends TestCase
         $this->postJson('/api/v1/enrollments/move', ['enrollment_ids' => [$second->id], 'academic_term_id' => $this->current->id])->assertOk()->assertJsonCount(1, 'data.moved');
     }
 
-    public function test_students_with_a_placement_stay_in_history_and_history_is_view_only(): void
+    public function test_students_with_a_placement_stay_in_history_and_history_can_be_edited_but_not_withdrawn(): void
     {
         $finished = Placement::factory()->create(['student_enrollment_id' => $this->notPlaced()->id]);
         DB::table('placements')->where('id', $finished->id)->update(['status' => 'incomplete', 'certified_minutes' => 6000]);
@@ -128,8 +128,9 @@ class HistoryTermMoveTest extends TestCase
         $this->actingAs($this->coordinator)->postJson('/api/v1/enrollments/move', ['enrollment_ids' => [$placed->id], 'academic_term_id' => $this->current->id])
             ->assertOk()->assertJsonCount(0, 'data.moved');
         $this->assertFalse(collect($this->getJson('/api/v1/enrollments?period=history')->json('data'))->firstWhere('id', $placed->id)['can_move']);
-        // Past terms cannot be edited or withdrawn.
-        $this->patchJson('/api/v1/enrollments/'.$placed->id, ['year_level' => 3])->assertUnprocessable()->assertJsonPath('message', fn ($m) => str_contains($m, 'view-only'));
+        // Older records can be corrected (no year limit), but a past-term student cannot be withdrawn.
+        $this->patchJson('/api/v1/enrollments/'.$placed->id, ['year_level' => 3, 'enrolled_on' => $placed->enrolled_on?->toDateString() ?? '2025-08-19'])->assertOk();
+        $this->assertSame(3, (int) $placed->fresh()->year_level);
         $this->postJson('/api/v1/enrollments/'.$this->notPlaced()->id.'/withdraw', ['reason' => 'test'])->assertUnprocessable();
     }
 
@@ -178,6 +179,20 @@ class HistoryTermMoveTest extends TestCase
         $this->assertStringStartsWith('Extension: finishing the remaining 36 hours', $row['status_note']);
         // The supervisor sees the extended intern under Current term.
         $this->assertContains($extension['id'], array_column($this->actingAs($supervisor)->getJson('/api/v1/placements')->assertOk()->json('data'), 'id'));
+    }
+
+    public function test_an_in_campus_internship_extends_without_an_agreement_check(): void
+    {
+        $enrollment = $this->notPlaced();
+        $supervisor = User::factory()->withRole(Role::Supervisor)->create();
+        $placement = Placement::factory()->create(['student_enrollment_id' => $enrollment->id, 'supervisor_id' => $supervisor->id]);
+        $placement->moa->update(['effective_on' => '2025-08-01', 'expires_on' => '2025-12-15']); // placeholder ends before the new date
+        $placement->hostEstablishment->update(['in_campus' => true]);
+        DB::table('placements')->where('id', $placement->id)->update(['status' => 'incomplete', 'certified_minutes' => 364 * 60, 'starts_on' => '2025-08-19',
+            'ends_on' => '2025-12-15', 'completed_at' => '2025-12-15 08:00:00']);
+
+        $this->actingAs($this->coordinator)->postJson("/api/v1/placements/{$placement->id}/extend", ['ends_on' => '2026-12-11'])->assertOk();
+        $this->assertSame('2026-12-11', $placement->moa->fresh()->expires_on->toDateString());
     }
 
     public function test_opportunities_split_by_term_and_copy_from_a_past_term_as_drafts(): void

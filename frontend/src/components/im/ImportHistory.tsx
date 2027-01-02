@@ -1,7 +1,8 @@
+import { pageRows } from "@/lib/smallScreen";
 import { useEffect, useState } from "react";
 import { ArrowLeft, ChevronDown, ChevronUp, FileSpreadsheet, Undo2 } from "lucide-react";
-import { api, mutate } from "@/lib/api";
-import { Button, Card, FilterTabs, ListPager, PageHeader, Pill } from "./ui";
+import { listApi, api, mutate } from "@/lib/api";
+import { Button, Card, FilterTabs, ListPager, PageHeader, PagerRow, Pill } from "./ui";
 import { AppLink } from "./ds";
 import { ConfirmButton } from "./actions";
 import { downloadImportCredentials } from "@/lib/importCredentials";
@@ -90,7 +91,7 @@ export function ImportHistory({ module }: { module: ImportModule }) {
   useEffect(() => {
     let active = true;
     setError("");
-    api<{ data: Batch[]; last_page: number; total?: number }>(
+    listApi<{ data: Batch[]; last_page: number; total?: number }>(
       `/coordinator-imports/history?module=${module}&page=${page}`,
     )
       .then((value) => active && setData(value))
@@ -131,7 +132,7 @@ export function ImportHistory({ module }: { module: ImportModule }) {
           ))}
         </ul>
       )}
-      {data && data.last_page > 1 && (
+      {data && (data.total ?? data.data.length) > 3 && (
         <div className="border-t border-border px-5 py-3">
           <ListPager
             page={page}
@@ -179,7 +180,7 @@ function ImportRow({
     <li className="px-5 py-3.5">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <FileSpreadsheet size={18} aria-hidden="true" className="shrink-0 text-muted-foreground" />
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 max-md:basis-[calc(100%-3rem)]">
           <p className="truncate text-sm font-semibold" title={batch.filename}>
             {batch.filename}
           </p>
@@ -300,7 +301,7 @@ function ImportRow({
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {rows.slice((rowPage - 1) * 10, rowPage * 10).map((row, i) => {
+              {pageRows(rows, rowPage, 10).map((row, i) => {
                 const tone = STATUS[row.status] ?? { label: row.status, tone: "muted" as const };
                 return (
                   <tr key={i} className="align-top">
@@ -326,29 +327,14 @@ function ImportRow({
             </tbody>
           </table>
           {pages > 1 && (
-            <div className="flex items-center justify-between border-t border-border px-3 py-2 text-xs">
-              <span className="text-muted-foreground">
-                Rows {(rowPage - 1) * 10 + 1}–{Math.min(rowPage * 10, rows.length)} of {rows.length}
-              </span>
-              <div className="flex gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={rowPage === 1}
-                  onClick={() => setRowPage(rowPage - 1)}
-                >
-                  Previous
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={rowPage === pages}
-                  onClick={() => setRowPage(rowPage + 1)}
-                >
-                  Next
-                </Button>
-              </div>
-            </div>
+            <PagerRow
+              label="Row pages"
+              text={`Showing ${(rowPage - 1) * 10 + 1}–${Math.min(rowPage * 10, rows.length)} of ${rows.length} rows`}
+              page={rowPage}
+              lastPage={pages}
+              onPage={setRowPage}
+              className="border-t border-border px-3 py-2"
+            />
           )}
         </div>
       )}

@@ -1,9 +1,11 @@
+import { useSimpleLook } from "./look";
+import { expiryText, neverExpires } from "@/lib/agreement";
 import { FilePreview } from "./FilePreview";
 import { AddAgreementButton } from "./AddAgreement";
 import { ArchiveTabs } from "./TermBar";
 import { Select } from "./Select";
 import { useEffect, useState } from "react";
-import { api, mutate, upload } from "@/lib/api";
+import { listApi, api, mutate, upload } from "@/lib/api";
 import type { PlacementReference } from "@/lib/placement";
 import { useSessionUser } from "./SessionGuard";
 import { Plus, Upload } from "lucide-react";
@@ -19,6 +21,7 @@ import {
   FormSection,
   FilterTabs,
   ListPager,
+  Notice,
   ListToolbar,
   PageHeader,
   Pill,
@@ -43,6 +46,8 @@ type Moa = {
   notes: string | null;
   document: { original_name: string; mime_type?: string | null } | null;
   document_versions_count?: number;
+  /** The Dean's approval of this agreement, when there is one: opens the approval slip. */
+  dean_approval_id?: number | null;
   archived_at?: string | null;
 };
 const PDF_ONLY = "The agreement must be a PDF file.";
@@ -76,7 +81,12 @@ export function MoaWorkspace() {
   const user = useSessionUser();
   const isAdmin = user.role === "admin";
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState("");
+  // The dashboard opens the page on the agreements that need work.
+  const [filter, setFilter] = useState(() => {
+    const show = new URLSearchParams(window.location.search).get("show") ?? "";
+    return ["no_document", "expiring"].includes(show) ? show : "";
+  });
+  const simple = useSimpleLook();
   const [selected, setSelected] = useState<number | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const today = new Intl.DateTimeFormat("en-CA", {
@@ -114,7 +124,7 @@ export function MoaWorkspace() {
     if (filter) params.set("status", filter);
     if (term) params.set("search", term);
     Promise.all([
-      api<{
+      listApi<{
         data: Moa[];
         last_page: number;
         total?: number;
@@ -135,37 +145,45 @@ export function MoaWorkspace() {
       active = false;
     };
   }, [page, revision, showArchived, filter, term]);
+  const archiveTabs = (
+    <ArchiveTabs
+      label="Agreements"
+      value={showArchived ? "archive" : "current"}
+      onChange={(next) => {
+        setSelected(null);
+        setPage(1);
+        setShowArchived(next === "archive");
+      }}
+    />
+  );
+  const noFile = data?.counts?.["no_document"] ?? 0;
   return (
     <>
       <PageHeader
-        title="Memorandum of Agreement"
+        title={simple ? "Agreements" : "Memorandum of Agreement"}
         subtitle={
           user.role === "supervisor"
             ? "Your company's agreement with UM Tagum College. The practicum coordinator records it; you can view and download it."
-            : "Register executed agreements and their program coverage. Recording an agreement here does not sign it."
+            : simple
+              ? "Signed Memorandum of Agreement with each company."
+              : "Signed agreements with your companies. Recording one here does not sign it."
         }
         action={
           <>
-            {
-              <ArchiveTabs
-                label="Agreements"
-                value={showArchived ? "archive" : "current"}
-                onChange={(next) => {
-                  setSelected(null);
-                  setPage(1);
-                  setShowArchived(next === "archive");
-                }}
-              />
-            }
+            {!simple && archiveTabs}
             {user.role === "supervisor" ? null : reference ? (
               <AddAgreementButton
                 reference={reference}
                 onAdded={() => setRevision((value) => value + 1)}
               />
             ) : (
-              <Button variant="outline" disabled={!reference} onClick={() => setEditing(null)}>
+              <Button
+                variant={simple ? "primary" : "outline"}
+                disabled={!reference}
+                onClick={() => setEditing(null)}
+              >
                 <Plus size={16} aria-hidden="true" />
-                Add Memorandum of Agreement
+                {simple ? "Add agreement" : "Add Memorandum of Agreement"}
               </Button>
             )}
           </>
@@ -175,6 +193,27 @@ export function MoaWorkspace() {
         <p role="alert" className="mb-4 text-sm text-destructive">
           {message}
         </p>
+      )}
+      {simple && !showArchived && !filter && !term && noFile > 0 && (
+        <Notice
+          tone="problem"
+          action={
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setFilter("no_document");
+                setPage(1);
+              }}
+            >
+              Show them
+            </Button>
+          }
+        >
+          <strong>
+            {noFile === 1 ? "1 agreement has no file." : `${noFile} agreements have no file.`}
+          </strong>
+        </Notice>
       )}
       <ListToolbar
         tabs={
@@ -192,16 +231,23 @@ export function MoaWorkspace() {
               ["expiring", "Expiring soon", data?.counts?.["expiring"] ?? 0],
               ["expired", "History (expired)", data?.counts?.["expired"] ?? 0],
               ["pending", "Pending", data?.counts?.["pending"] ?? 0],
-              ["no_document", "No document", data?.counts?.["no_document"] ?? 0],
+              [
+                "no_document",
+                simple ? "No file" : "No document",
+                data?.counts?.["no_document"] ?? 0,
+              ],
             ]}
           />
         }
         search={{
           value: search,
           onChange: setSearch,
-          placeholder: "Find a reference or company",
+          placeholder: simple ? "Search by company or reference" : "Find a reference or company",
         }}
-      ></ListToolbar>
+        filtered={showArchived ? "Archive" : undefined}
+      >
+        {simple && archiveTabs}
+      </ListToolbar>
       {!data && !message && (
         <p role="status" className="py-10 text-center text-sm text-muted-foreground">
           Loading agreements…
@@ -227,6 +273,56 @@ export function MoaWorkspace() {
                 </button>
               )}
             </p>
+          ) : simple ? (
+            <Table head={["Company", "Valid until", "File", ""]}>
+              {visible.map((item) => {
+                const state = dateState(item);
+                return (
+                  <Row key={item.id}>
+                    <td>
+                      <div>
+                        <span className="font-semibold">{item.host_establishment.name}</span>{" "}
+                        {item.archived_at && <Pill tone="muted">Archived</Pill>}
+                        <span className="block text-xs text-muted-foreground">
+                          {item.reference_number}
+                        </span>
+                      </div>
+                    </td>
+                    <td>
+                      <span className="inline-flex flex-wrap items-center gap-2">
+                        {neverExpires(item.expires_on)
+                          ? "No expiration"
+                          : expiryText(item.expires_on, "Not recorded")}
+                        {/* Said only when it is not simply valid. */}
+                        {state !== "active" && <Pill tone={statusTone(state)}>{state}</Pill>}
+                      </span>
+                    </td>
+                    <td>
+                      <Pill
+                        tone={
+                          item.document
+                            ? "success"
+                            : neverExpires(item.expires_on)
+                              ? "muted"
+                              : "danger"
+                        }
+                      >
+                        {item.document
+                          ? "Uploaded"
+                          : neverExpires(item.expires_on)
+                            ? "Not needed"
+                            : "Missing"}
+                      </Pill>
+                    </td>
+                    <td className="text-right">
+                      <Button size="sm" variant="outline" onClick={() => setSelected(item.id)}>
+                        View <span className="sr-only">{item.reference_number}</span>
+                      </Button>
+                    </td>
+                  </Row>
+                );
+              })}
+            </Table>
           ) : (
             <Table head={["Reference", "Company", "Effective / expiry", "Status", "Document", ""]}>
               {visible.map((item) => (
@@ -236,7 +332,9 @@ export function MoaWorkspace() {
                   <td className="whitespace-nowrap">
                     {item.effective_on?.slice(0, 10) ?? "Not recorded"}
                     <span className="block text-xs text-muted-foreground">
-                      until {item.expires_on?.slice(0, 10) ?? "not recorded"}
+                      {neverExpires(item.expires_on)
+                        ? "No expiration"
+                        : `until ${expiryText(item.expires_on, "not recorded")}`}
                     </span>
                   </td>
                   <td>
@@ -247,7 +345,13 @@ export function MoaWorkspace() {
                       </span>
                     )}
                   </td>
-                  <td>{item.document ? "Uploaded" : "Missing"}</td>
+                  <td>
+                    {item.document
+                      ? "Uploaded"
+                      : neverExpires(item.expires_on)
+                        ? "Not needed"
+                        : "Missing"}
+                  </td>
                   <td className="text-right">
                     <Button size="sm" variant="outline" onClick={() => setSelected(item.id)}>
                       View <span className="sr-only">{item.reference_number}</span>
@@ -312,7 +416,7 @@ export function MoaWorkspace() {
                   </div>
                   <div>
                     <p className="text-xs text-muted-foreground">Expiry date</p>
-                    <p>{item.expires_on?.slice(0, 10) ?? "Not recorded"}</p>
+                    <p>{expiryText(item.expires_on)}</p>
                   </div>
                 </div>
                 {item.expires_on &&
@@ -329,7 +433,9 @@ export function MoaWorkspace() {
                   )}
                 {!item.document && (
                   <p className="my-3 text-sm text-muted-foreground">
-                    No executed document has been uploaded.
+                    {neverExpires(item.expires_on)
+                      ? "No document is needed: this training is in the university itself."
+                      : "No executed document has been uploaded."}
                   </p>
                 )}
                 <p>
@@ -338,6 +444,19 @@ export function MoaWorkspace() {
                     "No programs recorded"}
                 </p>
                 <p>{item.notes}</p>
+                {item.dean_approval_id && (
+                  <p className="my-2 text-sm">
+                    Approved by the Dean.{" "}
+                    <a
+                      className="font-medium text-primary underline"
+                      href={`/api/v1/dean-approvals/${item.dean_approval_id}/slip`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Open the approval slip (PDF)
+                    </a>
+                  </p>
+                )}
                 {item.document && (
                   // The stored agreement, shown whole (fit to the width of the window); Download is in its header.
                   <div className="my-3">

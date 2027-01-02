@@ -1,4 +1,6 @@
 import {
+  isValidElement,
+  useContext,
   useCallback,
   useEffect,
   useId,
@@ -8,7 +10,20 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { CalendarDays, Search, X } from "lucide-react";
+import { usePhone } from "@/lib/smallScreen";
+import { ScreenPaging } from "./screenPaging";
+import { useFitRows } from "./useFitRows";
+import { useSemesterSpot, useSimpleLook } from "./look";
+import {
+  LoaderCircle,
+  Clock,
+  FileX2,
+  ChevronDown,
+  CalendarDays,
+  Search,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 import type { FormError } from "./formUtils";
 import { api } from "@/lib/api";
 import { statusTone as sharedStatusTone, type Tone as SharedTone } from "@/lib/status";
@@ -42,24 +57,35 @@ export function PageHeader({
   headingLevel?: 1 | 2;
 }) {
   const Heading = headingLevel === 1 ? "h1" : "h2";
+  const simple = useSimpleLook();
+  const spot = useSemesterSpot();
+  const semester = headingLevel === 1 ? spot : null;
   const heading = (
     <div className="max-w-3xl min-w-0">
       <Heading
         className={cx(
-          "font-semibold tracking-tight text-foreground",
-          headingLevel === 1 ? "text-2xl" : "text-lg",
+          "tracking-tight text-foreground",
+          simple && headingLevel === 1 ? "text-[1.75rem] leading-9 font-bold" : "font-semibold",
+          headingLevel === 1 ? !simple && "text-2xl" : "text-lg",
         )}
       >
         {title}
       </Heading>
       {subtitle && (
-        <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{subtitle}</p>
+        <p
+          className={cx(
+            "leading-relaxed text-muted-foreground",
+            simple ? "mt-0.5 text-[0.9375rem]" : "mt-1.5 text-sm",
+          )}
+        >
+          {subtitle}
+        </p>
       )}
     </div>
   );
   // With a semester (or batch) to show: title on top, then ONE row with the semester on the left and the
   // buttons on the right, centred on the same line.
-  if (aside) {
+  if (aside && !simple) {
     return (
       <div className="mb-6 space-y-3">
         {heading}
@@ -75,10 +101,48 @@ export function PageHeader({
   }
   return (
     <div className="mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
-      {heading}
-      {action && (
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">{action}</div>
+      {simple && aside ? (
+        <div className="min-w-0 space-y-2">
+          {heading}
+          <div className="empty:hidden">{aside}</div>
+        </div>
+      ) : (
+        heading
       )}
+      {(action || semester) && (
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2 empty:hidden max-sm:w-full">
+          {action}
+          {semester}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A short message above a list: yellow for "keep in mind", red for something missing. */
+export function Notice({
+  tone = "warn",
+  children,
+  action,
+}: {
+  tone?: "warn" | "problem";
+  children: ReactNode;
+  /** A button at the end of the line. */
+  action?: ReactNode;
+}) {
+  const Icon = tone === "warn" ? Clock : FileX2;
+  return (
+    <div
+      className={cx(
+        "mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-current/20 px-5 py-3 text-[0.9375rem]",
+        tone === "warn"
+          ? "bg-warn-soft text-warn"
+          : "bg-[var(--problem-soft)] text-[var(--problem)]",
+      )}
+    >
+      <Icon size={19} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
+      <p className="min-w-0 flex-1">{children}</p>
+      {action}
     </div>
   );
 }
@@ -114,10 +178,10 @@ export function CardTitle({ children, right }: { children: ReactNode; right?: Re
 
 /** Badge colours by tone (the system's existing status colours). */
 const toneMap = {
-  brand: "bg-brand-soft text-brand",
+  brand: "bg-brand-solid text-brand-solid-foreground",
   success: "bg-success-soft text-success",
   warn: "bg-warn-soft text-warn",
-  danger: "bg-brand-soft text-brand",
+  danger: "bg-brand-solid text-brand-solid-foreground",
   info: "bg-info-soft text-info",
   muted: "bg-muted text-muted-foreground",
 } as const;
@@ -126,12 +190,19 @@ const dotMap = {
   brand: "bg-brand",
   success: "bg-success",
   warn: "bg-warn",
-  danger: "bg-brand",
+  danger: "bg-brand-solid-foreground",
   info: "bg-info",
   muted: "bg-muted-foreground/40",
 } as const;
 
 export type Tone = SharedTone;
+
+/** The coordinator's labels: soft green for done, yellow for waiting, red for missing. */
+const softTone = {
+  ...toneMap,
+  brand: "bg-[var(--problem-soft)] text-[var(--problem)]",
+  danger: "bg-[var(--problem-soft)] text-[var(--problem)]",
+} as const;
 
 /** "under_review" -> "Under review". For machine status codes shown to people. */
 export function formatStatus(value: string): string {
@@ -143,6 +214,7 @@ const STATUS_CODE = /^[a-z]+(?:[_ ][a-z]+)*$/;
 
 /** Status badge. The dot repeats the colour so status is never shown by colour alone without text. */
 export function Pill({ children, tone = "muted" }: { children: ReactNode; tone?: Tone }) {
+  const simple = useSimpleLook();
   // Plain lowercase status codes ("active", "under_review") read as labels; other content is untouched.
   const content =
     typeof children === "string" && STATUS_CODE.test(children) ? formatStatus(children) : children;
@@ -150,10 +222,10 @@ export function Pill({ children, tone = "muted" }: { children: ReactNode; tone?:
     <span
       className={cx(
         "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap",
-        toneMap[tone],
+        simple ? cx("px-3 py-1", softTone[tone]) : toneMap[tone],
       )}
     >
-      {tone !== "brand" && (
+      {tone !== "brand" && !simple && (
         <span aria-hidden="true" className={cx("size-1.5 rounded-full", dotMap[tone])} />
       )}
       {content}
@@ -209,6 +281,7 @@ export function Button({
   title,
   autoFocus = false,
   "aria-label": ariaLabel,
+  "aria-pressed": ariaPressed,
   ...rest
 }: {
   children: ReactNode;
@@ -224,10 +297,15 @@ export function Button({
   /** Marks the control the modal focuses first. */
   autoFocus?: boolean;
   "aria-label"?: string;
+  /** For a button that stays chosen, such as an answer. */
+  "aria-pressed"?: boolean;
+  /** For a button that opens a menu or a panel. */
+  "aria-expanded"?: boolean;
   "data-discard-keep"?: boolean;
 }) {
+  const simple = useSimpleLook();
   const styles = {
-    primary: "bg-brand text-brand-foreground shadow-xs hover:opacity-90",
+    primary: "bg-brand-solid text-brand-solid-foreground shadow-xs hover:opacity-90",
     outline: "border border-input bg-card text-foreground shadow-xs hover:bg-muted",
     ghost: "text-brand hover:bg-brand-soft",
     danger: "bg-destructive text-destructive-foreground shadow-xs hover:opacity-90",
@@ -240,12 +318,20 @@ export function Button({
       disabled={disabled}
       title={title}
       aria-label={ariaLabel}
+      aria-pressed={ariaPressed}
+      aria-expanded={rest["aria-expanded"]}
       {...(autoFocus ? { "data-autofocus": "" } : {})}
       {...(rest["data-discard-keep"] ? { "data-discard-keep": "" } : {})}
       className={cx(
         // relative: keeps any sr-only text positioned inside the button (no page-wide overflow in scrolled tables)
         "relative inline-flex items-center justify-center gap-2 rounded-lg font-semibold whitespace-nowrap transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:shrink-0",
-        size === "sm" ? "h-8 px-3 text-xs" : "min-h-10 px-4 py-2 text-sm",
+        size === "sm"
+          ? simple
+            ? "h-9 px-3.5 text-[0.8125rem]"
+            : "h-8 px-3 text-xs"
+          : simple
+            ? "min-h-11 px-5 py-2 text-sm"
+            : "min-h-10 px-4 py-2 text-sm",
         styles,
         className,
       )}
@@ -255,13 +341,25 @@ export function Button({
   );
 }
 
-export type ModalSize = "sm" | "md" | "lg" | "xl";
-/** Small 400 px (confirmations), medium 560 px (forms), large 880 px (details), extra large 1200 px (document review). */
+export type ModalSize = "sm" | "md" | "lg" | "record" | "xl";
+/** What a record window (one person, with tabs) shows in its header besides the name. */
+export type ModalHeaderParts = {
+  lead?: ReactNode;
+  aside?: ReactNode;
+  tabs?: ReactNode;
+  /** The body has no padding, and from 768 px up its parts scroll by themselves. */
+  flush?: boolean;
+};
+/**
+ * Small 400 px (confirmations), medium 560 px (forms), large 880 px (details), record 1000 px (one person, with
+ * tabs; its height stays the same on every tab), extra large 1200 px (document review).
+ */
 const MODAL_WIDTH: Record<ModalSize, string> = {
-  sm: "sm:max-w-[400px]",
-  md: "sm:max-w-[560px]",
-  lg: "sm:max-w-[880px]",
-  xl: "sm:max-w-[1200px]",
+  sm: "sm:max-w-[25rem]",
+  md: "sm:max-w-[35rem]",
+  lg: "sm:max-w-[55rem]",
+  record: "sm:max-w-[62.5rem]",
+  xl: "sm:max-w-[75rem]",
 };
 const FOCUSABLE =
   'a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
@@ -285,6 +383,7 @@ export function Modal({
   dismissible = true,
   closeOnBackdrop = false,
   isDirty,
+  header,
 }: {
   open: boolean;
   onClose: () => void;
@@ -298,6 +397,7 @@ export function Modal({
   closeOnBackdrop?: boolean;
   /** Returns true when the user has unsaved edits. */
   isDirty?: () => boolean;
+  header?: ModalHeaderParts | undefined;
 }) {
   const titleId = useId();
   const descriptionId = useId();
@@ -386,11 +486,23 @@ export function Modal({
   }, [open, discarding, requestClose]);
 
   if (!open) return null;
+  const closeButton = (
+    <button
+      type="button"
+      onClick={requestClose}
+      disabled={!dismissible}
+      aria-label="Close"
+      title="Close"
+      className="-mr-1 shrink-0 rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
+    >
+      <X size={18} aria-hidden="true" />
+    </button>
+  );
   // Rendered into <body> so a modal never nests inside a page <form>, <details> or overflow container.
   const host = typeof document === "undefined" ? null : document.body;
   const content = (
     <div
-      className="fixed inset-0 z-50 flex items-stretch justify-center bg-foreground/30 animate-in fade-in-0 duration-150 sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-stretch justify-center bg-foreground/30 dark:bg-background/75 animate-in fade-in-0 duration-150 sm:items-center sm:p-4"
       role="presentation"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && closeOnBackdrop) requestClose();
@@ -404,33 +516,58 @@ export function Modal({
         aria-describedby={description ? descriptionId : undefined}
         tabIndex={-1}
         className={cx(
-          "relative flex h-dvh w-full flex-col overflow-hidden bg-popover text-popover-foreground shadow-lg outline-none animate-in fade-in-0 zoom-in-95 duration-150 motion-reduce:animate-none sm:h-auto sm:max-h-[calc(100dvh-2rem)] sm:rounded-xl sm:border sm:border-border",
+          "relative flex h-dvh w-full flex-col overflow-hidden bg-popover text-popover-foreground shadow-lg outline-none animate-in fade-in-0 zoom-in-95 duration-150 motion-reduce:animate-none sm:max-h-[calc(100dvh-2rem)] sm:border sm:border-border",
+          size === "record" ? "sm:h-[40rem] sm:rounded-2xl" : "sm:h-auto sm:rounded-xl",
           MODAL_WIDTH[size],
         )}
       >
-        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-border px-5 py-4">
-          <div className="min-w-0">
-            <h2 id={titleId} className="text-base font-semibold break-words">
-              {title}
-            </h2>
-            {description && (
-              <p id={descriptionId} className="mt-1 text-sm text-muted-foreground">
-                {description}
-              </p>
-            )}
+        {header ? (
+          <div className="shrink-0 border-b border-border px-7 pt-5 max-sm:px-4">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+              {header.lead}
+              <div className="min-w-0 flex-1">
+                <h2
+                  id={titleId}
+                  className="text-[1.375rem] leading-tight font-semibold break-words"
+                >
+                  {title}
+                </h2>
+                {description && (
+                  <p id={descriptionId} className="mt-0.5 text-[0.9375rem] text-muted-foreground">
+                    {description}
+                  </p>
+                )}
+              </div>
+              {header.aside && (
+                <div className="max-sm:order-last max-sm:w-full">{header.aside}</div>
+              )}
+              {closeButton}
+            </div>
+            {header.tabs}
           </div>
-          <button
-            type="button"
-            onClick={requestClose}
-            disabled={!dismissible}
-            aria-label="Close"
-            title="Close"
-            className="-mr-1 shrink-0 rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
-          >
-            <X size={18} aria-hidden="true" />
-          </button>
-        </div>
-        <div data-modal-body className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+        ) : (
+          <div className="flex shrink-0 items-start justify-between gap-4 border-b border-border px-5 py-4">
+            <div className="min-w-0">
+              <h2 id={titleId} className="text-base font-semibold break-words">
+                {title}
+              </h2>
+              {description && (
+                <p id={descriptionId} className="mt-1 text-sm text-muted-foreground">
+                  {description}
+                </p>
+              )}
+            </div>
+            {closeButton}
+          </div>
+        )}
+        <div
+          data-modal-body
+          className={cx(
+            "min-h-0 flex-1 overflow-y-auto",
+            size === "record" ? "bg-muted/50" : "px-5 py-4",
+            size === "record" && (header?.flush ? "md:overflow-hidden" : "px-7 py-5 max-sm:px-4"),
+          )}
+        >
           {children}
         </div>
         {footer && (
@@ -478,6 +615,7 @@ export function ViewModal({
   description,
   size = "md",
   actions,
+  header,
   children,
 }: {
   open: boolean;
@@ -486,6 +624,7 @@ export function ViewModal({
   description?: string | undefined;
   size?: ModalSize;
   actions?: ReactNode;
+  header?: ModalHeaderParts | undefined;
   children: ReactNode;
 }) {
   return (
@@ -496,6 +635,7 @@ export function ViewModal({
       description={description}
       size={size}
       closeOnBackdrop
+      header={header}
       footer={actions ? <>{actions}</> : undefined}
     >
       {children}
@@ -810,13 +950,15 @@ export function FilterTabs({
 }) {
   return (
     <div
-      className="inline-flex min-h-9 flex-wrap items-center gap-0.5 rounded-lg bg-muted p-0.5"
+      className="im-hide-scrollbar inline-flex min-h-9 flex-wrap items-center gap-0.5 rounded-lg bg-muted p-0.5 max-md:max-w-full max-md:flex-nowrap max-md:overflow-x-auto"
       role="group"
       aria-label={label}
     >
       {options.map(([key, text, count], index) => {
         // A tab with nothing in it cannot be chosen (the first tab, usually "All", always can).
         const empty = count === 0 && value !== key && index > 0;
+        // A long row of tabs shows only the ones that hold something.
+        if (empty && options.length > 6) return null;
         return (
           <button
             key={key}
@@ -826,7 +968,7 @@ export function FilterTabs({
             title={empty ? "Nothing here" : undefined}
             onClick={() => onChange(key)}
             className={cx(
-              "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+              "rounded-md px-2.5 py-1 text-xs font-medium transition-colors max-md:min-h-9 max-md:shrink-0 max-md:px-3 max-md:whitespace-nowrap",
               value === key
                 ? "bg-card text-foreground shadow-sm"
                 : empty
@@ -859,6 +1001,7 @@ export function ListToolbar({
   tabs,
   search,
   children,
+  filtered,
 }: {
   tabs?: ReactNode;
   search?: {
@@ -868,7 +1011,63 @@ export function ListToolbar({
     label?: string;
   };
   children?: ReactNode;
+  /** Name of a filter chosen among `children`, for the coordinator's Filter button. */
+  filtered?: string | undefined;
 }) {
+  const simple = useSimpleLook();
+  // Filters wait behind one button. It says so when a tab other than the first is chosen.
+  const chosen =
+    isValidElement<Parameters<typeof FilterTabs>[0]>(tabs) && tabs.type === FilterTabs
+      ? tabs.props.options.find(([key], index) => index > 0 && key === tabs.props.value)?.[1]
+      : undefined;
+  const active = chosen ?? filtered;
+  const [open, setOpen] = useState(false);
+  const panel = useId();
+  if (simple && search)
+    return (
+      <div className="im-toolbar mb-4 space-y-3">
+        <div className="relative flex items-center">
+          <Search
+            size={18}
+            aria-hidden="true"
+            className="pointer-events-none absolute left-4 text-muted-foreground"
+          />
+          <input
+            type="search"
+            aria-label={search.label ?? search.placeholder}
+            placeholder={search.placeholder}
+            className={cx(
+              "h-12 w-full rounded-xl border border-input bg-card pl-11 text-[0.9375rem] text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-brand focus:ring-2 focus:ring-brand/20",
+              tabs || children ? "pr-28" : "pr-4",
+            )}
+            value={search.value}
+            onChange={(e) => search.onChange(e.target.value)}
+          />
+          {(tabs || children) && (
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-controls={panel}
+              onClick={() => setOpen(!open)}
+              className={cx(
+                "absolute right-1.5 inline-flex h-9 max-w-[45%] items-center gap-2 rounded-lg px-3 text-sm font-medium hover:bg-muted",
+                active || open ? "bg-card text-brand" : "bg-card text-muted-foreground",
+              )}
+            >
+              <SlidersHorizontal size={16} aria-hidden="true" className="shrink-0" />
+              <span className="truncate">{active ?? "Filter"}</span>
+            </button>
+          )}
+        </div>
+        {(tabs || children) && (
+          // Kept in place while closed: some filters have buttons that open their own window.
+          <div id={panel} hidden={!open} className="space-y-2">
+            {tabs}
+            {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
+          </div>
+        )}
+      </div>
+    );
   return (
     <div className="im-toolbar mb-3 flex flex-wrap items-center gap-2">
       {tabs}
@@ -926,7 +1125,7 @@ export function CurrentTerm() {
   const current = useCurrentTerm();
   if (!current) return null;
   return (
-    <p className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+    <p className="inline-flex max-w-full flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
       <CalendarDays size={14} aria-hidden="true" />
       <span className="font-medium text-foreground">{current.label}</span>
       {current.dates && <span>· {current.dates}</span>}
@@ -962,8 +1161,29 @@ function useCurrentTerm(): { label: string; dates: string } | null {
   return term;
 }
 
-/** The one pager for lists: "Showing 1-20 of 101 students", then Previous, page number, Next. */
-export function ListPager({
+function MoreButton({ onClick, busy }: { onClick: () => void; busy?: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={busy}
+      className="inline-flex h-11 items-center gap-2 rounded-full border bg-card px-5 text-sm font-medium shadow-sm active:bg-muted"
+    >
+      {busy ? (
+        <LoaderCircle size={16} aria-hidden="true" className="animate-spin" />
+      ) : (
+        <ChevronDown size={16} aria-hidden="true" />
+      )}
+      {busy ? "Loading" : "Show more"}
+    </button>
+  );
+}
+
+/**
+ * The end of a list on a phone: the next records load by themselves just before the reader gets there. A list with
+ * something under it grows only when asked, so what follows can still be reached.
+ */
+function GrowingList({
   page,
   lastPage,
   total,
@@ -978,22 +1198,95 @@ export function ListPager({
   noun: string;
   onPage: (page: number) => void;
 }) {
+  const end = useRef<HTMLDivElement>(null);
+  const [busy, setBusy] = useState(false);
+  const latest = useRef(() => {});
+  latest.current = () => {
+    if (busy || page >= lastPage) return;
+    setBusy(true);
+    onPage(page + 1);
+  };
+  // The new records are there once the page has grown. If they do not come, the button is offered again.
+  useEffect(() => {
+    if (!busy) return;
+    const content = end.current?.closest<HTMLElement>("[data-screen-content]");
+    const timer = setTimeout(() => setBusy(false), content ? 8000 : 400);
+    if (!content) return () => clearTimeout(timer);
+    const before = content.offsetHeight;
+    const observer = new ResizeObserver(() => {
+      if (content.offsetHeight > before + 24) setBusy(false);
+    });
+    observer.observe(content);
+    return () => {
+      clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, [busy]);
+  useEffect(() => {
+    const mark = end.current;
+    const view = mark?.closest<HTMLElement>("[data-screen]");
+    if (!mark || !view || busy || page >= lastPage) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        const content = mark.closest("[data-screen-content]")!.getBoundingClientRect();
+        if (entry?.isIntersecting && content.bottom - mark.getBoundingClientRect().bottom < 320)
+          latest.current();
+      },
+      { root: view, rootMargin: "0px 0px 500px 0px" },
+    );
+    observer.observe(mark);
+    return () => observer.disconnect();
+  }, [busy, page, lastPage]);
   if (lastPage <= 1) return null;
   return (
+    <div ref={end} className="mt-4 flex flex-col items-center gap-3 text-sm text-muted-foreground">
+      {page < lastPage && <MoreButton busy={busy} onClick={() => latest.current()} />}
+      {total !== undefined && perPage && (
+        <p role="status">
+          {page < lastPage ? `${page * perPage} of ${total} ${noun}` : `All ${total} ${noun}`}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** How every pager in the system looks: what is shown on the left; Previous, page number and Next on the right. */
+export function PagerRow({
+  label,
+  text = "",
+  page,
+  lastPage,
+  onPage,
+  className,
+}: {
+  label: string;
+  text?: string;
+  page: number;
+  lastPage: number;
+  onPage: (page: number) => void;
+  className?: string;
+}) {
+  const phone = usePhone();
+  if (phone)
+    return page < lastPage ? (
+      <div className={cx("flex justify-center", className)}>
+        <MoreButton onClick={() => onPage(page + 1)} />
+      </div>
+    ) : null;
+  return (
     <nav
-      aria-label={`${noun} pages`}
-      className="mt-3 flex flex-wrap items-center justify-between gap-3 text-sm"
+      aria-label={label}
+      className={cx(
+        "flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-sm",
+        className,
+      )}
     >
-      <p className="text-muted-foreground">
-        {total !== undefined && perPage
-          ? `Showing ${(page - 1) * perPage + 1}–${Math.min(total, page * perPage)} of ${total} ${noun}`
-          : ""}
-      </p>
+      <p className="text-muted-foreground">{text}</p>
       <div className="flex items-center gap-2">
         <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => onPage(page - 1)}>
           Previous
         </Button>
-        <span aria-live="polite">
+        <span aria-live="polite" className="whitespace-nowrap tabular-nums">
           Page {page} of {lastPage}
         </span>
         <Button
@@ -1006,6 +1299,98 @@ export function ListPager({
         </Button>
       </div>
     </nav>
+  );
+}
+
+/** The one pager for lists: "Showing 1-20 of 101 students", then Previous, page number, Next. */
+export function ListPager({
+  page,
+  lastPage,
+  total,
+  perPage,
+  noun,
+  onPage,
+  loose = false,
+}: {
+  page: number;
+  lastPage: number;
+  total?: number | undefined;
+  perPage?: number | undefined;
+  noun: string;
+  onPage: (page: number) => void;
+  /** Under separate cards instead of one table, so it is not drawn as the end of a card. */
+  loose?: boolean;
+}) {
+  // As many rows as the window has room for: one page of records can take several screens.
+  const phone = usePhone();
+  const simple = useSimpleLook();
+  const fit = useFitRows({ page, total, perPage: phone ? undefined : perPage });
+  if (fit.split) {
+    lastPage = fit.lastPage;
+    page = fit.page;
+  }
+  const open = (next: number) => (fit.split ? fit.open(next, onPage) : onPage(next));
+  const text =
+    total === undefined || !perPage
+      ? ""
+      : simple
+        ? `${total} ${total === 1 ? noun.replace(/ies$/, "y").replace(/s$/, "") : noun}`
+        : `Showing ${fit.from}–${fit.to} of ${total} ${noun}`;
+  // The last list of a page that takes several screens is paged by the pager at the bottom of the window.
+  const id = useId();
+  const { joined, register } = useContext(ScreenPaging);
+  const latest = useRef(open);
+  latest.current = open;
+  useEffect(() => {
+    const anchor = fit.anchor.current;
+    if (!anchor || anchor.closest("[role=dialog]")) return;
+    register(id, { anchor, page, lastPage, text, open: (next) => latest.current(next) });
+  }, [id, register, page, lastPage, text, fit.anchor]);
+  useEffect(() => () => register(id, null), [id, register]);
+  if (phone)
+    return (
+      <GrowingList
+        page={page}
+        lastPage={lastPage}
+        total={total}
+        perPage={perPage}
+        noun={noun}
+        onPage={onPage}
+      />
+    );
+  if (simple)
+    return (
+      // The last line of the list's card (see [data-list-end] in styles.css).
+      <div
+        ref={fit.anchor}
+        data-list-end={joined !== id && (text || lastPage > 1) ? (loose ? "loose" : "") : undefined}
+      >
+        {joined !== id &&
+          (lastPage > 1 ? (
+            <PagerRow
+              label={`${noun} pages`}
+              text={text}
+              page={page}
+              lastPage={lastPage}
+              onPage={open}
+            />
+          ) : (
+            text && <p className="text-sm text-muted-foreground">{text}</p>
+          ))}
+      </div>
+    );
+  return (
+    <div ref={fit.anchor} className={lastPage > 1 && joined !== id ? "mt-3" : undefined}>
+      {lastPage > 1 && joined !== id && (
+        <PagerRow
+          label={`${noun} pages`}
+          text={text}
+          page={page}
+          lastPage={lastPage}
+          onPage={open}
+        />
+      )}
+    </div>
   );
 }
 
@@ -1029,7 +1414,7 @@ export function FilterChips({
           className={cx(
             "rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors",
             o === value
-              ? "border-brand bg-brand text-brand-foreground"
+              ? "border-brand bg-brand-solid text-brand-solid-foreground"
               : "border-input bg-card text-foreground hover:bg-muted",
           )}
         >

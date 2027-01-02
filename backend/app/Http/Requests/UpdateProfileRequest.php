@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use App\Enums\Permission;
+use App\Models\User;
 use App\Rules\PhilippinePhone;
 use App\Services\PreferredLocations;
 use App\Support\PhoneNumber;
@@ -32,7 +33,9 @@ class UpdateProfileRequest extends FormRequest
             'name' => ['sometimes', 'required', 'string', 'max:255'],
             'contact_number' => ['sometimes', 'nullable', 'string', 'max:20', PhilippinePhone::mobile(),
                 // One personal number per account.
-                Rule::unique('user_profiles', 'contact_number')->ignore($this->user()?->id, 'user_id')],
+                Rule::unique('user_profiles', 'contact_number')->ignore($this->user()?->id, 'user_id')
+                    // Test and real accounts are separate worlds: only accounts of the same world count.
+                    ->where(fn ($q) => $q->whereIn('user_id', User::select('id')->where('is_synthetic', (bool) $this->user()?->is_synthetic)))],
             'address' => ['sometimes', 'nullable', 'string', 'max:255'],
             'bio' => ['sometimes', 'nullable', 'string', 'max:2000'],
             'preferred_internship_location' => ['sometimes', 'nullable', 'string', 'max:255'],

@@ -40,10 +40,12 @@ class PasswordResetController extends Controller
         }
         RateLimiter::hit($key, 900);
 
-        $user = User::where('email', $email)->first();
+        // The "Test data" switch on the sign-in page says which world the account is in (off: real accounts only).
+        $test = $request->boolean('include_synthetic');
+        $user = User::where('email', $email)->where('is_synthetic', $test)->first();
         if ($user && $user->status === AccountStatus::Active) {
             // The broker also limits one link per account per minute; a throttled request is answered the same way.
-            if (Password::broker()->sendResetLink(['email' => $user->email]) === Password::RESET_LINK_SENT) {
+            if (Password::broker()->sendResetLink(['email' => $user->email, 'is_synthetic' => $test]) === Password::RESET_LINK_SENT) {
                 Audit::record($user, 'account.password_reset_requested', $user, []);
             }
         }
@@ -64,13 +66,15 @@ class PasswordResetController extends Controller
         $invalid = fn () => ValidationException::withMessages([
             'token' => ['This password reset link is invalid or has expired. Request a new one.'],
         ]);
-        $user = User::where('email', Str::lower(trim($data['email'])))->first();
+        // The link in a test account's e-mail carries test=1, so the same address in the real world is not touched.
+        $test = $request->boolean('test');
+        $user = User::where('email', Str::lower(trim($data['email'])))->where('is_synthetic', $test)->first();
         if (! $user || $user->status !== AccountStatus::Active) {
             throw $invalid();
         }
 
         $status = Password::broker()->reset(
-            ['email' => $user->email, 'token' => $data['token'], 'password' => $data['password'], 'password_confirmation' => $request->input('password_confirmation')],
+            ['email' => $user->email, 'is_synthetic' => $test, 'token' => $data['token'], 'password' => $data['password'], 'password_confirmation' => $request->input('password_confirmation')],
             function (User $account, string $password) {
                 $account->forceFill(['password' => $password, 'remember_token' => Str::random(60), 'must_change_password' => false])->save();
                 DB::table('sessions')->where('user_id', $account->id)->delete();
