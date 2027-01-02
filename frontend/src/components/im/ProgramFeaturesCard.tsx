@@ -1,3 +1,4 @@
+import { useSimpleLook } from "./look";
 import { useState } from "react";
 import { CalendarRange, HeartPulse, ListChecks, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -35,6 +36,7 @@ export function ProgramFeaturesCard({
   features: ProgramFeatures | null | undefined;
   onSaved: (features: ProgramFeatures) => void;
 }) {
+  const simple = useSimpleLook();
   const every = features?.report_every_weeks === 2 ? 2 : 1;
   const clearances = features?.clearances ?? [];
   const areas = features?.rotation_areas ?? [];
@@ -82,12 +84,16 @@ export function ProgramFeaturesCard({
   const filledAreas = pickedAreas.map((x) => x.trim()).filter(Boolean);
 
   return (
-    <Card>
-      <CardTitle>Program features</CardTitle>
-      <p className="-mt-2 mb-4 text-sm text-muted-foreground">
-        {programCode} · {termCode}
-      </p>
-      <div className="grid gap-3 md:grid-cols-3">
+    <Card className={simple ? "!p-0" : undefined}>
+      {!simple && (
+        <>
+          <CardTitle>Program features</CardTitle>
+          <p className="-mt-2 mb-4 text-sm text-muted-foreground">
+            {programCode} · {termCode}
+          </p>
+        </>
+      )}
+      <div className={simple ? "divide-y divide-border" : "grid gap-3 md:grid-cols-3"}>
         <FeatureTile
           icon={CalendarRange}
           title={titles.every}
@@ -260,6 +266,36 @@ function FeatureTile({
   onToggle: () => void;
   onChange?: (() => void) | undefined;
 }) {
+  const simple = useSimpleLook();
+  if (simple)
+    return (
+      <section className="flex flex-wrap items-center gap-x-4 gap-y-2 px-6 py-4">
+        <div className="min-w-0 flex-1 basis-36">
+          <h2 className="font-semibold">{title}</h2>
+          <p className="text-sm text-muted-foreground">{status}</p>
+        </div>
+        {onChange && (
+          <Button size="sm" variant="outline" onClick={onChange}>
+            Change
+          </Button>
+        )}
+        <span aria-hidden="true" className="w-7 text-right text-sm text-muted-foreground">
+          {on ? "On" : "Off"}
+        </span>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={on}
+          aria-label={title}
+          onClick={onToggle}
+          className={`relative h-7 w-12 shrink-0 rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand ${on ? "bg-brand-solid" : "bg-muted-foreground/40"}`}
+        >
+          <span
+            className={`absolute top-0.5 left-0.5 size-6 rounded-full bg-white shadow transition-transform ${on ? "translate-x-5" : ""}`}
+          />
+        </button>
+      </section>
+    );
   return (
     <section
       className={`flex flex-col rounded-xl border p-4 transition-colors ${on ? "border-brand/40 bg-brand/5" : "border-border"}`}

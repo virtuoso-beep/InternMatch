@@ -55,7 +55,7 @@ export function AddStudentButton({ onAdded }: { onAdded: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button variant="outline" onClick={() => setOpen(true)}>
+      <Button onClick={() => setOpen(true)}>
         <UserPlus size={16} aria-hidden="true" />
         Add student
       </Button>

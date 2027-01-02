@@ -146,7 +146,7 @@ export function StoredRecommendations({ enrollmentId }: { enrollmentId: number }
         <ConfirmButton
           disabled={loading}
           title={items?.length ? "Refresh your recommendations?" : "Generate your recommendations?"}
-          description="InternMatch compares your saved competencies with every opportunity you are eligible for. The new list replaces the current one; earlier lists stay in your history."
+          description="InternMatch compares your saved skills with every opportunity you are eligible for. The new list replaces the current one; earlier lists stay in your history."
           confirmLabel={items?.length ? "Refresh recommendations" : "Generate recommendations"}
           success="Recommendations updated"
           onConfirm={regenerate}
@@ -199,7 +199,7 @@ export function StoredRecommendations({ enrollmentId }: { enrollmentId: number }
             Recommendations compare your skills with each internship, so they cannot be made without
             them.{" "}
             <a className="font-semibold underline" href="/student/competencies">
-              Go to Competencies
+              Go to Skills
             </a>
           </p>
         </div>
@@ -212,7 +212,7 @@ export function StoredRecommendations({ enrollmentId }: { enrollmentId: number }
               ? "Previously recommended opportunities no longer meet current eligibility. Refresh recommendations to check again."
               : freshness?.state === "missing"
                 ? "You have not generated recommendations yet. Click Generate recommendations."
-                : "Complete your competencies, then generate recommendations. Only opportunities with a valid agreement and available program capacity qualify."}
+                : "Add your skills, then get suggestions. Only companies with a valid agreement and free slots are listed."}
           </p>
           {whyEmpty.length > 0 && (
             <ul className="mt-2 list-disc pl-5 text-sm">
@@ -223,7 +223,7 @@ export function StoredRecommendations({ enrollmentId }: { enrollmentId: number }
           )}
           <div className="mt-4 flex flex-wrap gap-4 text-sm font-semibold text-brand">
             <a className="underline" href="/student/competencies">
-              Review competencies
+              Review my skills
             </a>
             <a className="underline" href="/student/opportunities">
               Browse eligible opportunities
@@ -231,8 +231,8 @@ export function StoredRecommendations({ enrollmentId }: { enrollmentId: number }
           </div>
         </Card>
       )}
-      {!loading && (
-        <Paged items={sorted} noun="recommendations" perPage={6}>
+      {!loading && sorted.length > 0 && (
+        <Paged items={sorted} noun="suggestions" perPage={6} loose>
           {(shown) => (
             <div className="grid gap-5 xl:grid-cols-2">
               {shown.map((item) => {

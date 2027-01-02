@@ -10,11 +10,14 @@ export function Paged<T>({
   items,
   noun,
   perPage = 10,
+  loose = false,
   children,
 }: {
   items: T[];
   noun: string;
   perPage?: number;
+  /** The items are separate cards (see ListPager). */
+  loose?: boolean;
   children: (shown: T[]) => ReactNode;
 }) {
   const [page, setPage] = useState(1);
@@ -30,6 +33,7 @@ export function Paged<T>({
         perPage={perPage}
         noun={noun}
         onPage={setPage}
+        loose={loose}
       />
     </>
   );

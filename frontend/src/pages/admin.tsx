@@ -1,10 +1,15 @@
 import { LoadingBlock } from "@/components/im/ds";
-import { useState, lazy, Suspense } from "react";
+import { Check, Minus } from "lucide-react";
+import { Fragment, useState, lazy, Suspense } from "react";
+import { useSimpleLook } from "@/components/im/look";
+import { pageRows } from "@/lib/smallScreen";
 import {
   Button,
   downloadText,
   Card,
   CardTitle,
+  ListPager,
+  ListToolbar,
   PageHeader,
   Pill,
   Row,
@@ -110,6 +115,7 @@ function AdminSectionBody({ section }: { section: string }) {
 }
 
 function Roles() {
+  const simple = useSimpleLook();
   const [search, setSearch] = useState("");
   const roles = ["Student", "Coordinator", "Supervisor", "Dean", "Admin"];
   const permissions: [string, string, string[]][] = [
@@ -161,6 +167,7 @@ function Roles() {
   const visible = permissions.filter(([name, scope]) =>
     `${name} ${scope}`.toLowerCase().includes(search.trim().toLowerCase()),
   );
+  if (simple) return <SimpleRoles permissions={permissions} />;
   return (
     <>
       <PageHeader
@@ -205,6 +212,69 @@ function Roles() {
         </Table>
         {!visible.length && <p>No permissions match your search.</p>}
       </Card>
+    </>
+  );
+}
+/** The coordinator's view: one question per line, checked for each role. */
+function SimpleRoles({ permissions }: { permissions: [string, string, string[]][] }) {
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const found = permissions.filter(([name, scope]) =>
+    `${name} ${scope}`.toLowerCase().includes(search.trim().toLowerCase()),
+  );
+  const columns = ["Student", "Coordinator", "Admin", "Supervisor", "Dean"];
+  return (
+    <>
+      <PageHeader title="Roles and permissions" subtitle="What each role can do." />
+      <ListToolbar
+        search={{
+          value: search,
+          onChange: (value) => {
+            setSearch(value);
+            setPage(1);
+          },
+          placeholder: "Search by what a person can do",
+        }}
+      />
+      <Card>
+        {found.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Nothing matches your search.</p>
+        ) : (
+          <Table head={["Can they…", ...columns]}>
+            {pageRows(found, page, 20).map(([name, scope, allowed]) => (
+              <Row key={name}>
+                <td>
+                  <div>
+                    <span className="font-semibold">{name}</span>
+                    <span className="block max-w-md text-xs text-muted-foreground">{scope}</span>
+                  </div>
+                </td>
+                {columns.map((role) => (
+                  <td key={role}>
+                    {allowed.includes(role) ? (
+                      <Check size={19} aria-hidden="true" className="text-success" />
+                    ) : (
+                      <Minus size={19} aria-hidden="true" className="text-muted-foreground/50" />
+                    )}
+                    <span className="sr-only">{allowed.includes(role) ? "Yes" : "No"}</span>
+                  </td>
+                ))}
+              </Row>
+            ))}
+          </Table>
+        )}
+      </Card>
+      <ListPager
+        page={page}
+        lastPage={1}
+        total={found.length}
+        perPage={20}
+        noun="permissions"
+        onPage={setPage}
+      />
+      <p className="mt-3 text-sm text-muted-foreground">
+        Read only. Change a person's role in User Accounts.
+      </p>
     </>
   );
 }
@@ -254,35 +324,54 @@ Local backup history is connected to this screen. Scheduling runs through Window
 }
 
 function StudentImportPage() {
+  const simple = useSimpleLook();
+  // Each step of the coordinator's import is a card of its own.
+  const Box = simple ? Fragment : Card;
   const [tab, setTab] = useState("import");
   return (
     <>
       <PageHeader
-        title="Student Import"
-        subtitle="Import student lists and provision accounts after validation"
-      />
-      <Card>
-        <div role="tablist" aria-label="Student import" className="mb-5 flex border-b">
-          {[
-            ["import", "Import Students"],
-            ["history", "Import History"],
-          ].map(([key, label]) => (
-            <button
-              role="tab"
-              key={key}
-              aria-selected={tab === key}
-              className={`border-b-2 px-4 py-3 text-sm ${tab === key ? "border-brand font-bold text-brand" : "border-transparent"}`}
-              onClick={() => setTab(key!)}
+        title={simple ? "Import students" : "Student Import"}
+        subtitle={
+          simple
+            ? "Add many students at once from an Excel file."
+            : "Import student lists and provision accounts after validation"
+        }
+        action={
+          simple && (
+            <Button
+              variant="outline"
+              onClick={() => setTab(tab === "import" ? "history" : "import")}
             >
-              {label}
-            </button>
-          ))}
-        </div>
+              {tab === "import" ? "Past imports" : "Back to import"}
+            </Button>
+          )
+        }
+      />
+      <Box>
+        {!simple && (
+          <div role="tablist" aria-label="Student import" className="mb-5 flex border-b">
+            {[
+              ["import", "Import Students"],
+              ["history", "Import History"],
+            ].map(([key, label]) => (
+              <button
+                role="tab"
+                key={key}
+                aria-selected={tab === key}
+                className={`border-b-2 px-4 py-3 text-sm ${tab === key ? "border-brand font-bold text-brand" : "border-transparent"}`}
+                onClick={() => setTab(key!)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
         <div hidden={tab !== "import"}>
           <ExcelImportWorkspace module="student" />
         </div>
         {tab === "history" && <ImportHistory module="student" />}
-      </Card>
+      </Box>
     </>
   );
 }

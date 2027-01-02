@@ -975,45 +975,49 @@ export function DeanEndorsements() {
           No endorsement letters have been uploaded yet.
         </p>
       ) : (
-        <div className="mt-3 overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="text-xs text-muted-foreground">
-              <tr>
-                <th className="py-2 pr-3">Host</th>
-                <th className="py-2 pr-3">Program and term</th>
-                <th className="py-2 pr-3">Students</th>
-                <th className="py-2 pr-3">Status</th>
-                <th className="py-2" />
-              </tr>
-            </thead>
-            <tbody>
-              {letters.map((letter) => (
-                <tr key={letter.id} className="border-t">
-                  <td className="py-2 pr-3">{letter.host?.name}</td>
-                  <td className="py-2 pr-3">
-                    {letter.program} · {termName(letter.term)}
-                  </td>
-                  <td className="py-2 pr-3">{letter.students.length}</td>
-                  <td className="py-2 pr-3">
-                    {letter.dean_status === "pending" ? (
-                      <Pill tone="info">Waiting for the Dean</Pill>
-                    ) : letter.dean_status === "returned" ? (
-                      <Pill tone="warn">Returned by the Dean</Pill>
-                    ) : (
-                      <Pill tone="success">Received</Pill>
-                    )}{" "}
-                    <span className="text-muted-foreground">{day(letter.received_on)}</span>
-                  </td>
-                  <td className="py-2">
-                    <Button size="sm" variant="outline" onClick={() => setViewing(letter)}>
-                      View
-                    </Button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <Paged items={letters} noun="letters">
+          {(shown) => (
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="text-xs text-muted-foreground">
+                  <tr>
+                    <th className="py-2 pr-3">Host</th>
+                    <th className="py-2 pr-3">Program and term</th>
+                    <th className="py-2 pr-3">Students</th>
+                    <th className="py-2 pr-3">Status</th>
+                    <th className="py-2" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((letter) => (
+                    <tr key={letter.id} className="border-t">
+                      <td className="py-2 pr-3">{letter.host?.name}</td>
+                      <td className="py-2 pr-3">
+                        {letter.program} · {termName(letter.term)}
+                      </td>
+                      <td className="py-2 pr-3">{letter.students.length}</td>
+                      <td className="py-2 pr-3">
+                        {letter.dean_status === "pending" ? (
+                          <Pill tone="info">Waiting for the Dean</Pill>
+                        ) : letter.dean_status === "returned" ? (
+                          <Pill tone="warn">Returned by the Dean</Pill>
+                        ) : (
+                          <Pill tone="success">Received</Pill>
+                        )}{" "}
+                        <span className="text-muted-foreground">{day(letter.received_on)}</span>
+                      </td>
+                      <td className="py-2 text-right">
+                        <Button size="sm" variant="outline" onClick={() => setViewing(letter)}>
+                          View
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Paged>
       )}
       {viewing && <LetterDetails letter={viewing} canOpenFile onClose={() => setViewing(null)} />}
     </Card>

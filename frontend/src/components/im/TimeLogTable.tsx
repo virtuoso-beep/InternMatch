@@ -63,7 +63,7 @@ const worked = (log: TimeLog) =>
 const daysAgo = (value: string) => Math.floor((Date.now() - new Date(value).getTime()) / 86400000);
 
 /** Plain warnings that help each role act early. */
-function warnings(log: TimeLog): string[] {
+export function logWarnings(log: TimeLog): string[] {
   const out: string[] = [];
   const weekday = new Date(`${manilaDate(log.time_in)}T00:00:00Z`).getUTCDay();
   if (weekday === 0 || weekday === 6) out.push("Weekend day");
@@ -96,7 +96,8 @@ export function TimeLogTable({
   const shown = [...logs]
     .filter(
       (log) =>
-        show === "all" || (show === "attention" ? warnings(log).length > 0 : log.status === show),
+        show === "all" ||
+        (show === "attention" ? logWarnings(log).length > 0 : log.status === show),
     )
     .sort((a, b) => b.time_in.localeCompare(a.time_in));
   if (logs.length === 0) {
@@ -209,7 +210,7 @@ export function TimeLogTable({
             // Returned and Disputed appear only when there are some, to keep the bar short.
             .filter((key) => count(key) > 0 || ["pending", "verified", "flagged"].includes(key))
             .map((key) => [key, STATUS[key]!.label, count(key)] as const),
-          ["attention", "Needs a look", logs.filter((log) => warnings(log).length > 0).length],
+          ["attention", "Needs a look", logs.filter((log) => logWarnings(log).length > 0).length],
         ]}
       />
 
@@ -242,7 +243,7 @@ export function TimeLogTable({
                           label: log.status,
                           tone: "muted" as Tone,
                         };
-                        const alerts = warnings(log);
+                        const alerts = logWarnings(log);
                         return (
                           <li
                             key={log.id}

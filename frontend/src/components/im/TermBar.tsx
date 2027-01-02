@@ -3,6 +3,7 @@ import { api } from "@/lib/api";
 import { CurrentTerm, FilterTabs, cx } from "./ui";
 import { Select } from "./Select";
 import { useIncludeSynthetic } from "./useIncludeSynthetic";
+import { useSemesterInBar } from "./look";
 
 type PastTerm = { id: number; label_with_dates: string };
 
@@ -18,6 +19,8 @@ export function TermTabs({
   value: "current" | "history";
   onChange: (value: "current" | "history") => void;
 }) {
+  // The semester is picked once, on the Dashboard.
+  if (useSemesterInBar()) return null;
   return (
     <FilterTabs
       label="Semester"
@@ -40,6 +43,7 @@ export function TermSlot({
   historyTerm?: string | undefined;
   onHistoryTerm?: ((value: string) => void) | undefined;
 }) {
+  if (useSemesterInBar()) return null;
   return (
     <div className="flex min-h-9 w-full items-center whitespace-nowrap sm:w-[25rem]">
       {value === "current" ? (

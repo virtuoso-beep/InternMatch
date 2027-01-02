@@ -4,6 +4,7 @@ import { Select } from "./Select";
 import { useSessionUser } from "./SessionGuard";
 import { useIncludeSynthetic } from "./useIncludeSynthetic";
 import { type useBatch, studentsIn } from "./useBatch";
+import { useSemesterInBar } from "./look";
 
 /**
  * Dashboards, laid out like the other pages: the Batch dropdown on the LEFT under the title (BatchSelect, passed
@@ -13,7 +14,8 @@ import { type useBatch, studentsIn } from "./useBatch";
 export function BatchSelect({ state }: { state: ReturnType<typeof useBatch> }) {
   const [testData] = useIncludeSynthetic();
   const { batches, selected, setSelected, current } = state;
-  if (!batches || batches.length === 0) return null;
+  const inTopBar = useSemesterInBar();
+  if (inTopBar || !batches || batches.length === 0) return null;
   return (
     <div className="w-full sm:w-[25rem]">
       <Select

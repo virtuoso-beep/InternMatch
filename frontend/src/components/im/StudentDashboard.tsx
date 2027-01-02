@@ -1,33 +1,35 @@
 import { useEffect, useMemo, useState } from "react";
-import { PlanBadge, ThisWeekLine, type HoursPlan, type ThisWeek } from "./HoursPlan";
-import { shortDate } from "./shortDate";
-import { Link } from "@tanstack/react-router";
 import {
   AlertTriangle,
+  Award,
   Building2,
+  CalendarCheck,
+  CircleCheck,
+  FileCheck2,
   FileX,
-  ListOrdered,
-  PartyPopper,
-  Sparkles,
-  Upload,
+  Hourglass,
+  Lightbulb,
+  Map,
+  UserRound,
 } from "lucide-react";
 import { api } from "@/lib/api";
+import { PlanBadge, ThisWeekLine, type HoursPlan, type ThisWeek } from "./HoursPlan";
+import { shortDate } from "./shortDate";
 import { useSessionUser } from "./SessionGuard";
-import { FilterTabs, PageHeader, Pill, formatSimilarity, statusTone } from "./ui";
-import { EmptyState, ErrorState, LoadingBlock } from "./ds";
+import { FilterTabs, Pill, formatSimilarity } from "./ui";
+import { AppLink, EmptyState, ErrorState, LoadingBlock, Skeleton } from "./ds";
 import { SimilarityScoreLabel } from "./SimilarityScoreLabel";
-import { GettingStarted } from "./GettingStarted";
 import {
-  Donut,
-  Panel,
-  PanelLink,
-  PanelMessage,
-  PanelSkeleton,
-  ProgressRing,
-  TaskQueue,
-  type Task,
-} from "./DashboardKit";
-import { greeting, todayLabel } from "./dashboardUtils";
+  DashboardHeader,
+  InfoCard,
+  NextTasks,
+  ProgressBar,
+  Shortcuts,
+  StepsCard,
+  type NextTask,
+  type Step,
+} from "./DashboardSteps";
+import { counted, greeting, todayLabel, useEndpoint } from "./dashboardUtils";
 
 type Enrollment = {
   id: number;
@@ -89,6 +91,12 @@ type Monitoring = {
   };
 };
 
+const SHORTCUTS = [
+  { label: "My internship", to: "/student/internship", icon: CalendarCheck },
+  { label: "Requirements", to: "/student/requirements", icon: FileCheck2 },
+  { label: "Suggestions", to: "/student/recommendations", icon: Building2 },
+  { label: "Map", to: "/student/map", icon: Map },
+];
 const number = (value: number) => value.toLocaleString("en-PH", { maximumFractionDigits: 2 });
 const manila = (value: string) =>
   new Date(value).toLocaleDateString("en-PH", { timeZone: "Asia/Manila", dateStyle: "medium" });
@@ -123,10 +131,10 @@ export function StudentDashboard() {
   }, [revision]);
   const enrollment = enrollments?.find((e) => String(e.id) === selected);
   return (
-    <div className="space-y-5">
-      <PageHeader
-        title={greeting(user.name)}
-        subtitle={
+    <div className="space-y-6">
+      <DashboardHeader
+        name={greeting(user.name)}
+        about={
           enrollment
             ? `${enrollment.program_term.program.name}${enrollment.year_level ? `, year ${enrollment.year_level}` : ""} · ${enrollment.program_term.academic_term.name} ${enrollment.program_term.academic_term.academic_year}`
             : todayLabel()
@@ -262,20 +270,28 @@ function EnrollmentDashboard({ enrollment }: { enrollment: Enrollment }) {
   const progress = monitoring?.progress;
   const hours = progress ? progress.completed_minutes / 60 : null;
   const target = progress?.required_hours ?? enrollment.program_term.program.required_ojt_hours;
-  const percent = hours !== null && target ? Math.min(100, (hours / target) * 100) : null;
-  const shownRows = [...(rows ?? [])]
-    .sort(
-      (a, b) => Number(a.done) - Number(b.done) || Number(b.is_required) - Number(a.is_required),
-    )
-    .slice(0, 6);
+  const openRows = [...(rows ?? [])]
+    .filter((row) => !row.done)
+    .sort((a, b) => Number(b.is_required) - Number(a.is_required))
+    .slice(0, 5);
+  const profile = useEndpoint<{
+    data: { contact_number: string | null; latitude: string | null };
+  }>("/profile", 0);
+  const skills = useEndpoint<{ data: unknown[] }>("/competencies", 0);
+  const settled = !loading && !!(profile.data || profile.error) && !!(skills.data || skills.error);
+  const details = !!profile.data?.data.contact_number && !!profile.data.data.latitude;
+  const skillCount = skills.data?.data.length ?? 0;
+  const status = placement?.status;
+  const completed = status === "completed";
 
-  const tasks: Task[] = [];
+  const tasks: NextTask[] = [];
   progress?.flags.forEach((flag) =>
     tasks.push({
       id: `flag-${flag.code}`,
-      tone: "danger",
+      tone: "problem",
       icon: AlertTriangle,
-      title: flag.description,
+      title: "Your internship has an alert",
+      about: flag.description,
       to: "/student/internship",
       action: "Open",
     }),
@@ -284,31 +300,53 @@ function EnrollmentDashboard({ enrollment }: { enrollment: Enrollment }) {
     tasks.push({
       id: "returned",
       count: returned,
-      tone: "danger",
+      tone: "problem",
       icon: FileX,
-      title: `${returned === 1 ? "Document" : "Documents"} returned for correction`,
-      detail: "Fix and upload again",
+      title: returned === 1 ? "document was returned" : "documents were returned",
+      about: "Fix it and upload it again.",
       to: "/student/requirements",
       action: "Fix",
+    });
+  if (profile.data && !details)
+    tasks.push({
+      id: "profile",
+      tone: "warn",
+      icon: UserRound,
+      title: "Add your phone number and home location",
+      about: "So your coordinator can reach you, and companies near you come first.",
+      to: "/student/profile",
+      action: "Open my profile",
+    });
+  if (skills.data && !skillCount)
+    tasks.push({
+      id: "skills",
+      tone: "warn",
+      icon: Award,
+      title: "Add your skills",
+      about: "Pick the skills you have and how good you are at each.",
+      to: "/student/competencies",
+      action: "Add skills",
     });
   if (todo > 0)
     tasks.push({
       id: "todo",
       count: todo,
       tone: "warn",
-      icon: Upload,
-      title: `Required ${todo === 1 ? "item" : "items"} not yet submitted or attended`,
-      detail: "Your coordinator needs these before you can be placed",
+      icon: FileCheck2,
+      title: todo === 1 ? "requirement to submit" : "requirements to submit",
+      about: placement
+        ? "Your coordinator still needs them."
+        : "Your coordinator needs them before you can be placed.",
       to: "/student/requirements",
       action: "Submit",
     });
-  if (placement?.status === "approved")
+  if (status === "approved")
     tasks.push({
       id: "approved",
       tone: "success",
-      icon: PartyPopper,
+      icon: CircleCheck,
       title: "Your placement is approved",
-      detail: "Time logs open when your coordinator marks the internship active",
+      about: "You can log your hours once your coordinator starts your internship.",
       to: "/student/internship",
       action: "View",
     });
@@ -316,241 +354,219 @@ function EnrollmentDashboard({ enrollment }: { enrollment: Enrollment }) {
     tasks.push({
       id: "recommend",
       tone: "info",
-      icon: Sparkles,
-      title: "No saved recommendations yet",
-      detail: "Update your competencies, then generate recommendations",
+      icon: Lightbulb,
+      title: "See which companies fit you",
+      about: "Suggestions are based on your skills.",
       to: "/student/recommendations",
-      action: "Start",
+      action: "Get suggestions",
     });
 
-  const requirementSlices = [
-    { label: "Done", value: finished, color: "var(--chart-1)" },
-    { label: "Waiting for review", value: waiting, color: "var(--chart-3)" },
-    { label: "To do", value: Math.max(0, todo), color: "var(--chart-5)" },
+  const steps: Step[] = [
+    {
+      label: "My details",
+      note: !profile.data ? "Not loaded" : details ? "Complete" : "Incomplete",
+      state: !profile.data ? "idle" : details ? "done" : "wait",
+      to: "/student/profile",
+      icon: UserRound,
+    },
+    {
+      label: "Skills",
+      note: !skills.data ? "Not loaded" : skillCount ? `${skillCount} added` : "None yet",
+      state: skillCount ? "done" : "idle",
+      to: "/student/competencies",
+      icon: Award,
+    },
+    {
+      label: "Requirements",
+      ...counted(!!checklist, finished, required?.length ?? 0, "approved"),
+      to: "/student/requirements",
+      icon: FileCheck2,
+    },
+    {
+      label: "Company",
+      note: !placement
+        ? "Not placed yet"
+        : status === "pending"
+          ? "Waiting for approval"
+          : ["active", "approved", "completed"].includes(status ?? "")
+            ? "Placed"
+            : (status ?? "").replace(/^./, (c) => c.toUpperCase()),
+      state: !placement
+        ? "idle"
+        : ["active", "approved", "completed"].includes(status ?? "")
+          ? "done"
+          : "wait",
+      to: "/student/internship",
+      icon: Building2,
+    },
+    {
+      label: "Hours",
+      note:
+        placement && failed.progress
+          ? "Not loaded"
+          : !placement || hours === null
+            ? "Not started"
+            : target
+              ? `${number(hours)} of ${number(target)}`
+              : `${number(hours)} hours`,
+      state: !hours ? "idle" : target && hours >= target ? "done" : "wait",
+      to: "/student/internship",
+      icon: Hourglass,
+    },
   ];
+  const headline = completed
+    ? "You finished your internship"
+    : status === "active"
+      ? "Your internship is in progress"
+      : status === "approved"
+        ? "Your placement is approved"
+        : status === "pending"
+          ? "Your placement is waiting for approval"
+          : "Get ready for your internship";
+  const problem = failed.requirements || failed.matches || failed.progress;
 
   return (
-    <>
-      {!loading && (
-        <GettingStarted
-          documentsUploaded={(checklist?.submissions.length ?? 0) > 0}
-          hasRecommendations={(recommendations?.length ?? 0) > 0}
-          placed={!!placement}
-        />
+    <div className="space-y-8" aria-busy={!settled}>
+      <StepsCard
+        title={headline}
+        about={
+          placement
+            ? `${placement.host_establishment.name} · ${placement.opportunity.title}.`
+            : "Your coordinator chooses your company after reviewing your requirements."
+        }
+        good={completed}
+        steps={steps}
+        settled={settled}
+      />
+      {placement && progress?.this_week ? <ThisWeekLine week={progress.this_week} /> : null}
+      <NextTasks tasks={tasks} settled={settled} />
+      {settled && problem && (
+        <p role="alert" className="text-[0.9375rem] text-[var(--problem)]">
+          Some of your records could not be loaded: {problem}
+        </p>
       )}
-      {placement && progress?.this_week ? (
-        <div className="mb-5">
-          <ThisWeekLine week={progress.this_week} />
-        </div>
-      ) : null}
-      <div className="grid gap-5 lg:grid-cols-3">
-        <Panel
-          title="Internship hours"
-          description="Certified by your company supervisor"
-          action={<PanelLink to="/student/internship">Time logs</PanelLink>}
-        >
-          {loading ? (
-            <PanelSkeleton />
-          ) : failed.progress ? (
-            <PanelMessage>Certified hours could not be loaded.</PanelMessage>
-          ) : (
-            <div className="flex flex-col items-center gap-3 p-5 text-center">
-              <ProgressRing
-                percent={placement ? percent : 0}
-                label={!placement ? "0%" : percent === null ? "—" : `${Math.round(percent)}%`}
-                sublabel={
-                  !placement
-                    ? "not started"
-                    : target === null
-                      ? "target not set"
-                      : `of ${number(target)} hours`
-                }
-              />
-              {placement && progress?.plan?.status ? (
-                <div className="flex flex-col items-center gap-1">
-                  <PlanBadge plan={progress.plan} />
-                  {progress.plan.status !== "completed" && progress.plan.projected_on ? (
-                    <p className="text-xs text-muted-foreground">
-                      Projected to finish {shortDate(progress.plan.projected_on)}
-                    </p>
-                  ) : null}
-                </div>
-              ) : null}
-              {placement ? (
-                <p className="text-sm">
-                  <span className="font-semibold tabular-nums">
+      {!settled ? (
+        <Skeleton className="h-48 w-full rounded-2xl" />
+      ) : (
+        <div className="grid items-start gap-[18px] lg:grid-cols-2">
+          {placement ? (
+            <InfoCard
+              title="Internship hours"
+              link={{ to: "/student/internship", label: "Time logs" }}
+            >
+              <div className="space-y-3 px-6 py-5 max-sm:px-5">
+                <p className="flex flex-wrap items-baseline gap-x-2">
+                  <span className="text-[2rem] leading-none font-semibold tabular-nums">
                     {hours === null ? "—" : number(hours)}
-                  </span>{" "}
-                  hours certified
-                  {progress?.remaining_minutes !== null && progress?.remaining_minutes !== undefined
-                    ? ` · ${number(progress.remaining_minutes / 60)} to go`
-                    : ""}
+                  </span>
+                  <span className="text-[0.9375rem] text-muted-foreground">
+                    {target ? `of ${number(target)} hours` : "hours"}
+                  </span>
+                  {progress?.plan?.status ? (
+                    <span className="ml-auto">
+                      <PlanBadge plan={progress.plan} />
+                    </span>
+                  ) : null}
                 </p>
-              ) : null}
-              <p className="text-xs text-muted-foreground">
-                {placement
-                  ? "Time logs still waiting for your supervisor are not counted yet."
-                  : "Hours are counted once a placement is recorded."}
+                <ProgressBar done={hours ?? 0} of={target ?? 0} />
+                <p className="text-sm text-muted-foreground">
+                  {progress?.remaining_minutes
+                    ? `${number(progress.remaining_minutes / 60)} hours to go. `
+                    : ""}
+                  {progress?.plan?.status &&
+                  progress.plan.status !== "completed" &&
+                  progress.plan.projected_on
+                    ? `You may finish on ${shortDate(progress.plan.projected_on)}. `
+                    : ""}
+                  {completed ? "" : "Hours count after your supervisor approves them."}
+                </p>
+              </div>
+            </InfoCard>
+          ) : (
+            <InfoCard
+              title="Suggested companies"
+              link={{ to: "/student/recommendations", label: "See all" }}
+            >
+              {!recommendations?.length ? (
+                <p className="px-6 py-5 text-[0.9375rem] text-muted-foreground max-sm:px-5">
+                  No suggestions yet. Add your skills, then get suggestions.
+                </p>
+              ) : (
+                <>
+                  <ul className="divide-y divide-border">
+                    {recommendations.slice(0, 3).map((item) => (
+                      <li key={item.id}>
+                        <AppLink
+                          to="/student/recommendations"
+                          className="flex items-center gap-4 px-6 py-3.5 transition-colors hover:bg-muted max-sm:px-5"
+                        >
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[0.9375rem] font-medium">
+                              {item.snapshot.host_name ?? "Company not recorded"}
+                            </span>
+                            <span className="block truncate text-sm text-muted-foreground">
+                              {item.snapshot.opportunity_title ?? "Internship"}
+                              {item.distance_km !== null &&
+                                ` · ${Number(item.distance_km).toFixed(1)} km`}
+                            </span>
+                          </span>
+                          <span className="shrink-0 text-right text-sm text-muted-foreground">
+                            <SimilarityScoreLabel align="end" />{" "}
+                            <span className="font-semibold text-foreground tabular-nums">
+                              {formatSimilarity(item.similarity_score)}
+                            </span>
+                          </span>
+                        </AppLink>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="border-t border-border px-6 py-3 text-sm text-muted-foreground max-sm:px-5">
+                    Saved {manila(recommendations[0]!.generated_at)}. Your coordinator makes the
+                    decision.
+                  </p>
+                </>
+              )}
+            </InfoCard>
+          )}
+          <InfoCard title="Requirements" link={{ to: "/student/requirements", label: "See all" }}>
+            {!rows?.length ? (
+              <p className="px-6 py-5 text-[0.9375rem] text-muted-foreground max-sm:px-5">
+                Your coordinator has not set requirements yet.
               </p>
-            </div>
-          )}
-        </Panel>
-        <Panel
-          title="Requirements"
-          description="Required documents and events"
-          action={<PanelLink to="/student/requirements">Open</PanelLink>}
-        >
-          {loading ? (
-            <PanelSkeleton />
-          ) : failed.requirements ? (
-            <PanelMessage>{failed.requirements}</PanelMessage>
-          ) : !required?.length ? (
-            <PanelMessage>Your coordinator has not set requirements yet.</PanelMessage>
-          ) : (
-            <Donut slices={requirementSlices} totalLabel="required" unit="items" size={140} />
-          )}
-        </Panel>
-        <Panel
-          title="Placement"
-          description="Where you will do your internship"
-          action={<PanelLink to="/student/internship">Details</PanelLink>}
-        >
-          {loading ? (
-            <PanelSkeleton />
-          ) : !placement ? (
-            <div className="flex flex-col items-center gap-2 p-6 text-center">
-              <span className="rounded-full bg-muted p-3 text-muted-foreground">
-                <Building2 size={22} aria-hidden="true" />
-              </span>
-              <p className="text-sm font-medium">Not placed yet</p>
-              <p className="text-xs text-muted-foreground">
-                Your coordinator records your placement after reviewing your recommendations.
+            ) : !openRows.length ? (
+              <p className="flex items-center gap-3 px-6 py-5 text-[0.9375rem] max-sm:px-5">
+                <CircleCheck size={21} aria-hidden="true" className="shrink-0 text-success" />
+                All your requirements are approved.
               </p>
-            </div>
-          ) : (
-            <div className="space-y-4 p-5">
-              <div className="flex items-start gap-3">
-                <span className="rounded-lg bg-brand-soft p-2.5 text-brand">
-                  <Building2 size={20} aria-hidden="true" />
-                </span>
-                <span className="min-w-0">
-                  <span className="block font-semibold">{placement.host_establishment.name}</span>
-                  <span className="block text-sm text-muted-foreground">
-                    {placement.opportunity.title}
-                  </span>
-                </span>
-              </div>
-              <div className="flex items-center justify-between border-t border-border pt-3 text-sm">
-                <span className="text-muted-foreground">Status</span>
-                <Pill tone={statusTone(placement.status)}>{placement.status}</Pill>
-              </div>
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-muted-foreground">Required items done</span>
-                <span className="font-semibold tabular-nums">
-                  {required ? `${finished} of ${required.length}` : "—"}
-                </span>
-              </div>
-            </div>
-          )}
-        </Panel>
-      </div>
-
-      <div className="grid gap-5 lg:grid-cols-3">
-        <TaskQueue className="lg:col-span-2" tasks={tasks} ready={!loading} />
-        <Panel
-          title="Checklist"
-          description="Outstanding items first"
-          action={<PanelLink to="/student/requirements">All</PanelLink>}
-        >
-          {loading ? (
-            <PanelSkeleton rows={4} />
-          ) : !rows?.length ? (
-            <PanelMessage>No requirements for this cohort yet.</PanelMessage>
-          ) : (
-            <ul className="divide-y divide-border">
-              {shownRows.map((row) => (
-                <li key={row.id} className="flex items-center gap-3 px-5 py-2.5">
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">
-                      {row.requirement_type.name}
-                    </span>
-                    <span className="block truncate text-xs text-muted-foreground">
-                      {row.is_required ? "Required" : "Optional"}
-                      {row.due_at ? ` · due ${manila(row.due_at)}` : ""}
-                    </span>
-                  </span>
-                  <Pill tone={row.done ? "success" : row.status === "rejected" ? "brand" : "warn"}>
-                    {row.status.replaceAll("_", " ")}
-                  </Pill>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Panel>
-      </div>
-
-      <Panel
-        title="Top recommendations"
-        description="Your latest saved matches, ranked by similarity score"
-        action={<PanelLink to="/student/recommendations">All recommendations</PanelLink>}
-      >
-        {failed.matches ? (
-          <PanelMessage>{failed.matches}</PanelMessage>
-        ) : loading ? (
-          <PanelSkeleton rows={2} />
-        ) : !recommendations?.length ? (
-          <div className="flex flex-col items-center gap-2 p-8 text-center">
-            <span className="rounded-full bg-info-soft p-3 text-info">
-              <ListOrdered size={22} aria-hidden="true" />
-            </span>
-            <p className="text-sm font-medium">No saved recommendations yet</p>
-            <p className="text-xs text-muted-foreground">
-              Recommendations use your competencies. Update them, then generate recommendations.
-            </p>
-          </div>
-        ) : (
-          <>
-            <ul className="grid gap-3 p-5 md:grid-cols-3">
-              {recommendations.slice(0, 3).map((item) => (
-                <li key={item.id}>
-                  <Link
-                    to="/student/$section"
-                    params={{ section: "recommendations" }}
-                    className="block h-full rounded-xl border border-border p-4 transition-colors hover:border-brand/40 hover:bg-brand-soft/30"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="flex size-7 items-center justify-center rounded-full bg-brand-solid text-xs font-semibold text-brand-solid-foreground">
-                        {item.rank}
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        <SimilarityScoreLabel align="end" />{" "}
-                        <span className="font-semibold text-foreground tabular-nums">
-                          {formatSimilarity(item.similarity_score)}
+            ) : (
+              <ul className="divide-y divide-border">
+                {openRows.map((row) => (
+                  <li key={row.id}>
+                    <AppLink
+                      to="/student/requirements"
+                      className="flex items-center gap-3 px-6 py-3.5 transition-colors hover:bg-muted max-sm:px-5"
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[0.9375rem] font-medium">
+                          {row.requirement_type.name}
+                        </span>
+                        <span className="block text-sm text-muted-foreground">
+                          {row.is_required ? "Required" : "Optional"}
+                          {row.due_at ? ` · due ${manila(row.due_at)}` : ""}
                         </span>
                       </span>
-                    </div>
-                    <p className="mt-3 font-semibold">
-                      {item.snapshot.host_name ?? "Host not recorded"}
-                    </p>
-                    <p className="mt-0.5 text-sm text-muted-foreground">
-                      {item.snapshot.opportunity_title ?? "Internship opportunity"}
-                    </p>
-                    <p className="mt-3 text-xs text-muted-foreground">
-                      {item.distance_km === null
-                        ? "Distance not recorded"
-                        : `${Number(item.distance_km).toFixed(1)} km straight-line`}
-                    </p>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-            <p className="border-t border-border px-5 py-3 text-xs text-muted-foreground">
-              Saved {manila(recommendations[0]!.generated_at)}. Slots may have changed since then; a
-              similarity score is not a placement decision.
-            </p>
-          </>
-        )}
-      </Panel>
-    </>
+                      <Pill tone={row.status === "rejected" ? "danger" : "warn"}>
+                        {row.status === "rejected" ? "returned" : row.status.replaceAll("_", " ")}
+                      </Pill>
+                    </AppLink>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </InfoCard>
+        </div>
+      )}
+      <Shortcuts items={SHORTCUTS} />
+    </div>
   );
 }

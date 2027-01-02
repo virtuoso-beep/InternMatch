@@ -1,9 +1,12 @@
+import { useSimpleLook } from "./look";
 import { isPhone, pageRows } from "@/lib/smallScreen";
 import { Paged } from "./Paged";
 import { termName, termWithDates } from "@/lib/term";
 import { Select } from "./Select";
 import { inputClass, selectClass } from "./formUtils";
-import { useEffect, useState } from "react";
+import { Check, Upload } from "lucide-react";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { Fold } from "./ds";
 import { api, mutate, upload } from "@/lib/api";
 import { PagerRow, Button, Card, formatStatus } from "./ui";
 import { useSessionUser } from "./SessionGuard";
@@ -206,200 +209,237 @@ export function ExcelImportWorkspace({ module }: { module: ImportModule }) {
       setBusy(false);
     }
   }
+  const send = (chosen: File) =>
+    run(async () => {
+      const form = new FormData();
+      form.append("file", chosen);
+      form.append("module", module);
+      const response = await upload<{ id: string; sheets: Sheet[] }>("/coordinator-imports", form);
+      const primaryFields =
+        module === "student"
+          ? [
+              "student_id",
+              "first_name",
+              "last_name",
+              "name",
+              "academic_term",
+              "year_level",
+              "program",
+            ]
+          : module === "host"
+            ? ["host_name", "host_address", "host_capacity"]
+            : module === "opportunity"
+              ? ["opportunity_title", "tasks", "capacity"]
+              : ["reference_number", "effective_on", "expires_on"];
+      const selected = response.sheets.reduce(
+        (best, candidate, index, sheets) =>
+          primaryFields.filter((field) => candidate.mapping[field] !== undefined).length >
+          primaryFields.filter((field) => sheets[best]?.mapping[field] !== undefined).length
+            ? index
+            : best,
+        0,
+      );
+      setBatch(response);
+      setSheet(selected);
+      setMapping(response.sheets[selected]?.mapping ?? {});
+      setRows([]);
+      setResult(null);
+      invalidate();
+      setPage(0);
+    });
+  const simple = useSimpleLook();
   const failures = preview?.rows.filter((row) => row.errors.length > 0).length ?? 0;
   return (
     <>
-      <h2 className="text-xl font-semibold">
-        Import{" "}
-        {module === "host"
-          ? "HTEs"
-          : module === "opportunity"
-            ? "opportunities"
-            : module === "agreement"
-              ? "agreements"
-              : "students"}{" "}
-        from Excel
-      </h2>
-      <p className="mb-4 mt-1 text-sm text-muted-foreground">
-        Upload, map columns, resolve conflicts, then confirm within this workflow.
-      </p>
+      {!simple && (
+        <>
+          <h2 className="text-xl font-semibold">
+            Import{" "}
+            {module === "host"
+              ? "HTEs"
+              : module === "opportunity"
+                ? "opportunities"
+                : module === "agreement"
+                  ? "agreements"
+                  : "students"}{" "}
+            from Excel
+          </h2>
+          <p className="mb-4 mt-1 text-sm text-muted-foreground">
+            Upload, map columns, resolve conflicts, then confirm within this workflow.
+          </p>
+        </>
+      )}
       {error && (
         <p role="alert" className="mb-4 rounded border border-brand/30 bg-brand-soft p-3">
           {error}
         </p>
       )}
       <fieldset disabled={busy} className="space-y-5">
-        <Card>
-          <h2 className="font-semibold">1. Upload workbook</h2>
-          <p className="my-2 text-sm">
-            Excel .xlsx or .xls, up to 10 MB. Up to 1,000 records per import. Files stay private to
-            the uploading coordinator.
-          </p>
-          {module === "student" && (
-            <p className="my-3 rounded border bg-muted/30 p-3 text-sm">
-              Recommended columns: Student ID · First Name · Middle Name (optional) · Last Name ·
-              Program · Academic Term · Year Level. Format Student ID as Text in Excel (for example,
-              001234). Email is optional. Full-name columns from older files remain supported.{" "}
-              <a
-                href="/api/v1/coordinator-imports/student-template"
-                className="font-semibold underline"
-              >
-                Download Excel template
-              </a>
+        {simple ? (
+          <ChooseFile
+            module={module}
+            step={result ? 5 : preview ? 4 : rows.length ? 3 : batch ? 2 : 1}
+            name={batch ? file?.name : undefined}
+            busy={busy}
+            choose={(chosen) => {
+              setFile(chosen);
+              void send(chosen);
+            }}
+          />
+        ) : (
+          <Card>
+            <h2 className="font-semibold">1. Upload workbook</h2>
+            <p className="my-2 text-sm">
+              Excel .xlsx or .xls, up to 10 MB. Up to 1,000 records per import. Files stay private
+              to the uploading coordinator.
             </p>
-          )}
-          <label className="block text-sm">
-            Excel file
-            <input
-              type="file"
-              accept=".xlsx,.xls"
-              className="my-3 block w-full max-w-md cursor-pointer rounded-md border border-dashed border-border bg-background p-2 text-sm file:mr-3 file:cursor-pointer file:rounded-md file:border-0 file:bg-brand-solid file:px-4 file:py-2 file:text-sm file:font-semibold file:text-brand-solid-foreground hover:border-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            />
-          </label>
-          <Button
-            disabled={!file || busy}
-            onClick={() =>
-              run(async () => {
-                const form = new FormData();
-                form.append("file", file!);
-                form.append("module", module);
-                const response = await upload<{ id: string; sheets: Sheet[] }>(
-                  "/coordinator-imports",
-                  form,
-                );
-                const primaryFields =
-                  module === "student"
-                    ? [
-                        "student_id",
-                        "first_name",
-                        "last_name",
-                        "name",
-                        "academic_term",
-                        "year_level",
-                        "program",
-                      ]
-                    : module === "host"
-                      ? ["host_name", "host_address", "host_capacity"]
-                      : module === "opportunity"
-                        ? ["opportunity_title", "tasks", "capacity"]
-                        : ["reference_number", "effective_on", "expires_on"];
-                const selected = response.sheets.reduce(
-                  (best, candidate, index, sheets) =>
-                    primaryFields.filter((field) => candidate.mapping[field] !== undefined).length >
-                    primaryFields.filter((field) => sheets[best]?.mapping[field] !== undefined)
-                      .length
-                      ? index
-                      : best,
-                  0,
-                );
-                setBatch(response);
-                setSheet(selected);
-                setMapping(response.sheets[selected]?.mapping ?? {});
-                setRows([]);
-                setResult(null);
-                invalidate();
-                setPage(0);
-              })
-            }
-          >
-            {busy ? "Working…" : "Upload Excel"}
-          </Button>
-        </Card>
+            {module === "student" && (
+              <p className="my-3 rounded border bg-muted/30 p-3 text-sm">
+                Recommended columns: Student ID · First Name · Middle Name (optional) · Last Name ·
+                Program · Academic Term · Year Level. Format Student ID as Text in Excel (for
+                example, 001234). Email is optional. Full-name columns from older files remain
+                supported.{" "}
+                <a
+                  href="/api/v1/coordinator-imports/student-template"
+                  className="font-semibold underline"
+                >
+                  Download Excel template
+                </a>
+              </p>
+            )}
+            <label className="block text-sm">
+              Excel file
+              <input
+                type="file"
+                accept=".xlsx,.xls"
+                className="my-3 block w-full max-w-md cursor-pointer rounded-md border border-dashed border-border bg-background p-2 text-sm file:mr-3 file:cursor-pointer file:rounded-md file:border-0 file:bg-brand-solid file:px-4 file:py-2 file:text-sm file:font-semibold file:text-brand-solid-foreground hover:border-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              />
+            </label>
+            <Button disabled={!file || busy} onClick={() => send(file!)}>
+              {busy ? "Working…" : "Upload Excel"}
+            </Button>
+          </Card>
+        )}
         {batch && !result && reference && (
           <>
-            <Card>
-              <h2 className="font-semibold">2. Select sheet and map columns</h2>
-              <p className="my-2 text-sm">
-                Mappings are detected automatically. Check them before continuing. Unique Student ID
-                and HTE ID reference sheets are joined automatically; ambiguous references require
-                review.
-              </p>
-              <label>
-                Worksheet
-                <Select
-                  className={`ml-3 ${selectClass}`}
-                  value={sheet}
-                  onChange={(e) => {
-                    const next = Number(e.target.value);
-                    setSheet(next);
-                    setMapping(batch.sheets[next]?.mapping ?? {});
-                    setRows([]);
-                    invalidate();
-                  }}
-                >
-                  {batch.sheets.map((s, i) => (
-                    <option key={i} value={i}>
-                      {s.name} ({s.rows.length} rows)
-                    </option>
-                  ))}
-                </Select>
-              </label>
-              <div className="my-4 grid gap-3 md:grid-cols-3">
-                {reference.fields
-                  .filter((field) => allowedFields.includes(field))
-                  .map((field) => (
-                    <label key={field} className="text-sm">
-                      {labels[field] ?? field}
-                      <Select
-                        className={`mt-1 ${selectClass} block`}
-                        value={mapping[field] ?? ""}
-                        onChange={(e) => {
-                          setMapping((old) => ({
-                            ...old,
-                            [field]: e.target.value === "" ? null : Number(e.target.value),
-                          }));
-                          setRows([]);
-                          invalidate();
-                        }}
+            {/* The coordinator sees one step at a time. */}
+            {(!simple || !rows.length) && (
+              <Card>
+                <h2 className="font-semibold">
+                  {simple ? "Match columns" : "2. Select sheet and map columns"}
+                </h2>
+                <p className="my-2 text-sm">
+                  {simple
+                    ? "We matched these for you. Check that they are right."
+                    : "Mappings are detected automatically. Check them before continuing. Unique Student ID and HTE ID reference sheets are joined automatically; ambiguous references require review."}
+                </p>
+                <label>
+                  Worksheet
+                  <Select
+                    className={`ml-3 ${selectClass}`}
+                    value={sheet}
+                    onChange={(e) => {
+                      const next = Number(e.target.value);
+                      setSheet(next);
+                      setMapping(batch.sheets[next]?.mapping ?? {});
+                      setRows([]);
+                      invalidate();
+                    }}
+                  >
+                    {batch.sheets.map((s, i) => (
+                      <option key={i} value={i}>
+                        {s.name} ({s.rows.length} rows)
+                      </option>
+                    ))}
+                  </Select>
+                </label>
+                <div className="my-4 grid gap-3 md:grid-cols-3">
+                  {reference.fields
+                    .filter((field) => allowedFields.includes(field))
+                    .map((field) => (
+                      <label
+                        key={field}
+                        className={
+                          simple ? "grid grid-cols-2 items-center gap-2 text-sm" : "text-sm"
+                        }
                       >
-                        <option value="">Not in this sheet</option>
-                        {batch.sheets[sheet]?.headers.map((header, index) => (
-                          <option key={index} value={index}>
-                            {index + 1}: {header || "Unnamed column"}
-                          </option>
-                        ))}
-                      </Select>
-                    </label>
-                  ))}
-              </div>
-              <Button
-                onClick={() =>
-                  run(async () => {
-                    const response = await mutate<{ rows: Row[] }>(
-                      `/coordinator-imports/${batch.id}/map`,
-                      {
-                        sheet,
-                        mapping: Object.fromEntries(
-                          Object.entries(mapping).filter(([field]) =>
-                            allowedFields.includes(field),
-                          ),
-                        ),
-                      },
-                    );
-                    setRows(
-                      response.rows.map(
-                        (row) =>
-                          Object.fromEntries(
-                            Object.entries(row).filter(
-                              ([key]) =>
-                                allowedFields.includes(key) ||
-                                ["source", "kind", "reference_warning"].includes(key),
+                        {labels[field] ?? field}
+                        <Select
+                          className={`mt-1 ${selectClass} block`}
+                          value={mapping[field] ?? ""}
+                          onChange={(e) => {
+                            setMapping((old) => ({
+                              ...old,
+                              [field]: e.target.value === "" ? null : Number(e.target.value),
+                            }));
+                            setRows([]);
+                            invalidate();
+                          }}
+                        >
+                          <option value="">Not in this sheet</option>
+                          {batch.sheets[sheet]?.headers.map((header, index) => (
+                            <option key={index} value={index}>
+                              {index + 1}: {header || "Unnamed column"}
+                            </option>
+                          ))}
+                        </Select>
+                      </label>
+                    ))}
+                </div>
+                <Button
+                  onClick={() =>
+                    run(async () => {
+                      const response = await mutate<{ rows: Row[] }>(
+                        `/coordinator-imports/${batch.id}/map`,
+                        {
+                          sheet,
+                          mapping: Object.fromEntries(
+                            Object.entries(mapping).filter(([field]) =>
+                              allowedFields.includes(field),
                             ),
-                          ) as Row,
-                      ),
-                    );
-                    setPage(0);
-                    invalidate();
-                  })
-                }
-              >
-                Build editable preview
-              </Button>
-            </Card>
+                          ),
+                        },
+                      );
+                      setRows(
+                        response.rows.map(
+                          (row) =>
+                            Object.fromEntries(
+                              Object.entries(row).filter(
+                                ([key]) =>
+                                  allowedFields.includes(key) ||
+                                  ["source", "kind", "reference_warning"].includes(key),
+                              ),
+                            ) as Row,
+                        ),
+                      );
+                      setPage(0);
+                      invalidate();
+                    })
+                  }
+                >
+                  Build editable preview
+                </Button>
+              </Card>
+            )}
             {rows.length > 0 && (
               <Card>
-                <h2 className="font-semibold">3. Resolve and validate records</h2>
+                <h2 className="font-semibold">
+                  {simple ? "Fix conflicts" : "3. Resolve and validate records"}
+                </h2>
+                {simple && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="mt-3"
+                    onClick={() => {
+                      setRows([]);
+                      invalidate();
+                    }}
+                  >
+                    Back to columns
+                  </Button>
+                )}
                 <div className="my-4 grid gap-3 md:grid-cols-2">
                   {reference.programs.length === 1 ? (
                     <p className="text-sm">
@@ -410,7 +450,7 @@ export function ExcelImportWorkspace({ module }: { module: ImportModule }) {
                       </span>
                     </p>
                   ) : (
-                    <label>
+                    <label className="grid gap-1.5">
                       Assigned program
                       <Select
                         className={`mt-1 ${selectClass} block`}
@@ -430,7 +470,7 @@ export function ExcelImportWorkspace({ module }: { module: ImportModule }) {
                     </label>
                   )}
                   {module !== "agreement" && (
-                    <label>
+                    <label className="grid gap-1.5">
                       Academic term
                       <Select
                         className={`mt-1 ${selectClass} block`}
@@ -643,7 +683,7 @@ export function ExcelImportWorkspace({ module }: { module: ImportModule }) {
                 </Button>
                 {preview && (
                   <div className="mt-5 border-t pt-4">
-                    <h2 className="font-semibold">4. Confirm import</h2>
+                    <h2 className="font-semibold">{simple ? "Confirm" : "4. Confirm import"}</h2>
                     <p className="my-2 text-sm">
                       {rows.filter((r) => !r.skip).length} selected rows;{" "}
                       {rows.filter((r) => r.skip).length} skipped. Resolve every error or mark that
@@ -787,6 +827,117 @@ export function ExcelImportWorkspace({ module }: { module: ImportModule }) {
           </Card>
         )}
       </fieldset>
+    </>
+  );
+}
+
+const STEPS = ["Choose file", "Match columns", "Fix conflicts", "Confirm"];
+const RECORDS: Record<ImportModule, string> = {
+  student: "students",
+  host: "companies",
+  opportunity: "openings",
+  agreement: "agreements",
+};
+
+/** The coordinator's first step: where they are, and one button that picks the file and reads it. */
+function ChooseFile({
+  module,
+  step,
+  name,
+  busy,
+  choose,
+}: {
+  module: ImportModule;
+  step: number;
+  name: string | undefined;
+  busy: boolean;
+  choose: (file: File) => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <Card className="!p-0">
+        <ol className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b px-6 py-4">
+          {STEPS.map((label, i) => {
+            const at = i + 1 === step;
+            const done = i + 1 < step;
+            return (
+              <Fragment key={label}>
+                {i > 0 && (
+                  <li aria-hidden="true" className="h-px min-w-4 flex-1 bg-border max-md:hidden" />
+                )}
+                <li
+                  aria-current={at ? "step" : undefined}
+                  className={`flex items-center gap-2.5 text-[0.9375rem] font-medium ${at ? "text-brand" : "text-muted-foreground"}`}
+                >
+                  <span
+                    className={`grid size-7 place-items-center rounded-full text-xs font-semibold ${at || done ? "bg-brand-solid text-brand-solid-foreground" : "bg-muted"}`}
+                  >
+                    {done ? <Check size={15} aria-label="Done" /> : i + 1}
+                  </span>
+                  {label}
+                </li>
+              </Fragment>
+            );
+          })}
+        </ol>
+        <input
+          ref={input}
+          type="file"
+          accept=".xlsx,.xls"
+          aria-label="Excel file"
+          className="sr-only"
+          tabIndex={-1}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            // The same file can be chosen again after it was corrected.
+            e.target.value = "";
+            if (file) choose(file);
+          }}
+        />
+        {name ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4">
+            <p className="min-w-0 truncate font-medium">{name}</p>
+            <Button variant="outline" size="sm" onClick={() => input.current?.click()}>
+              {busy ? "Working…" : "Choose another file"}
+            </Button>
+          </div>
+        ) : (
+          <div className="grid justify-items-center px-6 py-10 text-center">
+            <span className="mb-4 grid size-12 place-items-center rounded-xl bg-muted text-muted-foreground">
+              <Upload size={22} strokeWidth={1.8} aria-hidden="true" />
+            </span>
+            <h2 className="text-lg font-semibold">Choose your Excel file</h2>
+            <p className="mt-1 text-[0.9375rem] text-muted-foreground">
+              Up to 1,000 {RECORDS[module]} and 10 MB
+            </p>
+            <Button className="mt-5" onClick={() => input.current?.click()}>
+              {busy ? "Reading the file…" : "Choose file"}
+            </Button>
+            {module === "student" && (
+              <a
+                href="/api/v1/coordinator-imports/student-template"
+                className="mt-4 inline-flex min-h-9 items-center font-semibold text-brand hover:underline"
+              >
+                Download the Excel template
+              </a>
+            )}
+          </div>
+        )}
+      </Card>
+      {!name && module === "student" && (
+        <Fold title="Which columns do I need?">
+          <ul className="list-disc space-y-1 pl-5 text-[0.9375rem]">
+            <li>Student ID (6 digits, formatted as Text in Excel, for example 001234)</li>
+            <li>First Name and Last Name. Middle Name is optional.</li>
+            <li>Program, Academic Term and Year Level</li>
+            <li>Email is optional.</li>
+          </ul>
+          <p className="mt-3 text-sm text-muted-foreground">
+            Older files with one full-name column still work. Only you can see the file you upload.
+          </p>
+        </Fold>
+      )}
     </>
   );
 }

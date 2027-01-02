@@ -1,3 +1,4 @@
+import { useSimpleLook } from "./look";
 import { Paged } from "./Paged";
 import { termName } from "@/lib/term";
 import { Select } from "./Select";
@@ -71,11 +72,16 @@ export function AdminTerms() {
       active = false;
     };
   }, [revision]);
+  const simple = useSimpleLook();
   return (
     <>
       <PageHeader
         title="Academic Terms"
-        subtitle="Configure academic years and semesters. Availability controls selection for new records; existing history is retained."
+        subtitle={
+          simple
+            ? "School years and semesters."
+            : "Configure academic years and semesters. Availability controls selection for new records; existing history is retained."
+        }
       />
       {message && (
         <p role="status" className="mb-4">

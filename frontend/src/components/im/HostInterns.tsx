@@ -51,10 +51,25 @@ const day = (value: string | null) =>
         year: "numeric",
       })
     : "";
+/** "AY 2025–2026 · 2nd Semester" as "2nd Sem 2025–26". */
+function shortTerm(term: string) {
+  const sem = term.match(/(1st|2nd|3rd|first|second|third|summer)/i)?.[1];
+  const years = term.match(/(\d{4})\s*[-–]\s*(\d{2})(\d{2})/);
+  if (!sem || !years) return term;
+  const ordinal = { first: "1st", second: "2nd", third: "3rd" }[sem.toLowerCase()] ?? sem;
+  return `${ordinal} Sem ${years[1]}–${years[3]}`;
+}
 const hours = (value: number) => (Number.isInteger(value) ? String(value) : value.toFixed(2));
 
 /** Every intern this company has had, grouped by semester, with what happened to each one. */
-export function HostInterns({ hostId }: { hostId: number }) {
+export function HostInterns({
+  hostId,
+  bySemester = false,
+}: {
+  hostId: number;
+  /** The company supervisor's profile: one tab per semester, one line per intern. */
+  bySemester?: boolean;
+}) {
   const [includeSynthetic] = useIncludeSynthetic();
   const [rows, setRows] = useState<Intern[] | null>(null);
   // The intern whose profile window is open (placement id).
@@ -63,6 +78,7 @@ export function HostInterns({ hostId }: { hostId: number }) {
   const [period, setPeriod] = useState<"current" | "history">("current");
   const [evaluations, setEvaluations] = useState<CompanyEvaluation[]>([]);
   const [error, setError] = useState("");
+  const [pick, setPick] = useState("");
   useEffect(() => {
     let active = true;
     setRows(null);
@@ -83,6 +99,89 @@ export function HostInterns({ hostId }: { hostId: number }) {
     const last = terms[terms.length - 1];
     if (last && last.term === row.term) last.items.push(row);
     else terms.push({ term: row.term, items: [row] });
+  }
+
+  if (bySemester) {
+    const groups: { key: string; label: string; items: Intern[] }[] = [];
+    for (const row of rows ?? []) {
+      const key = String(row.term_id ?? row.term);
+      let group = groups.find((entry) => entry.key === key);
+      if (!group) {
+        group = { key, label: row.term_open ? "This semester" : shortTerm(row.term), items: [] };
+        groups.push(group);
+      }
+      group.items.push(row);
+    }
+    groups.sort(
+      (a, b) => Number(b.label === "This semester") - Number(a.label === "This semester"),
+    );
+    const shown = groups.find((entry) => entry.key === pick) ?? groups[0];
+    return (
+      <Card>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-lg font-semibold">Interns by semester</h2>
+          {groups.length > 1 && (
+            <FilterTabs
+              label="Interns by semester"
+              value={shown?.key ?? ""}
+              onChange={setPick}
+              options={groups.map((entry) => [entry.key, entry.label, undefined] as const)}
+            />
+          )}
+        </div>
+        {error && <p role="alert">{error}</p>}
+        {!rows && !error && <p role="status">Loading interns…</p>}
+        {rows && !shown && (
+          <p className="text-sm text-muted-foreground">No interns have been placed here yet.</p>
+        )}
+        {shown && (
+          <Paged items={shown.items} noun="interns">
+            {(page) => (
+              <ul className="divide-y divide-border border-t border-border">
+                {page.map((item) => {
+                  const status = STATUS[item.status] ?? {
+                    label: item.status,
+                    tone: "muted" as const,
+                  };
+                  const initials = item.student
+                    .split(" ")
+                    .filter(Boolean)
+                    .map((part) => part[0])
+                    .slice(0, 2)
+                    .join("")
+                    .toUpperCase();
+                  return (
+                    <li key={item.id} className="flex items-center gap-4 py-3.5">
+                      <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-brand-soft text-sm font-semibold text-brand">
+                        {initials}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <button
+                          type="button"
+                          className="block max-w-full truncate text-left font-semibold underline-offset-2 hover:underline"
+                          onClick={() => setProfileOf(item.id)}
+                        >
+                          {item.student}
+                        </button>
+                        <p className="truncate text-sm text-muted-foreground">
+                          {item.program} · {hours(item.hours)}
+                          {item.required_hours ? ` of ${item.required_hours}` : ""} hours
+                          {item.is_synthetic ? " · Test" : ""}
+                        </p>
+                      </div>
+                      <Pill tone={status.tone}>{status.label}</Pill>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Paged>
+        )}
+        {profileOf !== null && (
+          <InternProfile placementId={profileOf} onClose={() => setProfileOf(null)} />
+        )}
+      </Card>
+    );
   }
 
   return (

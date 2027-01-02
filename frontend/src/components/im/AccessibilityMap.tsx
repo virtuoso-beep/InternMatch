@@ -1,3 +1,4 @@
+import { useSimpleLook } from "./look";
 import {
   useCallback,
   useEffect,
@@ -31,7 +32,7 @@ import {
 } from "./MapCanvas";
 import { Select } from "./Select";
 import { useSessionUser } from "./SessionGuard";
-import { cx } from "./ui";
+import { cx, Pill } from "./ui";
 
 type View = "deployed" | "all";
 type Pickable = { id: number; name: string; number: string };
@@ -66,7 +67,14 @@ export function AccessibilityMap({
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   // Deployed students and their companies by default; "all" lists every establishment.
-  const [chosenView, setChosenView] = useState<View | null>(null);
+  // "Show on map" (student openings) opens the page on one company: /student/map#opening-12.
+  const [opening] = useState(() =>
+    typeof window === "undefined"
+      ? null
+      : Number(/^#opening-(\d+)$/.exec(window.location.hash)?.[1] ?? 0) || null,
+  );
+  const [openOn, setOpenOn] = useState<number | null>(null);
+  const [chosenView, setChosenView] = useState<View | null>(opening ? "all" : null);
   const [from, setFrom] = useState("");
   const [students, setStudents] = useState<Pickable[] | null>(null);
   const [search, setSearch] = useState("");
@@ -124,14 +132,18 @@ export function AccessibilityMap({
       .then((value) => {
         if (!mounted) return;
         setData(value);
-        setSelected(value.hosts.length === 1 ? value.hosts[0]!.id : null);
+        const asked = value.hosts.find(
+          (host) => !!opening && host.eligible_opportunities?.some((item) => item.id === opening),
+        );
+        setOpenOn(asked?.id ?? null);
+        setSelected(asked?.id ?? (value.hosts.length === 1 ? value.hosts[0]!.id : null));
       })
       .catch((cause: Error) => mounted && setError(cause.message))
       .finally(() => mounted && setLoading(false));
     return () => {
       mounted = false;
     };
-  }, [revision, from, chosenView]);
+  }, [revision, from, chosenView, opening]);
 
   useEffect(() => {
     const element = root.current;
@@ -147,6 +159,7 @@ export function AccessibilityMap({
     };
   }, []);
 
+  const simple = useSimpleLook();
   const words = search.trim().toLowerCase();
   const internsOf = useMemo(() => {
     const groups = new Map<number, Intern[]>();
@@ -285,6 +298,10 @@ export function AccessibilityMap({
         embedded
           ? "h-[min(38rem,calc(100dvh-10rem))] rounded-2xl"
           : "-mx-4 -mb-6 h-[calc(100dvh-9rem)] min-h-[28rem] border-x-0 border-b-0 sm:-mx-6 md:mx-0 md:mb-0 md:h-[calc(100dvh-10rem)] md:rounded-2xl md:border lg:h-[calc(100dvh-11.5rem)]",
+        // Room for the tabs and the longer heading above it.
+        simple &&
+          !embedded &&
+          "h-[calc(100dvh-13rem)] md:h-[calc(100dvh-16rem)] lg:h-[calc(100dvh-16rem)]",
       )}
     >
       <aside
@@ -535,6 +552,7 @@ export function AccessibilityMap({
           data={data}
           visible={visible}
           counts={byStudents}
+          start={openOn}
           selected={selected}
           highlighted={highlighted}
           covered={frame.phone ? heights[snap === "full" ? "half" : snap] : 0}
@@ -620,6 +638,7 @@ function Row({
   onToggle: () => void;
   onPoint: (id: number | null) => void;
 }) {
+  const simple = useSimpleLook();
   // A search for a student shows that student under the company without opening it.
   const found = words ? interns.filter((i) => i.name.toLowerCase().includes(words)) : [];
   const people = found.length ? found : open ? interns : [];
@@ -653,11 +672,12 @@ function Row({
           <span className="block truncate text-xs text-muted-foreground">
             {host.current_placement
               ? "Your placement"
-              : host.latitude === null
+              : host.latitude === null && !simple
                 ? "Location not saved"
                 : host.city || "City not recorded"}
           </span>
         </span>
+        {simple && host.latitude === null && <Pill tone="danger">Missing</Pill>}
         {host.distance_km !== null && (
           <span className="shrink-0 text-sm font-semibold text-foreground tabular-nums">
             {host.distance_km.toFixed(1)}

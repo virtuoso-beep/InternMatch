@@ -1,11 +1,12 @@
+import { useSimpleLook } from "./look";
 import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api } from "@/lib/api";
 import { usePhone } from "@/lib/smallScreen";
 import { withSynthetic } from "@/lib/synthetic";
 import type { LabelSource } from "@/lib/wording";
-import { ErrorState, LoadingBlock } from "./ds";
+import { ErrorState, Fold, LoadingBlock } from "./ds";
 import { MatchingCurve, type Curve, type Point } from "./MatchingCurve";
-import { Card, cx, formatDateTime, PageHeader, Pill } from "./ui";
+import { Card, cx, formatDateTime, Notice, PageHeader, Pill } from "./ui";
 import { useIncludeSynthetic } from "./useIncludeSynthetic";
 
 type Outcomes = { right: number; wrong: number; missed: number; left_out: number };
@@ -137,11 +138,18 @@ export function AiMatchingModel() {
     };
   }, [includeSynthetic, attempt]);
 
+  const simple = useSimpleLook();
   return (
     <div className="im-ai">
       <PageHeader
-        title={model?.program ? `AI Matching Model · ${model.program}` : "AI Matching Model"}
-        subtitle={model ? WORDS[model.label_source].subtitle : ""}
+        title={`${simple ? "AI matching" : "AI Matching Model"}${model?.program ? ` · ${model.program}` : ""}`}
+        subtitle={
+          simple
+            ? "How well the AI suggests companies."
+            : model
+              ? WORDS[model.label_source].subtitle
+              : ""
+        }
         action={
           model && (
             <>
@@ -172,6 +180,8 @@ export function AiMatchingModel() {
         <Card>
           <LoadingBlock label="Loading the matching model" rows={5} />
         </Card>
+      ) : simple ? (
+        <SimpleResult model={model} />
       ) : (
         <div className="flex flex-col gap-4 md:gap-0 md:rounded-xl md:border md:bg-card md:shadow-xs">
           <MainResult model={model} />
@@ -184,6 +194,75 @@ export function AiMatchingModel() {
 
 function MainResult({ model }: { model: Model }) {
   return model.metrics ? <Headline model={model} m={model.metrics} /> : <Waiting model={model} />;
+}
+
+/** The coordinator's page: can I rely on it, the two numbers behind that, and the technical part closed. */
+function SimpleResult({ model }: { model: Model }) {
+  const m = model.metrics;
+  const students = m?.top3_students ?? 0;
+  const measured = m?.top3 !== undefined && m.top3_guess !== undefined && students > 0;
+  const guessing = measured && m.top3! - m.top3_guess! < 0.1;
+  const words = WORDS[model.label_source];
+  return (
+    <div className="space-y-5">
+      {!m ? (
+        <Notice>
+          <strong>No results yet.</strong> {why(model)}
+        </Notice>
+      ) : guessing || !model.active ? (
+        <Notice>
+          <strong>Do not rely on the AI yet.</strong>{" "}
+          {guessing
+            ? "Right now it does about as well as guessing."
+            : model.reason === "not_better"
+              ? "It is not better than comparing skills alone, so it is not used."
+              : why(model)}
+        </Notice>
+      ) : null}
+      <dl className="grid gap-px overflow-hidden rounded-2xl border border-border bg-border sm:grid-cols-2">
+        {m && (
+          <div className="bg-card px-6 py-5">
+            <dt className="text-[0.9375rem] text-muted-foreground">
+              {measured ? words.top3 : words.precision}
+            </dt>
+            <dd className="mt-1 text-3xl font-bold tabular-nums">
+              {measured
+                ? `${Math.round(m.top3! * students)} of ${students}`
+                : m.outcomes
+                  ? `${count(m.outcomes.right)} of ${count(m.outcomes.right + m.outcomes.wrong)}`
+                  : percent(m.precision)}
+            </dd>
+            {measured && (
+              <dd className="mt-1 text-sm text-muted-foreground">
+                Guessing would find about {Math.round(m.top3_guess! * students)}.
+              </dd>
+            )}
+          </div>
+        )}
+        <div className="bg-card px-6 py-5">
+          <dt className="text-[0.9375rem] text-muted-foreground">
+            {model.label_source === "final_list"
+              ? "Companies students went to, and did not"
+              : "Suitable, and not suitable"}
+          </dt>
+          <dd className="mt-1 text-3xl font-bold tabular-nums">
+            {count(model.suitable)} and {count(model.not_suitable)}
+          </dd>
+          <dd className="mt-1 text-sm text-muted-foreground">What the AI learned from.</dd>
+        </div>
+      </dl>
+      {!m && model.judgments && (
+        <Card>
+          <TeachingBars progress={model.judgments} />
+        </Card>
+      )}
+      <Fold plain title="Similarity scores (for technical users)">
+        <div className="overflow-hidden rounded-xl border border-border bg-card [&>section]:border-t-0">
+          <Views model={model} />
+        </div>
+      </Fold>
+    </div>
+  );
 }
 
 /** The result in one sentence, always beside plain guessing. The scores are in the Accuracy tab. */

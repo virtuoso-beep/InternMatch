@@ -1,6 +1,8 @@
+import { useTermChoice } from "./useSemester";
 import { pageRows } from "@/lib/smallScreen";
 import { byProgram } from "@/lib/programOrder";
 import { AddStudentButton } from "./AddStudent";
+import { MoreMenu } from "./MoreMenu";
 import { termName, termWithDates } from "@/lib/term";
 import { TermSlot, TermTabs } from "./TermBar";
 import { Select } from "./Select";
@@ -27,8 +29,6 @@ import {
   studentName,
 } from "./ui";
 import { inputClass, selectClass, toFormError, type FormError } from "./formUtils";
-
-import { ExcelImportButton } from "./ExcelImportButton";
 
 import { StudentHistory } from "./StudentHistory";
 import { ExtendInternshipDialog, MoveToTermDialog, type MoveCandidate } from "./MoveToTerm";
@@ -85,8 +85,7 @@ export function CoordinatorStudents() {
   const [rows, setRows] = useState<Enrollment[] | null>(null);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
-  const [period, setPeriod] = useState<"current" | "history">("current");
-  const [historyTerm, setHistoryTerm] = useState("");
+  const { period, setPeriod, historyTerm, setHistoryTerm } = useTermChoice();
   // Official holidays, so a calculated Target completion skips them.
   const [holidays, setHolidays] = useState<string[]>([]);
   useEffect(() => {
@@ -219,6 +218,9 @@ export function CoordinatorStudents() {
               ? byProgram(a.program_term.program.code, b.program_term.program.code) || byName(a, b)
               : byName(a, b),
     );
+  // The semester is in the page header; it needs a column only when the list mixes several.
+  const oneTerm =
+    !history && new Set(filtered.map((r) => r.program_term.academic_term.name)).size < 2;
   const pages = Math.max(1, Math.ceil(filtered.length / 20));
   const visible = pageRows(filtered, page, 20);
   // Move to next term: History → Not placed, many students at once.
@@ -263,11 +265,11 @@ export function CoordinatorStudents() {
   return (
     <>
       <PageHeader
-        title="Student profiles"
+        title="Students"
         subtitle={
           period === "history"
             ? "Students of earlier semesters. Kept for reference and reports."
-            : "Students of the current semester in your assigned programs."
+            : "Click View to see everything about a student."
         }
         aside={<TermSlot value={period} historyTerm={historyTerm} onHistoryTerm={setHistoryTerm} />}
         action={
@@ -281,7 +283,6 @@ export function CoordinatorStudents() {
               }}
             />
             <AddStudentButton onAdded={() => setRevision((v) => v + 1)} />
-            <ExcelImportButton module="student" onImported={() => setRevision((v) => v + 1)} />
           </>
         }
       />
@@ -317,8 +318,9 @@ export function CoordinatorStudents() {
                 setSearch(value);
                 setPage(1);
               },
-              placeholder: "Find a name, student ID, email or company",
+              placeholder: "Search by name, student ID or company",
             }}
+            filtered={program || (term ? "One term" : undefined)}
           >
             {programs.length > 1 && (
               <Select
@@ -378,6 +380,52 @@ export function CoordinatorStudents() {
               </Button>
             )}
           </ListToolbar>
+          {inviting && (
+            <div className="mb-3 flex min-h-9 flex-wrap items-center gap-3 text-sm">
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={allInvited}
+                  onChange={() =>
+                    setInvite(
+                      allInvited ? new Set() : new Set(invitable.map((r) => r.student.user.id)),
+                    )
+                  }
+                />
+                Select all {invitable.length} not activated
+              </label>
+              {invited.length > 0 && (
+                <ConfirmButton
+                  size="sm"
+                  title={`Send activation links to ${invited.length} ${invited.length === 1 ? "student" : "students"}?`}
+                  description={`Each one gets an email with a new one-time link to set a password. Any earlier link stops working. ${invited
+                    .slice(0, 5)
+                    .map((r) => studentName(r.student.user))
+                    .join(", ")}${invited.length > 5 ? ` and ${invited.length - 5} more` : ""}.`}
+                  confirmLabel="Send links"
+                  success="Activation links sent"
+                  onConfirm={async () => {
+                    const result = await mutate<{
+                      data: { sent: number; skipped: { name: string; reason: string }[] };
+                    }>(
+                      "/users/activation",
+                      { user_ids: invited.map((r) => r.student.user.id) },
+                      "POST",
+                    );
+                    if (result.data.skipped.length > 0)
+                      toast.warning(
+                        `${result.data.sent} sent. Not sent: ${result.data.skipped
+                          .map((x) => `${x.name} (${x.reason})`)
+                          .join(", ")}.`,
+                      );
+                  }}
+                  onDone={() => setRevision((v) => v + 1)}
+                >
+                  Send {invited.length} activation {invited.length === 1 ? "link" : "links"}
+                </ConfirmButton>
+              )}
+            </div>
+          )}
 
           {selecting && movable.length > 0 && (
             <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card px-4 py-3 text-sm">
@@ -400,52 +448,6 @@ export function CoordinatorStudents() {
                 <ArrowRight size={14} aria-hidden="true" />
                 Move to next term
               </Button>
-            </div>
-          )}
-          {inviting && (
-            <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card px-4 py-3 text-sm">
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={allInvited}
-                  onChange={() =>
-                    setInvite(
-                      allInvited ? new Set() : new Set(invitable.map((r) => r.student.user.id)),
-                    )
-                  }
-                />
-                Select all {invitable.length} not activated
-              </label>
-              <span className="text-muted-foreground">{invited.length} selected</span>
-              <ConfirmButton
-                size="sm"
-                disabled={invited.length === 0}
-                title={`Send activation links to ${invited.length} ${invited.length === 1 ? "student" : "students"}?`}
-                description={`Each one gets an email with a new one-time link to set a password. Any earlier link stops working. ${invited
-                  .slice(0, 5)
-                  .map((r) => studentName(r.student.user))
-                  .join(", ")}${invited.length > 5 ? ` and ${invited.length - 5} more` : ""}.`}
-                confirmLabel="Send links"
-                success="Activation links sent"
-                onConfirm={async () => {
-                  const result = await mutate<{
-                    data: { sent: number; skipped: { name: string; reason: string }[] };
-                  }>(
-                    "/users/activation",
-                    { user_ids: invited.map((r) => r.student.user.id) },
-                    "POST",
-                  );
-                  if (result.data.skipped.length > 0)
-                    toast.warning(
-                      `${result.data.sent} sent. Not sent: ${result.data.skipped
-                        .map((x) => `${x.name} (${x.reason})`)
-                        .join(", ")}.`,
-                    );
-                }}
-                onDone={() => setRevision((v) => v + 1)}
-              >
-                Send activation links
-              </ConfirmButton>
             </div>
           )}
           <Card>
@@ -477,11 +479,9 @@ export function CoordinatorStudents() {
                       ]
                     : []),
                   "Student",
-                  "Program",
-                  "Academic term",
-                  "Status",
-                  "Host establishment",
-                  "Actions",
+                  "Company",
+                  "Internship",
+                  "",
                 ]}
               >
                 {visible.map((r) => (
@@ -511,51 +511,42 @@ export function CoordinatorStudents() {
                       </td>
                     )}
                     <td className="font-semibold">
-                      <button
-                        className="text-brand underline"
-                        onClick={() => setSelectedStudent(r.id)}
-                      >
-                        {studentName(r.student.user)}
-                      </button>
-                      <span className="block text-xs font-normal text-muted-foreground">
-                        {r.student.student_number}
-                      </span>
-                      {r.requirements_incomplete && label(r) === "Not placed" && (
-                        <span className="mt-1 block">
-                          <Pill tone="warn">Requirements incomplete</Pill>
+                      <div className="min-w-0">
+                        <button
+                          type="button"
+                          className="text-left hover:text-brand hover:underline"
+                          onClick={() => setSelectedStudent(r.id)}
+                        >
+                          {studentName(r.student.user)}
+                        </button>
+                        <span className="block text-xs font-normal text-muted-foreground">
+                          {r.student.student_number}
+                          {programs.length > 1 && `, ${r.program_term.program.code}`}
+                          {!oneTerm &&
+                            `, ${r.term_label ?? termName(r.program_term.academic_term)}`}
                         </span>
-                      )}
-                      {r.student.user.status === "pending" && (
-                        <span className="mt-1 flex flex-wrap items-center gap-2 text-xs font-normal">
-                          <Pill tone="warn">
-                            {r.student.user.activation
-                              ? `Not activated · ${activationLabel(r.student.user.activation)}`
-                              : "Not activated"}
-                          </Pill>
-                          {r.student.user.email && (
-                            <ConfirmButton
-                              size="sm"
-                              title={`${r.student.user.activation ? "Re-send" : "Send"} the activation link to ${studentName(r.student.user)}?`}
-                              description={`An email with a one-time activation link goes to ${r.student.user.email}. Any earlier link stops working.`}
-                              confirmLabel={
-                                r.student.user.activation ? "Re-send link" : "Send link"
-                              }
-                              success="Activation link sent"
-                              onConfirm={() =>
-                                mutate(`/users/${r.student.user.id}/activation`, {}, "POST")
-                              }
-                              onDone={() => setRevision((v) => v + 1)}
-                            >
+                        {r.requirements_incomplete && label(r) === "Not placed" && (
+                          <span className="mt-1 block">
+                            <Pill tone="warn">Requirements incomplete</Pill>
+                          </span>
+                        )}
+                        {r.student.user.status === "pending" && (
+                          <span className="mt-1 flex flex-wrap items-center gap-2 text-xs font-normal">
+                            <Pill tone="warn">
                               {r.student.user.activation
-                                ? "Re-send activation link"
-                                : "Send activation link"}
-                            </ConfirmButton>
-                          )}
-                        </span>
-                      )}
+                                ? `Not activated · ${activationLabel(r.student.user.activation)}`
+                                : "Not activated"}
+                            </Pill>
+                          </span>
+                        )}
+                      </div>
                     </td>
-                    <td>{r.program_term.program.code}</td>
-                    <td>{r.term_label ?? termName(r.program_term.academic_term)}</td>
+                    <td>
+                      {r.current_placement?.host_establishment.name ??
+                        r.finished_placement?.host_establishment.name ?? (
+                          <span className="text-muted-foreground">No company yet</span>
+                        )}
+                    </td>
                     <td>
                       <Pill
                         tone={statusTone(
@@ -567,118 +558,138 @@ export function CoordinatorStudents() {
                         {label(r)}
                       </Pill>
                       {r.term_outcome === "moved" ? (
-                        <span className="mt-1 block max-w-64 text-xs text-muted-foreground">
+                        <span className="mt-1 block max-w-md text-xs text-muted-foreground">
                           Moved to {r.moved_to_term}
                         </span>
                       ) : r.term_outcome === "not_continuing" ? (
-                        <span className="mt-1 block max-w-64 text-xs text-muted-foreground">
+                        <span className="mt-1 block max-w-md text-xs text-muted-foreground">
                           Reason: {r.term_outcome_reason}
                         </span>
                       ) : (
                         r.status_note && (
-                          <span className="mt-1 block max-w-64 text-xs text-muted-foreground">
+                          <span
+                            title={r.status_note}
+                            className="mt-1 line-clamp-1 max-w-xs text-xs text-muted-foreground max-md:line-clamp-none"
+                          >
                             {r.status_note}
                           </span>
                         )
                       )}
                     </td>
                     <td>
-                      {r.current_placement?.host_establishment.name ??
-                        r.finished_placement?.host_establishment.name ??
-                        "Not assigned"}
-                    </td>
-                    <td>
-                      {r.needs_extension && r.extend_placement_id && (
-                        <div className="mb-2">
-                          <Button size="sm" onClick={() => setExtending(r)}>
-                            Extend internship
-                          </Button>
-                        </div>
-                      )}
-                      {(history || r.term_ended) && (
-                        // Past terms: View and Edit (older records can be corrected), and for a student never placed,
-                        // Move or Not continuing.
-                        <div className="flex flex-wrap gap-2">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => setSelectedStudent(r.id)}
-                          >
-                            View
-                          </Button>
-                          {r.status === "enrolled" && (
-                            <Button size="sm" variant="outline" onClick={() => setEditing(r)}>
-                              Edit enrollment
-                            </Button>
-                          )}
-                          {r.can_move && (
-                            <>
+                      {(() => {
+                        const past = history || r.term_ended;
+                        const enrolled = r.status === "enrolled";
+                        const invited =
+                          r.student.user.status === "pending" && !!r.student.user.email;
+                        const open = !past && (enrolled || r.status === "withdrawn");
+                        const stop = open && enrolled && !r.current_placement;
+                        const mistake = open && !r.current_placement;
+                        const link = invited && (past || open);
+                        return (
+                          <div className="flex items-center gap-2 max-md:flex-wrap md:justify-end">
+                            {r.needs_extension && r.extend_placement_id && (
+                              <Button size="sm" onClick={() => setExtending(r)}>
+                                Extend internship
+                              </Button>
+                            )}
+                            {past && r.can_move && (
                               <Button size="sm" onClick={() => setMoving([candidate(r)])}>
                                 Move to next term
                               </Button>
-                              <ReasonButton
-                                size="sm"
-                                tone="primary"
-                                title={`${studentName(r.student.user)} is not continuing`}
-                                description="For a student who graduated, dropped or stopped. The record stays in History as Not continuing, with your reason. It is not moved to another term."
-                                label="Reason (for example: graduated, dropped, stopped)"
-                                minLength={3}
-                                submitLabel="Mark as not continuing"
-                                success="Marked as not continuing"
-                                onSubmit={(reason) =>
-                                  mutate(`/enrollments/${r.id}/not-continuing`, { reason })
-                                }
-                                onDone={() => setRevision((v) => v + 1)}
-                              >
-                                Not continuing
-                              </ReasonButton>
-                            </>
-                          )}
-                        </div>
-                      )}
-                      {!history &&
-                        !r.term_ended &&
-                        (r.status === "enrolled" || r.status === "withdrawn") && (
-                          <div className="flex flex-wrap gap-2">
-                            {r.status === "enrolled" && (
-                              <Button size="sm" variant="outline" onClick={() => setEditing(r)}>
-                                Edit enrollment
-                              </Button>
                             )}
-                            {r.status === "enrolled" && !r.current_placement && (
-                              <ReasonButton
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setSelectedStudent(r.id)}
+                            >
+                              View <span className="sr-only">{studentName(r.student.user)}</span>
+                            </Button>
+                            {(enrolled || link || mistake || (past && r.can_move)) && (
+                              <MoreMenu
+                                icon
                                 size="sm"
-                                title={`Withdraw ${studentName(r.student.user)} from ${r.program_term.program.code} · ${termName(r.program_term.academic_term)}`}
-                                description="The enrollment becomes withdrawn. Its records and audit history are kept. Only students with no placement history can be withdrawn."
-                                submitLabel="Withdraw"
-                                success="Enrollment withdrawn"
-                                onSubmit={(reason) =>
-                                  mutate(`/enrollments/${r.id}/withdraw`, { reason })
-                                }
-                                onDone={() => setRevision((v) => v + 1)}
+                                label={`More for ${studentName(r.student.user)}`}
                               >
-                                Withdraw
-                              </ReasonButton>
-                            )}
-                            {!r.current_placement && (
-                              <ReasonButton
-                                size="sm"
-                                title={`Remove ${studentName(r.student.user)}? (added by mistake)`}
-                                description="Only for a student entered by mistake who has done nothing yet: the account was never activated and there are no documents, placement, time logs, endorsement or evaluations. The enrollment is deleted, and the student record and account too when this is their only enrollment, so the Student ID and e-mail can be entered again correctly. Test and real records stay separate. This cannot be undone; it is kept in the audit trail."
-                                label="Reason (for example: wrong Student ID, entered twice)"
-                                minLength={3}
-                                submitLabel="Remove student"
-                                success="Student removed"
-                                onSubmit={(reason) =>
-                                  mutate(`/enrollments/${r.id}/remove`, { reason })
-                                }
-                                onDone={() => setRevision((v) => v + 1)}
-                              >
-                                Remove
-                              </ReasonButton>
+                                {enrolled && (
+                                  <Button size="sm" variant="outline" onClick={() => setEditing(r)}>
+                                    Edit enrollment
+                                  </Button>
+                                )}
+                                {link && (
+                                  <ConfirmButton
+                                    size="sm"
+                                    title={`${r.student.user.activation ? "Re-send" : "Send"} the activation link to ${studentName(r.student.user)}?`}
+                                    description={`An email with a one-time activation link goes to ${r.student.user.email}. Any earlier link stops working.`}
+                                    confirmLabel={
+                                      r.student.user.activation ? "Re-send link" : "Send link"
+                                    }
+                                    success="Activation link sent"
+                                    onConfirm={() =>
+                                      mutate(`/users/${r.student.user.id}/activation`, {}, "POST")
+                                    }
+                                    onDone={() => setRevision((v) => v + 1)}
+                                  >
+                                    {r.student.user.activation
+                                      ? "Re-send activation link"
+                                      : "Send activation link"}
+                                  </ConfirmButton>
+                                )}
+                                {past && r.can_move && (
+                                  <ReasonButton
+                                    size="sm"
+                                    tone="primary"
+                                    title={`${studentName(r.student.user)} is not continuing`}
+                                    description="For a student who graduated, dropped or stopped. The record stays in History as Not continuing, with your reason. It is not moved to another term."
+                                    label="Reason (for example: graduated, dropped, stopped)"
+                                    minLength={3}
+                                    submitLabel="Mark as not continuing"
+                                    success="Marked as not continuing"
+                                    onSubmit={(reason) =>
+                                      mutate(`/enrollments/${r.id}/not-continuing`, { reason })
+                                    }
+                                    onDone={() => setRevision((v) => v + 1)}
+                                  >
+                                    Not continuing
+                                  </ReasonButton>
+                                )}
+                                {stop && (
+                                  <ReasonButton
+                                    size="sm"
+                                    title={`Withdraw ${studentName(r.student.user)} from ${r.program_term.program.code} · ${termName(r.program_term.academic_term)}`}
+                                    description="The enrollment becomes withdrawn. Its records and audit history are kept. Only students with no placement history can be withdrawn."
+                                    submitLabel="Withdraw"
+                                    success="Enrollment withdrawn"
+                                    onSubmit={(reason) =>
+                                      mutate(`/enrollments/${r.id}/withdraw`, { reason })
+                                    }
+                                    onDone={() => setRevision((v) => v + 1)}
+                                  >
+                                    Withdraw
+                                  </ReasonButton>
+                                )}
+                                {mistake && (
+                                  <ReasonButton
+                                    size="sm"
+                                    title={`Remove ${studentName(r.student.user)}? (added by mistake)`}
+                                    description="Only for a student entered by mistake who has done nothing yet: the account was never activated and there are no documents, placement, time logs, endorsement or evaluations. The enrollment is deleted, and the student record and account too when this is their only enrollment, so the Student ID and e-mail can be entered again correctly. Test and real records stay separate. This cannot be undone; it is kept in the audit trail."
+                                    label="Reason (for example: wrong Student ID, entered twice)"
+                                    minLength={3}
+                                    submitLabel="Remove student"
+                                    success="Student removed"
+                                    onSubmit={(reason) =>
+                                      mutate(`/enrollments/${r.id}/remove`, { reason })
+                                    }
+                                    onDone={() => setRevision((v) => v + 1)}
+                                  >
+                                    Remove
+                                  </ReasonButton>
+                                )}
+                              </MoreMenu>
                             )}
                           </div>
-                        )}
+                        );
+                      })()}
                     </td>
                   </Row>
                 ))}
@@ -730,17 +741,20 @@ export function CoordinatorStudents() {
             noun="students"
             onPage={setPage}
           />
-          <p className="mt-3 text-xs text-muted-foreground">
-            Deployed: interning now. Pending approval: a company is proposed. Approved: placed, not
-            started yet. Completed: finished all required hours. Incomplete: ended before finishing
-            the hours; use Extend internship so the student can finish (they stay in the current
-            term until then, even after their own term has ended). Not placed: no company yet; the
-            line under it says why (usually documents still waiting for review or returned to the
-            student, the same students as on the Requirements page). Withdrawn: no longer in the
-            program this term.
-            {history &&
-              " History is view-only. A student who was not placed can be moved to the next term (Not placed tab: tick students, then Move to next term) or marked Not continuing (graduated, dropped or stopped). Moved: the student continues in the term shown under it."}
-          </p>
+          <details className="mt-3 text-xs text-muted-foreground">
+            <summary className="w-fit cursor-pointer font-medium">What the statuses mean</summary>
+            <p className="mt-2">
+              Deployed: interning now. Pending approval: a company is proposed. Approved: placed,
+              not started yet. Completed: finished all required hours. Incomplete: ended before
+              finishing the hours; use Extend internship so the student can finish (they stay in the
+              current term until then, even after their own term has ended). Not placed: no company
+              yet; the line under it says why (usually documents still waiting for review or
+              returned to the student, the same students as on the Requirements page). Withdrawn: no
+              longer in the program this term.
+              {history &&
+                " History is view-only. A student who was not placed can be moved to the next term (Not placed tab: tick students, then Move to next term) or marked Not continuing (graduated, dropped or stopped). Moved: the student continues in the term shown under it."}
+            </p>
+          </details>
         </>
       }
     </>

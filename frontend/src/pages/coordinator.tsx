@@ -43,9 +43,12 @@ const MoaWorkspace = lazy(() =>
 const CoordinatorDashboard = lazy(() =>
   import("@/components/im/CoordinatorDashboard").then((m) => ({ default: m.CoordinatorDashboard })),
 );
-const CoordinatorMonitoring = lazy(() =>
-  import("@/components/im/CoordinatorMonitoring").then((m) => ({
-    default: m.CoordinatorMonitoring,
+const InternshipProgress = lazy(() =>
+  import("@/components/im/InternshipProgress").then((m) => ({ default: m.InternshipProgress })),
+);
+const CoordinatorEvaluations = lazy(() =>
+  import("@/components/im/CoordinatorEvaluations").then((m) => ({
+    default: m.CoordinatorEvaluations,
   })),
 );
 const ProgramMonitoringSettings = lazy(() =>
@@ -64,6 +67,9 @@ const HostWorkspace = lazy(() =>
 );
 const AccessibilityMap = lazy(() =>
   import("@/components/im/AccessibilityMap").then((m) => ({ default: m.AccessibilityMap })),
+);
+const SettingsHome = lazy(() =>
+  import("@/components/im/SettingsHome").then((m) => ({ default: m.SettingsHome })),
 );
 const ProfileEditor = lazy(() =>
   import("@/components/im/ProfileEditor").then((m) => ({ default: m.ProfileEditor })),
@@ -126,11 +132,11 @@ function CoordinatorSectionBody({ section }: { section: string }) {
     case "hosts":
       return <HostWorkspace />;
     case "progress":
-      return <CoordinatorMonitoring key={`progress-${importRevision}`} mode="progress" />;
+      return <InternshipProgress key={`progress-${importRevision}`} />;
     case "requirements":
       return <RequirementWorkspace />;
     case "evaluations":
-      return <CoordinatorMonitoring key="evaluations" mode="evaluations" />;
+      return <CoordinatorEvaluations key="evaluations" />;
     case "monitoring-settings":
       return <ProgramMonitoringSettings />;
     case "analytics":
@@ -140,10 +146,12 @@ function CoordinatorSectionBody({ section }: { section: string }) {
     case "map":
       return (
         <>
-          <PageHeader title="Accessibility map" />
+          <PageHeader title="Map" subtitle="Where your companies are." />
           <AccessibilityMap key={importRevision} />
         </>
       );
+    case "all-settings":
+      return <SettingsHome />;
     case "users":
     case "roles":
     case "student-import":

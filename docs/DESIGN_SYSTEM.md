@@ -2,6 +2,8 @@
 
 The rules every redesigned page follows. Tokens live in `frontend/src/styles.css`; shared components in `frontend/src/components/im/ui.tsx`, `ds.tsx` and `charts.tsx`; status colours in `frontend/src/lib/status.ts`.
 
+**Student, coordinator, supervisor and dean portals:** since 2026-12-29 they share the simple look: green for done, yellow for waiting, red for missing, set by the `[data-look="simple"]` tokens in `styles.css`. The rule below is for the administrator.
+
 **One colour: maroon.** Status is shown by how deep the maroon is, and always by a label. No green, amber or blue. Every screen uses the tokens below; pages do not define their own colours or use Tailwind's palette classes (`bg-sky-500`). Exceptions: the paper forms and signature pad (white paper, blue ink) and the university seal.
 
 ## 1. Principles
@@ -111,7 +113,7 @@ All modals come from `components/im/ui.tsx`. Do not use a native `<dialog>` or b
 | `ConfirmDialog` | A yes or no decision, especially destructive. The title or description must name the item. | Cancel (focused first) and the confirm button |
 | `Modal` | Anything else, such as a multi-action decision or a progress dialog | Whatever `footer` provides |
 
-**Sizes.** `sm` 400 px for confirmations and one or two fields. `md` 560 px for most forms. `lg` 880 px for long forms, many fields or wide read-only content. Below 640 px every size is a full-screen sheet with the header and footer fixed and the body scrolling.
+**Sizes.** `sm` 400 px for confirmations and one or two fields. `md` 560 px for most forms. `lg` 880 px for long forms, many fields or wide read-only content. `record` 1000 px, always the same height, for one person's record with an avatar, a semester picker and tabs (`header`). Below 640 px every size is a full-screen sheet with the header and footer fixed and the body scrolling.
 
 **Form fields.** Use `FormField` (label above the control, required marker, optional helper text), `FormSection` for grouped fields and `FormGrid` for two columns of short fields. Give every control a `name` equal to the API field. For repeated groups use the dotted key Laravel returns (`capacities.0.capacity`). For a group of checkboxes put `data-field="<api field>"` on the wrapper so the error appears under the group.
 

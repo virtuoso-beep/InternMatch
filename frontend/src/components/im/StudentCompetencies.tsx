@@ -168,8 +168,8 @@ export function StudentCompetencies() {
   return (
     <>
       <PageHeader
-        title="Competencies"
-        subtitle="Pick the skills you have and how confident you are. Your internship recommendations are based on these skills."
+        title="Skills"
+        subtitle="Pick the skills you have and how confident you are. Your suggestions are based on them."
       />
       {error && (
         <div

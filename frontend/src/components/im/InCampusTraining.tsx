@@ -41,7 +41,7 @@ const hours = (value: number) => `${Number(value.toFixed(2))} ${value === 1 ? "h
  * Student, My Internship: the in-campus training of the batch (UM Training phase), e.g. at UM Tagum College before
  * deployment. Log each day; the coordinator approves. Shown only when the batch has an in-campus training.
  */
-export function StudentInCampusTraining() {
+export function StudentInCampusTraining({ compact = false }: { compact?: boolean } = {}) {
   const [enrollmentId, setEnrollmentId] = useState<number | null>(null);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [logs, setLogs] = useState<Log[]>([]);
@@ -50,6 +50,8 @@ export function StudentInCampusTraining() {
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FormError | null>(null);
+  // Beside the internship: only the total, until the days are opened. A returned day is shown at once.
+  const [showDays, setShowDays] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -71,6 +73,7 @@ export function StudentInCampusTraining() {
       .then(({ data }) => {
         setSummary(data.summary);
         setLogs(data.logs);
+        if (data.logs.some((log) => log.status === "returned")) setShowDays(true);
       })
       .catch(() => setSummary(null));
   }, [enrollmentId]);
@@ -89,67 +92,100 @@ export function StudentInCampusTraining() {
     });
   };
 
+  const total = (
+    <>
+      {hours(summary.approved_hours)} approved
+      {summary.required_hours ? ` of ${hours(summary.required_hours)} needed` : ""}
+      {summary.pending_hours > 0 ? `, ${hours(summary.pending_hours)} waiting` : ""}
+    </>
+  );
   return (
-    <Card>
-      <CardTitle
-        right={
-          summary.complete ? (
-            <Pill tone="success">Done</Pill>
-          ) : summary.required_hours ? (
-            <Pill tone="warn">Required before deployment</Pill>
-          ) : null
-        }
-      >
-        In-campus training
-      </CardTitle>
-      <p className="mt-2 text-sm text-muted-foreground">
-        At {place}, {day(summary.starts_on)} to {day(summary.ends_on)}.{" "}
-        {summary.counts ? "These hours count toward your required hours." : ""}
-      </p>
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm">
-          <strong>{hours(summary.approved_hours)}</strong> approved
-          {summary.required_hours ? <> of {hours(summary.required_hours)} needed</> : null}
-          {summary.pending_hours > 0 ? <> · {hours(summary.pending_hours)} waiting</> : null}
-        </p>
-        <Button type="button" size="sm" onClick={() => open()}>
-          Log a day
-        </Button>
-      </div>
-      {summary.required_hours && !summary.complete && (
+    <Card {...(compact ? { className: "rounded-2xl px-6 py-4 max-sm:px-5" } : {})}>
+      {compact ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-[0.9375rem] font-semibold">In-campus training</h2>
+            <p className="text-[0.9375rem] text-muted-foreground">{total}</p>
+          </div>
+          <Button type="button" variant="outline" className="min-h-11" onClick={() => open()}>
+            Log a day
+          </Button>
+        </div>
+      ) : (
+        <CardTitle
+          right={
+            summary.complete ? (
+              <Pill tone="success">Done</Pill>
+            ) : summary.required_hours ? (
+              <Pill tone="warn">Required before deployment</Pill>
+            ) : null
+          }
+        >
+          In-campus training
+        </CardTitle>
+      )}
+      {compact && (
+        <button
+          type="button"
+          aria-expanded={showDays}
+          onClick={() => setShowDays(!showDays)}
+          className="mt-1 -ml-1 inline-flex min-h-10 items-center rounded-md px-1 text-sm font-semibold text-brand hover:underline"
+        >
+          {showDays
+            ? "Hide details"
+            : logs.length
+              ? `Details and days (${logs.length})`
+              : "Details"}
+        </button>
+      )}
+      <div hidden={compact && !showDays}>
         <p className="mt-2 text-sm text-muted-foreground">
-          You can be deployed to your station once your approved hours reach{" "}
-          {hours(summary.required_hours)}.
+          At {place}, {day(summary.starts_on)} to {day(summary.ends_on)}.{" "}
+          {summary.counts ? "These hours count toward your required hours." : ""}
         </p>
-      )}
-      {logs.length > 0 && (
-        <ul className="mt-4 divide-y divide-border rounded-lg border border-border">
-          {logs.map((log) => (
-            <li
-              key={log.id}
-              className="flex flex-wrap items-start justify-between gap-2 p-3 text-sm"
-            >
-              <div className="min-w-0 flex-1">
-                <p className="font-medium">
-                  {day(log.work_date.slice(0, 10))} · {hours(log.minutes / 60)}
-                </p>
-                <p className="text-muted-foreground">{log.activity}</p>
-                {log.status === "returned" && log.review_note && (
-                  <p className="mt-1 text-danger">Coordinator: {log.review_note}</p>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                <Pill tone={STATUS[log.status].tone}>{STATUS[log.status].label}</Pill>
-                {log.status !== "approved" && (
-                  <Button type="button" size="sm" variant="outline" onClick={() => open(log)}>
-                    Edit
-                  </Button>
-                )}
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
+        {!compact && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm font-medium">{total}</p>
+            <Button type="button" size="sm" onClick={() => open()}>
+              Log a day
+            </Button>
+          </div>
+        )}
+        {summary.required_hours && !summary.complete && (
+          <p className="mt-2 text-sm text-muted-foreground">
+            You can be deployed to your station once your approved hours reach{" "}
+            {hours(summary.required_hours)}.
+          </p>
+        )}
+        {logs.length > 0 && (
+          <ul className="mt-4 divide-y divide-border rounded-lg border border-border">
+            {logs.map((log) => (
+              <li
+                key={log.id}
+                className="flex flex-wrap items-start justify-between gap-2 p-3 text-sm"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium">
+                    {day(log.work_date.slice(0, 10))} · {hours(log.minutes / 60)}
+                  </p>
+                  <p className="text-muted-foreground">{log.activity}</p>
+                  {log.status === "returned" && log.review_note && (
+                    <p className="mt-1 text-danger">Coordinator: {log.review_note}</p>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <Pill tone={STATUS[log.status].tone}>{STATUS[log.status].label}</Pill>
+                  {log.status !== "approved" && (
+                    <Button type="button" size="sm" variant="outline" onClick={() => open(log)}>
+                      Edit
+                    </Button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
       <FormModal
         open={form !== null}
         onClose={() => setForm(null)}

@@ -1,240 +1,238 @@
-import { BatchSelect, TestDataSwitch } from "./BatchControls";
-import { forBatch, useBatch } from "./useBatch";
 import { useState } from "react";
-import { Briefcase, CircleCheck, ClipboardCheck, Clock, Hourglass, Star } from "lucide-react";
-import { useSessionUser } from "./SessionGuard";
-import { PageHeader, Pill, statusTone, studentName } from "./ui";
-import { ErrorState } from "./ds";
-import type { Placement } from "./MonitoringWorkspace";
 import {
-  Columns,
-  Donut,
-  KpiStrip,
-  Panel,
-  PanelLink,
-  PanelMessage,
-  PanelSkeleton,
-  TaskQueue,
-  type Task,
-} from "./DashboardKit";
-import { greeting, num, timeLabel, todayLabel, useEndpoint } from "./dashboardUtils";
+  AlertTriangle,
+  Briefcase,
+  ClipboardCheck,
+  ClipboardList,
+  Clock,
+  FileSignature,
+  Flag,
+  GraduationCap,
+  Hourglass,
+} from "lucide-react";
+import { useSessionUser } from "./SessionGuard";
+import { AppLink, ErrorState, Skeleton } from "./ds";
+import {
+  DashboardHeader,
+  InfoCard,
+  NextTasks,
+  ProgressBar,
+  Shortcuts,
+  StepsCard,
+  type NextTask,
+  type Step,
+} from "./DashboardSteps";
+import { counted, greeting, num, todayLabel, useAllPages, useEndpoint } from "./dashboardUtils";
+import type { Placement } from "./MonitoringWorkspace";
+import { studentName } from "./ui";
+import { forBatch, useBatch } from "./useBatch";
 
-type Dashboard = {
-  stats: { label: string; value: number }[];
-  generated_at: string;
-};
+type Dashboard = { stats: { label: string; value: number }[] };
+type Counts = { counts?: { attention?: number } };
 
 const BASE = "/supervisor";
-const day = (value: string | null) =>
-  value
-    ? new Date(value).toLocaleDateString("en-PH", {
-        timeZone: "Asia/Manila",
-        month: "short",
-        day: "numeric",
-      })
-    : "Not set";
+const SHORTCUTS = [
+  { label: "Interns", to: `${BASE}/interns`, icon: GraduationCap },
+  { label: "Hours", to: `${BASE}/attendance`, icon: Clock },
+  { label: "Openings", to: `${BASE}/opportunities`, icon: Briefcase },
+  { label: "Agreements", to: `${BASE}/moa`, icon: FileSignature },
+];
+const FIRST_INTERNS = 5;
+const minutesOf = (p: Placement) => p.progress?.completed_minutes ?? 0;
+const requiredOf = (p: Placement) => (p.progress?.required_hours ?? 0) * 60;
 
 /**
- * Host supervisor dashboard. Counts come from the role-scoped GET /dashboard (the supervisor's own
- * interns only) and the intern list, with hours, from GET /placements (same scoping).
+ * Host supervisor dashboard: the steps of the internship, what to do next, and each intern's hours. Counts come from
+ * GET /dashboard and GET /placements (the supervisor's own interns, for the semester picked here).
  */
 export function SupervisorDashboard() {
   const user = useSessionUser();
   const [revision, setRevision] = useState(0);
-  // The Batch selector: the supervisor's interns of one term, opening on the current term.
   const batch = useBatch();
+  // Asked again once the semester is known; until then nothing is shown.
   const dashboard = useEndpoint<Dashboard>(
     batch.ready ? forBatch("/dashboard", batch.selected) : null,
     revision,
   );
-  const placements = useEndpoint<{ data: Placement[] }>(
-    batch.ready ? forBatch("/placements?include=progress", batch.selected) : null,
+  const alerts = useEndpoint<Counts>(
+    batch.ready ? forBatch("/placements?page=1", batch.selected) : null,
     revision,
   );
-  const ready = !!dashboard.data;
-  const stat = (label: string) => dashboard.data?.stats.find((s) => s.label === label)?.value ?? 0;
-  const value = (label: string) => (ready ? stat(label) : null);
+  const placements = useAllPages<Placement>(
+    batch.ready ? forBatch("/placements?include=progress,evaluations", batch.selected) : null,
+    revision,
+  );
+  const settled =
+    batch.ready &&
+    !!dashboard.data &&
+    !!(alerts.data || alerts.error) &&
+    !!(placements.rows || placements.error);
+  const retry = () => setRevision((v) => v + 1);
 
-  const logs = stat("Time logs awaiting verification");
-  const active = stat("Active placements");
-  const evaluations = stat("Submitted evaluations");
-  const tasks: Task[] = [];
-  if (logs)
-    tasks.push({
-      id: "logs",
-      count: logs,
-      tone: "warn",
-      icon: Hourglass,
-      title: "Time logs waiting for your verification",
-      detail: "Interns' hours count only after you certify them",
+  // Placements that were turned down or cancelled are not the supervisor's interns.
+  const interns = (placements.rows ?? []).filter(
+    (p) => !["pending", "rejected", "cancelled"].includes(p.status),
+  );
+  const total = interns.length;
+  const loaded = !!placements.rows;
+  const hoursDone = interns.filter(
+    (p) => requiredOf(p) > 0 && minutesOf(p) >= requiredOf(p),
+  ).length;
+  const evaluated = interns.filter((p) => (p.evaluations?.length ?? 0) > 0).length;
+  const finished = interns.filter((p) => p.status === "completed").length;
+  const logs =
+    dashboard.data?.stats.find((s) => s.label === "Time logs awaiting verification")?.value ?? 0;
+  const attention = alerts.data?.counts?.attention ?? 0;
+  const toEvaluate = total - evaluated;
+
+  const tasks = (
+    [
+      {
+        id: "logs",
+        count: logs,
+        title: logs === 1 ? "time log to approve" : "time logs to approve",
+        about: "Hours count only after you approve them.",
+        action: "Check hours",
+        to: `${BASE}/attendance`,
+        icon: Hourglass,
+        tone: "warn",
+      },
+      {
+        id: "evaluations",
+        count: loaded ? toEvaluate : 0,
+        title: toEvaluate === 1 ? "intern has no evaluation" : "interns have no evaluation",
+        about: "Score each intern before the internship ends.",
+        action: "Evaluate",
+        to: `${BASE}/evaluations`,
+        icon: ClipboardCheck,
+        tone: "warn",
+      },
+      {
+        id: "attention",
+        count: attention,
+        title: attention === 1 ? "intern needs attention" : "interns need attention",
+        about: "There is an alert about their internship.",
+        action: "See interns",
+        to: `${BASE}/interns`,
+        icon: AlertTriangle,
+        tone: "problem",
+      },
+    ] satisfies NextTask[]
+  ).filter((task) => task.count > 0);
+
+  const steps: Step[] = [
+    {
+      label: "Interns",
+      note: !loaded ? "Not loaded" : total ? `${num(total)} assigned` : "None yet",
+      state: total ? "done" : "idle",
+      to: `${BASE}/interns`,
+      icon: GraduationCap,
+    },
+    {
+      label: "Time logs",
+      note: logs ? `${num(logs)} to approve` : total ? "All checked" : "None yet",
+      state: logs ? "wait" : total ? "done" : "idle",
       to: `${BASE}/attendance`,
-      action: "Verify",
-    });
-  if (active > 0 && evaluations === 0)
-    tasks.push({
-      id: "evaluations",
-      tone: "info",
-      icon: Star,
-      title: "No evaluation has been submitted yet",
-      detail: `${num(active)} ${active === 1 ? "intern is" : "interns are"} on active placement`,
+      icon: Clock,
+    },
+    {
+      label: "Hours",
+      ...counted(loaded, hoursDone, total, "finished"),
+      to: `${BASE}/attendance`,
+      icon: Hourglass,
+    },
+    {
+      label: "Evaluations",
+      ...counted(loaded, evaluated, total, "submitted"),
       to: `${BASE}/evaluations`,
-      action: "Evaluate",
-    });
-
-  const status = [
-    { label: "Pending", value: stat("Pending placements"), color: "var(--chart-3)" },
-    { label: "Active", value: active, color: "var(--chart-4)" },
-    { label: "Completed", value: stat("Completed placements"), color: "var(--chart-1)" },
+      icon: ClipboardList,
+    },
+    {
+      label: "Internship",
+      ...counted(loaded, finished, total, "completed"),
+      to: `${BASE}/interns`,
+      icon: Flag,
+    },
   ];
-  const interns = placements.data?.data ?? [];
-  // Hours toward the requirement, one bar per intern (certified hours only).
-  const hours = interns
-    .filter((p) => p.progress)
-    .map((p) => ({
-      intern: studentName(p.student_enrollment.student.user).split(" ")[0] ?? "Intern",
-      certified: Math.round((p.progress?.completed_minutes ?? 0) / 60),
-      required: p.progress?.required_hours ?? 0,
-    }))
-    .slice(0, 8);
-  const updated = timeLabel(dashboard.data?.generated_at);
-  const listLoading = placements.loading && !placements.data;
+  const everyone = total > 0 && finished === total;
+  const problem = placements.error || alerts.error;
 
+  if (dashboard.error)
+    return (
+      <ErrorState title="Could not load the dashboard" message={dashboard.error} onRetry={retry} />
+    );
   return (
-    <div className="space-y-5">
-      <PageHeader
-        title={greeting(user.name)}
-        subtitle={`${(user.companies ?? []).map((c) => c.name).join(", ") || "Company supervisor"} · ${todayLabel()}${updated ? ` · updated ${updated}` : ""}`}
-        aside={<BatchSelect state={batch} />}
-        action={
-          <>
-            <TestDataSwitch />
-          </>
-        }
-      />
-      {dashboard.error && (
-        <ErrorState
-          title="Could not load the dashboard"
-          message={dashboard.error}
-          onRetry={() => setRevision((v) => v + 1)}
+    <div className="space-y-8" aria-busy={!settled}>
+      <div className="space-y-6">
+        <DashboardHeader
+          name={greeting(user.name)}
+          about={`${(user.companies ?? []).map((c) => c.name).join(", ") || "Company supervisor"} · ${todayLabel()}`}
         />
+        <StepsCard
+          title={
+            !loaded
+              ? "Your interns"
+              : !total
+                ? "No interns in this semester yet"
+                : everyone
+                  ? "All your interns are finished"
+                  : `You have ${num(total)} ${total === 1 ? "intern" : "interns"} this semester`
+          }
+          about={
+            !loaded
+              ? ""
+              : !total
+                ? "Interns appear here after a coordinator places them with you."
+                : `${num(hoursDone)} of ${num(total)} finished their hours.`
+          }
+          good={everyone}
+          steps={steps}
+          settled={settled}
+        />
+      </div>
+      <NextTasks tasks={tasks} settled={settled} />
+      {settled && problem && (
+        <ErrorState title="Some figures could not be loaded" message={problem} onRetry={retry} />
       )}
-
-      <KpiStrip
-        loading={!ready}
-        items={[
-          {
-            label: "Active interns",
-            value: value("Active placements"),
-            icon: Briefcase,
-            to: `${BASE}/interns`,
-            hint: "On placement now",
-          },
-          {
-            label: "Completed",
-            value: value("Completed placements"),
-            icon: CircleCheck,
-            to: `${BASE}/interns`,
-            hint: "Finished placements",
-          },
-          {
-            label: "Logs to verify",
-            value: value("Time logs awaiting verification"),
-            icon: Hourglass,
-            to: `${BASE}/attendance`,
-            ...(logs
-              ? { accent: { text: "Waiting for you", tone: "warn" as const } }
-              : { hint: "All verified" }),
-          },
-          {
-            label: "Certified hours",
-            value: value("Certified hours"),
-            icon: Clock,
-            to: `${BASE}/attendance`,
-            hint: "Verified by you",
-          },
-          {
-            label: "Evaluations",
-            value: value("Submitted evaluations"),
-            icon: ClipboardCheck,
-            to: `${BASE}/evaluations`,
-            hint: "Submitted",
-          },
-        ]}
-      />
-
-      <div className="grid gap-5 lg:grid-cols-3">
-        <TaskQueue className="lg:col-span-2" tasks={tasks} ready={ready} />
-        <Panel title="Your interns" description="Placements by status">
-          {!ready ? (
-            <PanelSkeleton />
-          ) : (
-            <Donut slices={status} totalLabel="interns" unit="interns" size={150} />
-          )}
-        </Panel>
-      </div>
-
-      <div className="grid gap-5 lg:grid-cols-5">
-        <Panel
-          className="lg:col-span-3"
-          title="Hours per intern"
-          description="Certified hours against the required hours"
-          action={<PanelLink to={`${BASE}/attendance`}>Attendance</PanelLink>}
-        >
-          {listLoading ? (
-            <PanelSkeleton rows={4} />
-          ) : hours.length === 0 ? (
-            <PanelMessage>Hours appear here once your interns start logging time.</PanelMessage>
-          ) : (
-            <Columns
-              data={hours}
-              xKey="intern"
-              unit="hours"
-              height={250}
-              series={[
-                { key: "certified", label: "Certified", color: "var(--chart-1)" },
-                { key: "required", label: "Required", color: "var(--muted)" },
-              ]}
-            />
-          )}
-        </Panel>
-        <Panel
-          className="lg:col-span-2"
-          title="Assigned interns"
-          description="Most recent placements"
-          action={<PanelLink to={`${BASE}/interns`}>All interns</PanelLink>}
-        >
-          {placements.error ? (
-            <PanelMessage>{placements.error}</PanelMessage>
-          ) : listLoading ? (
-            <PanelSkeleton rows={4} />
-          ) : interns.length === 0 ? (
-            <PanelMessage>No interns are assigned to you yet.</PanelMessage>
-          ) : (
+      {!settled ? (
+        <Skeleton className="h-40 w-full rounded-2xl" />
+      ) : (
+        total > 0 && (
+          <InfoCard title="Your interns" link={{ to: `${BASE}/interns`, label: "See all" }}>
             <ul className="divide-y divide-border">
-              {interns.slice(0, 6).map((p) => (
-                <li key={p.id} className="flex items-center gap-3 px-5 py-2.5">
-                  <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold">
-                    {studentName(p.student_enrollment.student.user)
-                      .split(" ")
-                      .map((part) => part[0])
-                      .slice(0, 2)
-                      .join("")}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">
-                      {studentName(p.student_enrollment.student.user)}
-                    </span>
-                    <span className="block truncate text-xs text-muted-foreground">
-                      {p.opportunity.title} · {day(p.starts_on)} to {day(p.ends_on)}
-                    </span>
-                  </span>
-                  <Pill tone={statusTone(p.status)}>{p.status}</Pill>
-                </li>
-              ))}
+              {interns.slice(0, FIRST_INTERNS).map((p) => {
+                const required = requiredOf(p);
+                return (
+                  <li key={p.id}>
+                    <AppLink
+                      to={`${BASE}/interns`}
+                      className="flex items-center gap-x-8 gap-y-2 px-6 py-4 transition-colors hover:bg-muted max-sm:flex-col max-sm:items-stretch max-sm:px-5"
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[0.9375rem] font-medium">
+                          {studentName(p.student_enrollment.student.user)}
+                        </span>
+                        <span className="block truncate text-sm text-muted-foreground">
+                          {p.opportunity.title}
+                        </span>
+                      </span>
+                      <span className="w-72 max-w-full shrink-0 max-sm:w-full">
+                        <span className="mb-1.5 block text-sm tabular-nums">
+                          {required
+                            ? `${num(minutesOf(p) / 60)} of ${num(required / 60)} hours`
+                            : `${num(minutesOf(p) / 60)} hours`}
+                        </span>
+                        <ProgressBar done={minutesOf(p)} of={required} />
+                      </span>
+                    </AppLink>
+                  </li>
+                );
+              })}
             </ul>
-          )}
-        </Panel>
-      </div>
+          </InfoCard>
+        )
+      )}
+      <Shortcuts items={SHORTCUTS} />
     </div>
   );
 }

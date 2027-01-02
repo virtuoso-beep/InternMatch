@@ -1,33 +1,30 @@
+import { useTermChoice } from "./useSemester";
 import { Select } from "./Select";
-import { PlanSummary, ThisWeekLine, type HoursPlan, type ThisWeek } from "./HoursPlan";
-import { useEffect, useState } from "react";
+import type { HoursPlan, ThisWeek } from "./HoursPlan";
+import { useEffect, useRef, useState } from "react";
 import { listApi, api, mutate } from "@/lib/api";
 import {
   Button,
   Card,
   CardTitle,
-  Field,
   FormField,
   FormGrid,
   FormModal,
   PageHeader,
   Pill,
-  StatCard,
-  StatGrid,
   statusTone,
   studentName,
-  formatRating,
   ListPager,
   type Tone,
+  cx,
 } from "./ui";
-import { Plus } from "lucide-react";
+import { CheckCircle2, Flag, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { useSessionUser } from "./SessionGuard";
 import { TermSlot, TermTabs } from "./TermBar";
 import { ConfirmButton, ReasonButton } from "./actions";
 import { inputClass, toFormError, type FormError } from "./formUtils";
 import { EvaluationPanel } from "./EvaluationPanel";
-import { VisitLog } from "./VisitLog";
 import { InternProgress } from "./SupervisorMonitoring";
 import { InternProfile } from "./InternProfile";
 import { TimeLogTable } from "./TimeLogTable";
@@ -41,9 +38,9 @@ export type Placement = {
   starts_on: string | null;
   ends_on: string | null;
   host_establishment: { name: string };
-  opportunity: { title: string };
+  opportunity: { title: string; description?: string | null };
   student_enrollment: {
-    student: { user: { name: string } };
+    student: { student_number?: string; user: { name: string } };
     program_term: { program: { code: string } };
   };
   supervisor: { name: string } | null;
@@ -57,7 +54,7 @@ export type Placement = {
     effective_on: string;
   } | null;
 };
-type Log = {
+export type Log = {
   id: number;
   time_in: string;
   time_out: string;
@@ -67,12 +64,20 @@ type Log = {
   notes: string | null;
   dispute_reason?: string | null;
 };
-type Journal = {
+export type Journal = {
   id: number;
   week_starts_on: string;
   content: string;
   status: string;
   review_comments?: string | null;
+};
+export type FinishCheck = {
+  hours: { done: boolean; minutes: number; required: number };
+  attendance: { done: boolean; disputed: number; pending: number; to_correct: number };
+  documents: { done: boolean; missing: string[] };
+  supervisor_evaluation: { done: boolean };
+  student_evaluation: { done: boolean };
+  certified: boolean;
 };
 export type Monitoring = {
   placement?: {
@@ -89,6 +94,8 @@ export type Monitoring = {
   /** Monday formation at UMTC (BSCRIM only). */
   formation?: FormationInfo | null;
   journals: Journal[];
+  /** Coordinator: what is still needed to complete the internship; null while it is going on. */
+  finish?: FinishCheck | null;
   progress: {
     required_hours: number | null;
     completed_minutes: number;
@@ -124,9 +131,8 @@ export function MonitoringWorkspace({
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   const [detail, setDetail] = useState("Weekly journals");
-  // Supervisors: the current term's interns, or earlier ones under History (students always see their own).
-  const [period, setPeriod] = useState<"current" | "history">("current");
-  const [historyTerm, setHistoryTerm] = useState("");
+  // Supervisors: the current term's interns, or earlier ones under History.
+  const { period, setPeriod, historyTerm, setHistoryTerm } = useTermChoice();
   const termQuery =
     user.role === "supervisor" && period === "history"
       ? `&period=history${historyTerm ? `&history_term_id=${historyTerm}` : ""}`
@@ -136,20 +142,12 @@ export function MonitoringWorkspace({
     setError("");
     // Keep what is on screen until the new results arrive, so nothing jumps.
     listApi<{ data: Placement[]; last_page: number; total: number }>(
-      `/placements?page=${page}${view === "interns" ? "&include=progress,evaluations" : ""}${termQuery}`,
+      `/placements?page=${page}&include=progress,evaluations${termQuery}`,
     )
       .then((value) => {
         if (active) {
           setResult(value);
-          // A student opens the placement they are on now (rotations have one per week), else the latest one.
-          const current =
-            user.role === "student"
-              ? (value.data.find((item) => item.status === "active") ??
-                [...value.data].sort((a, b) =>
-                  (b.starts_on ?? "").localeCompare(a.starts_on ?? ""),
-                )[0])
-              : value.data[0];
-          setSelected(view === "interns" ? null : (current?.id ?? null));
+          setSelected(view === "interns" ? null : (value.data[0]?.id ?? null));
         }
       })
       .catch((cause: Error) => {
@@ -167,17 +165,17 @@ export function MonitoringWorkspace({
           view === "interns"
             ? "Assigned interns"
             : view === "attendance"
-              ? "Attendance & hours"
+              ? "Hours"
               : view === "evaluations"
                 ? "Evaluations"
-                : user.role === "student"
-                  ? "My internship"
-                  : "Internship monitoring"
+                : "Internship monitoring"
         }
         subtitle={
-          user.role === "student" && placement
-            ? `${placement.host_establishment.name} · ${placement.opportunity.title}`
-            : "Placement records, certified hours, and weekly journals."
+          view === "evaluations"
+            ? "Choose an intern, then fill in the form."
+            : view === "attendance"
+              ? "Choose an intern to check and approve their time logs."
+              : "Placement records, certified hours, and weekly journals."
         }
         aside={
           user.role === "supervisor" ? (
@@ -267,52 +265,47 @@ export function MonitoringWorkspace({
           ))}
         </div>
       )}
-      {!!result?.data.length &&
-        view !== "interns" &&
-        (user.role !== "student" || result.data.length > 1) && (
-          <label className="mb-4 block text-sm">
-            Placement
-            <Select
-              className="mt-1 block w-full rounded border bg-card p-2"
-              value={selected ?? ""}
-              onChange={(event) => setSelected(Number(event.target.value))}
-            >
-              {result.data.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {studentName(item.student_enrollment.student.user)} ·{" "}
-                  {item.host_establishment.name} · {item.status}
-                </option>
-              ))}
-            </Select>
-          </label>
-        )}
       {view === "interns" && placement && (
         <Button variant="outline" onClick={() => setSelected(null)}>
           Close intern details
         </Button>
       )}
-      {placement && (
+      {!!result?.data.length && view !== "interns" && (
+        <div className="grid items-start gap-5 lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]">
+          <InternPicker items={result.data} selected={selected} view={view} onPick={setSelected} />
+          <div className="min-w-0">
+            {placement && (
+              <PlacementMonitoring
+                key={`${placement.id}-${view}-${detail}`}
+                placement={placement}
+                slim
+                section={
+                  view === "attendance"
+                    ? "Time logs"
+                    : view === "evaluations"
+                      ? "Evaluations"
+                      : "all"
+                }
+              />
+            )}
+          </div>
+        </div>
+      )}
+      {view === "interns" && placement && (
         <PlacementMonitoring
           key={`${placement.id}-${view}-${detail}`}
           placement={placement}
-          section={
-            view === "attendance"
-              ? "Time logs"
-              : view === "evaluations"
-                ? "Evaluations"
-                : view === "interns"
-                  ? detail
-                  : "all"
-          }
+          section={detail}
         />
       )}
-      {result && (
+      {result && result.total > 0 && (
         <ListPager
           page={page}
           lastPage={result.last_page}
           total={result.total}
           perPage={30}
           noun="placements"
+          loose
           onPage={setPage}
         />
       )}
@@ -320,290 +313,55 @@ export function MonitoringWorkspace({
   );
 }
 
-function weekKey(value: string) {
-  const day =
-    value.includes("T") || value.includes(" ")
-      ? new Intl.DateTimeFormat("en-CA", {
-          timeZone: "Asia/Manila",
-          year: "numeric",
-          month: "2-digit",
-          day: "2-digit",
-        }).format(new Date(value))
-      : value.slice(0, 10);
-  const date = new Date(day + "T00:00:00Z");
-  date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
-  return date.toISOString().slice(0, 10);
-}
-
-function StudentInternshipSummary({
-  placement,
-  data,
-  onOpen,
-}: {
-  placement: Placement;
-  data: Monitoring;
-  onOpen: (section: string) => void;
-}) {
-  const [rating, setRating] = useState<string>("Loading…");
-  useEffect(() => {
-    let active = true;
-    api<{ data: { status: string; weighted_percentage: number | null }[] }>(
-      `/placements/${placement.id}/evaluations`,
-    )
-      .then(({ data: evaluations }) => {
-        const submitted = evaluations.filter(
-          (item) => item.status === "submitted" && item.weighted_percentage !== null,
-        );
-        if (active)
-          setRating(
-            submitted.length
-              ? formatRating(
-                  submitted.reduce((sum, item) => sum + Number(item.weighted_percentage), 0) /
-                    submitted.length,
-                )
-              : "Not rated",
-          );
-      })
-      .catch(() => {
-        if (active) setRating("Unavailable");
-      });
-    return () => {
-      active = false;
-    };
-  }, [placement.id]);
-  const weeks = new Map<string, { minutes: number; pending: number; journal?: Journal }>();
-  for (const log of data.time_logs) {
-    const key = weekKey(log.time_in);
-    const row = weeks.get(key) ?? { minutes: 0, pending: 0 };
-    if (log.status === "verified") row.minutes += log.credited_minutes ?? 0;
-    else row.pending++;
-    weeks.set(key, row);
-  }
-  for (const journal of data.journals) {
-    const key = weekKey(journal.week_starts_on.slice(0, 10));
-    const row = weeks.get(key) ?? { minutes: 0, pending: 0 };
-    row.journal = journal;
-    weeks.set(key, row);
-  }
-  const progress = data.progress;
-  const percent = progress.required_hours
-    ? Math.min(
-        100,
-        Math.max(0, (progress.completed_minutes / (progress.required_hours * 60)) * 100),
-      )
-    : null;
-  const dateLabel = (value: string | null | undefined) =>
-    value
-      ? new Date(value.slice(0, 10) + "T00:00:00Z").toLocaleDateString("en-PH", {
-          timeZone: "UTC",
-          month: "short",
-          day: "numeric",
-          year: "numeric",
-        })
-      : "Not recorded";
-  const today = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Manila",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
-  const moaStatus = !placement.moa
-    ? "Not recorded"
-    : placement.moa.lifecycle_status
-      ? placement.moa.lifecycle_status
-      : placement.moa.expires_on.slice(0, 10) < today
-        ? "expired"
-        : placement.moa.effective_on.slice(0, 10) > today
-          ? "Not yet effective"
-          : placement.moa.status;
-  return (
-    <>
-      <StatGrid>
-        <StatCard label="Certified hours" value={(progress.completed_minutes / 60).toFixed(1)} />
-        <StatCard
-          label="Hours remaining"
-          value={
-            progress.remaining_minutes === null
-              ? "Unconfirmed"
-              : (progress.remaining_minutes / 60).toFixed(1)
-          }
-          tone="warn"
-        />
-        <StatCard
-          label="Weeks with certified hours"
-          value={String([...weeks.values()].filter((row) => row.minutes > 0).length)}
-        />
-        <StatCard label="Average submitted evaluation" value={rating} tone="success" />
-      </StatGrid>
-      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <Card className="p-6">
-          <CardTitle
-            right={
-              <Button variant="outline" onClick={() => onOpen("Time logs")}>
-                View attendance
-              </Button>
-            }
-          >
-            Weekly attendance
-          </CardTitle>
-          {weeks.size === 0 ? (
-            <p className="py-8 text-sm text-muted-foreground">
-              No attendance or journals yet. Your weekly progress will appear here after submission.
-            </p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b text-xs text-muted-foreground">
-                    <th scope="col" className="py-3 pr-4 font-medium">
-                      Week beginning
-                    </th>
-                    <th scope="col" className="py-3 pr-4 font-medium">
-                      Certified hours
-                    </th>
-                    <th scope="col" className="py-3 font-medium">
-                      Journal
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {[...weeks.entries()]
-                    .sort(([a], [b]) => b.localeCompare(a))
-                    .map(([key, row]) => (
-                      <tr key={key} className="border-b last:border-0">
-                        <th scope="row" className="py-4 pr-4 font-normal">
-                          {dateLabel(key)}
-                        </th>
-                        <td className="py-4 pr-4">
-                          {(row.minutes / 60).toFixed(1)}
-                          {row.pending > 0 && (
-                            <span className="mt-1 block text-xs text-muted-foreground">
-                              {row.pending} uncertified {row.pending === 1 ? "log" : "logs"}
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-4">
-                          <button
-                            type="button"
-                            aria-label={`Open journals for week ${key}`}
-                            onClick={() => onOpen("Weekly journals")}
-                            className="rounded-full focus-visible:outline-2 focus-visible:outline-brand"
-                          >
-                            <Pill tone={row.journal ? statusTone(row.journal.status) : "muted"}>
-                              {row.journal?.status ?? "Not submitted"}
-                            </Pill>
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-          <p className="mt-4 text-xs text-muted-foreground">
-            Weeks start on Monday in Asia/Manila. Pending and flagged logs do not count toward
-            completed hours.
-          </p>
-        </Card>
-        <Card className="space-y-5 p-6">
-          <CardTitle>Placement details</CardTitle>
-          <Field label="Supervisor" value={placement.supervisor?.name ?? "Unassigned"} />
-          <Field label="Program" value={placement.student_enrollment.program_term.program.code} />
-          <Field label="Internship role" value={placement.opportunity.title} />
-          <Field label="Start date" value={dateLabel(placement.starts_on)} />
-          <Field label="Target completion" value={dateLabel(placement.ends_on)} />
-          <div>
-            <p className="mb-2 text-xs text-muted-foreground">Placement status</p>
-            <Pill tone={statusTone(placement.status)}>{placement.status}</Pill>
-          </div>
-          <div>
-            <p className="mb-2 text-xs text-muted-foreground">Memorandum of Agreement status</p>
-            <Pill tone={statusTone(moaStatus)}>{moaStatus}</Pill>
-          </div>
-        </Card>
-      </div>
-      <Card>
-        <CardTitle>Internship progress</CardTitle>
-        <div className="mb-3 space-y-3">
-          <ThisWeekLine week={progress.this_week} />
-          <PlanSummary
-            plan={progress.plan}
-            hideWarning={progress.flags.some((f) => f.code === "cannot_finish")}
-          />
-        </div>
-        <p className="mb-3 text-sm text-muted-foreground">
-          {(progress.completed_minutes / 60).toFixed(1)} of{" "}
-          {progress.required_hours ?? "unconfirmed"} required hours certified
-          {percent === null ? "" : ` (${percent.toFixed(0)}%)`}
-        </p>
-        {percent !== null && (
-          <div
-            role="progressbar"
-            aria-label="Certified internship hours"
-            aria-valuenow={Number(percent.toFixed(1))}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            className="h-2.5 overflow-hidden rounded-full bg-muted"
-          >
-            <div className="h-full rounded-full bg-success" style={{ width: `${percent}%` }} />
-          </div>
-        )}
-        {progress.flags.map((flag) => (
-          <p
-            key={flag.code}
-            role="status"
-            className="mt-3 rounded-lg border border-warn/30 bg-warn/10 p-3 text-sm"
-          >
-            Attention required: {flag.description}
-          </p>
-        ))}
-        {!progress.hours_rule_configured && (
-          <p className="mt-3 text-xs text-muted-foreground">
-            Program hours-attention thresholds await coordinator configuration.
-          </p>
-        )}
-        {placement.status !== "active" && (
-          <p className="mt-3 text-sm text-muted-foreground">
-            Attendance and journals can be submitted only during an active placement.
-          </p>
-        )}
-      </Card>
-    </>
-  );
-}
-
+/**
+ * Supervisor: the records of one intern. Student: one section of My internship (StudentInternship shows the rest).
+ * The coordinator has PlacementRecords.
+ */
 export function PlacementMonitoring({
   placement,
   section = "all",
+  startAttendance = false,
+  startWeek,
+  slim = false,
 }: {
   placement: Placement;
   section?: string;
+  /** Supervisor's Hours and Evaluations pages: a short header with the name and the hours bar. */
+  slim?: boolean;
+  /** Student: opens the attendance form at once. */
+  startAttendance?: boolean;
+  /** Student: opens the journal of this week (its Monday) at once. */
+  startWeek?: string | undefined;
 }) {
   const user = useSessionUser();
   const [data, setData] = useState<Monitoring | null>(null);
   const [revision, setRevision] = useState(0);
   const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState("Overview");
-  const emptyTime = {
-    id: null as number | null,
-    time_in: "",
-    time_out: "",
-    break_minutes: "0",
-    notes: "",
-  };
-  const [timeEditor, setTimeEditor] = useState<(typeof emptyTime & { reason?: string }) | null>(
+  const [timeEditor, setTimeEditor] = useState<(typeof EMPTY_TIME & { reason?: string }) | null>(
     null,
   );
   const [journalEditor, setJournalEditor] = useState<JournalDraft | null>(null);
   // Supervisor: the intern's profile window.
   const [showProfile, setShowProfile] = useState(false);
   const refresh = () => setRevision((value) => value + 1);
+  const started = useRef(false);
   useEffect(() => {
     let active = true;
     api<Monitoring>(`/placements/${placement.id}/monitoring`)
       .then((value) => {
-        if (active) setData(value);
+        if (!active) return;
+        setData(value);
+        if (started.current) return;
+        started.current = true;
+        if (startAttendance) setTimeEditor(EMPTY_TIME);
+        if (startWeek) {
+          const written = value.journals.find(
+            (entry) => entry.week_starts_on.slice(0, 10) === startWeek,
+          );
+          setJournalEditor(
+            written ? draftOf(written) : { ...NEW_JOURNAL, week_starts_on: startWeek, isNew: true },
+          );
+        }
       })
       .catch((cause: Error) => {
         if (active) setMessage(cause.message);
@@ -611,54 +369,103 @@ export function PlacementMonitoring({
     return () => {
       active = false;
     };
-  }, [placement.id, revision]);
-  const action = async (url: string, payload: unknown) => {
-    setBusy(true);
-    setMessage("");
-    try {
-      await mutate(url, payload);
-      setRevision((value) => value + 1);
-      setMessage("Record saved.");
-      return true;
-    } catch (cause) {
-      setMessage(cause instanceof Error ? cause.message : "Unable to save record.");
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  };
+  }, [placement.id, revision, startAttendance, startWeek]);
   const current = data?.placement ?? placement;
   const certified = Boolean(data?.placement?.hours_certified_at);
   const canSubmit = user.role === "student" && current.status === "active" && !certified;
-  const canClose =
-    (user.role === "coordinator" || user.role === "admin") && current.status === "active";
   const progress = data?.progress;
   const every = data?.features?.report_every_weeks === 2 ? 2 : 1;
   const areas = data?.features?.rotation_areas ?? [];
   return (
     <div className="space-y-5">
-      {user.role === "student" && (
-        <div role="group" aria-label="Internship sections" className="flex flex-wrap gap-2">
-          {["Overview", "Time logs", "Weekly journals", "Evaluations"].map((name) => (
-            <button
-              key={name}
-              type="button"
-              aria-pressed={tab === name}
-              onClick={() => setTab(name)}
-              className={`rounded-full border px-4 py-2 text-sm font-medium ${tab === name ? "border-brand bg-brand-solid text-brand-solid-foreground" : "bg-card hover:bg-muted"}`}
-            >
-              {name === "Time logs" ? "Attendance" : name}
-            </button>
+      {user.role === "student" && !data && !message && <p role="status">Loading your records…</p>}
+      {user.role === "student" && data && !canSubmit && section !== "Evaluations" && (
+        <p className="text-sm text-muted-foreground">
+          {certified
+            ? "Your hours here are certified, so records can no longer be added."
+            : "Attendance and journals can be added only while the internship is going on."}
+        </p>
+      )}
+      {slim && user.role !== "student" && (
+        <div className="space-y-4 rounded-2xl border border-border bg-card p-6 shadow-xs">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="text-xl font-semibold">
+                {studentName(placement.student_enrollment.student.user)}
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                {placement.opportunity.title} · {niceDate(placement.starts_on)}
+                {placement.ends_on ? ` to ${niceDate(placement.ends_on)}` : ""}
+              </p>
+            </div>
+            <Button size="sm" variant="outline" onClick={() => setShowProfile(true)}>
+              View intern profile
+            </Button>
+          </div>
+          {showProfile && (
+            <InternProfile placementId={placement.id} onClose={() => setShowProfile(false)} />
+          )}
+          {progress && (
+            <div>
+              <div className="mb-1.5 flex items-baseline justify-between text-sm">
+                <span className="text-muted-foreground">Approved hours</span>
+                <span>
+                  <span className="font-semibold tabular-nums">
+                    {formatHours(progress.completed_minutes)}
+                  </span>
+                  <span className="text-muted-foreground">
+                    {" "}
+                    of {progress.required_hours ?? "?"}
+                  </span>
+                </span>
+              </div>
+              {progress.required_hours ? (
+                <div className="h-2 overflow-hidden rounded-full bg-muted">
+                  <div
+                    className={cx(
+                      "h-full rounded-full",
+                      progress.remaining_minutes === 0
+                        ? "bg-[var(--bar-done)]"
+                        : "bg-[var(--bar-part)]",
+                    )}
+                    style={{
+                      width: `${Math.min(100, (progress.completed_minutes / 60 / progress.required_hours) * 100)}%`,
+                    }}
+                  />
+                </div>
+              ) : null}
+            </div>
+          )}
+          {data?.placement?.status === "incomplete" && (
+            <p className="flex items-center gap-2 rounded-xl bg-muted/70 px-4 py-3 text-sm">
+              <Flag size={16} aria-hidden="true" className="shrink-0" />
+              <span>
+                <strong>This internship ended early.</strong> The{" "}
+                {formatHours(progress?.completed_minutes ?? 0)} approved hours still count at the
+                next company.
+              </span>
+            </p>
+          )}
+          {progress?.remaining_minutes === 0 && data?.placement?.status !== "incomplete" && (
+            <p className="flex items-center gap-2 rounded-xl bg-success-soft px-4 py-3 text-sm font-medium text-success">
+              <CheckCircle2 size={16} aria-hidden="true" className="shrink-0" />
+              All {progress.required_hours} hours are approved.
+            </p>
+          )}
+          {progress?.flags.map((flag) => (
+            <p key={flag.code} className="rounded-xl bg-warn-soft px-4 py-3 text-sm text-warn">
+              <strong>Needs attention:</strong> {flag.description}
+            </p>
           ))}
+          {certified && (
+            <p className="text-sm">
+              Hours certified by the coordinator:{" "}
+              {((data?.placement?.certified_minutes ?? 0) / 60).toFixed(2)} hours.
+            </p>
+          )}
         </div>
       )}
-      {user.role === "student" && tab === "Overview" && data && (
-        <StudentInternshipSummary placement={placement} data={data} onOpen={setTab} />
-      )}
-      {user.role === "student" && !data && !message && (
-        <p role="status">Loading internship progress…</p>
-      )}
-      {user.role !== "student" && (
+      {!slim && user.role !== "student" && (
         <Card>
           <CardTitle
             right={
@@ -708,7 +515,12 @@ export function PlacementMonitoring({
                 {progress.required_hours ? (
                   <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-muted">
                     <div
-                      className="h-full rounded-full bg-brand"
+                      className={cx(
+                        "h-full rounded-full",
+                        progress.remaining_minutes === 0
+                          ? "bg-[var(--bar-done)]"
+                          : "bg-[var(--bar-part)]",
+                      )}
                       style={{
                         width: `${Math.min(100, (progress.completed_minutes / 60 / progress.required_hours) * 100)}%`,
                       }}
@@ -734,79 +546,15 @@ export function PlacementMonitoring({
               {((data?.placement?.certified_minutes ?? 0) / 60).toFixed(2)} hours.
             </p>
           )}
-          {(user.role === "coordinator" || user.role === "admin") &&
-            current.status === "approved" && (
-              <div className="mt-4">
-                <ConfirmButton
-                  variant="primary"
-                  title={`Start the deployment of ${studentName(placement.student_enrollment.student.user)}?`}
-                  description={`The placement at ${placement.host_establishment.name} becomes active${placement.starts_on ? ` (start date ${placement.starts_on.slice(0, 10)})` : ""}. The intern can then record attendance and submit journals.`}
-                  confirmLabel="Start deployment"
-                  success="Deployment started"
-                  onConfirm={() => mutate(`/placements/${placement.id}/start`, {})}
-                  onDone={refresh}
-                >
-                  Start deployment
-                </ConfirmButton>
-              </div>
-            )}
-          {canClose && progress && (
-            <div className="mt-4 flex flex-wrap gap-2">
-              {!certified && (
-                <ConfirmButton
-                  title={`Certify hours for ${studentName(placement.student_enrollment.student.user)}?`}
-                  description={`Certify ${(progress.completed_minutes / 60).toFixed(2)} supervisor-certified hours at ${placement.host_establishment.name}. Every attendance record must already be approved or rejected, and no record may be disputed. After this, the intern cannot add or change logs.`}
-                  confirmLabel="Certify hours"
-                  success="Hours certified"
-                  onConfirm={() => mutate(`/placements/${placement.id}/certify-hours`, {})}
-                  onDone={refresh}
-                >
-                  Certify hours
-                </ConfirmButton>
-              )}
-              {current.status === "active" && (
-                <ReasonButton
-                  variant="outline"
-                  title={`End ${studentName(placement.student_enrollment.student.user)}'s deployment as incomplete?`}
-                  description={`Use this when the student stops before the required ${progress.required_hours ?? ""} hours (stopped attending, company closed, term ended). The ${(progress.completed_minutes / 60).toFixed(1)} certified hours are kept and still count. The student can be placed again to finish the remaining hours. Attendance not yet approved is left out.`}
-                  label="Why is it ending early?"
-                  minLength={5}
-                  submitLabel="End as incomplete"
-                  success="Deployment ended as incomplete"
-                  onSubmit={(reason) =>
-                    mutate(`/placements/${placement.id}/end-incomplete`, { reason })
-                  }
-                  onDone={refresh}
-                >
-                  End as incomplete
-                </ReasonButton>
-              )}
-              {certified && (
-                <ConfirmButton
-                  tone="danger"
-                  title={`End the deployment of ${studentName(placement.student_enrollment.student.user)}?`}
-                  description={`The placement at ${placement.host_establishment.name} becomes completed. Chat for this deployment becomes read-only, and the supervisor can no longer send messages. This cannot be undone.`}
-                  confirmLabel="End deployment"
-                  success="Deployment ended"
-                  onConfirm={() => mutate(`/placements/${placement.id}/end`, {})}
-                  onDone={refresh}
-                >
-                  End deployment
-                </ConfirmButton>
-              )}
-            </div>
-          )}
         </Card>
       )}
       {message && <p role="status">{message}</p>}
-      {(user.role === "student"
-        ? tab === "Time logs"
-        : section === "all" || section === "Time logs") && (
+      {(section === "all" || section === "Time logs") && (
         <Card>
           <CardTitle>Attendance</CardTitle>
           {canSubmit && (
             <div className="mb-4">
-              <Button variant="outline" onClick={() => setTimeEditor(emptyTime)}>
+              <Button variant="outline" onClick={() => setTimeEditor(EMPTY_TIME)}>
                 <Plus size={16} aria-hidden="true" />
                 Record attendance
               </Button>
@@ -821,7 +569,6 @@ export function PlacementMonitoring({
                   <div className="mb-4">
                     <ConfirmButton
                       variant="primary"
-                      disabled={busy}
                       title={`Approve all ${pending.length} pending records?`}
                       description="Approve only if you checked that the intern attended on each of these days. Approved hours count toward the intern's progress and cannot be changed afterwards."
                       confirmLabel={`Approve ${pending.length} records`}
@@ -841,13 +588,7 @@ export function PlacementMonitoring({
           {data && (
             <TimeLogTable
               logs={data.time_logs}
-              viewer={
-                user.role === "student"
-                  ? "student"
-                  : user.role === "supervisor"
-                    ? "supervisor"
-                    : "coordinator"
-              }
+              viewer={user.role === "student" ? "student" : "supervisor"}
               actions={(log) => {
                 const when = niceDate(log.time_in);
                 if (user.role === "student") {
@@ -895,83 +636,41 @@ export function PlacementMonitoring({
                     </>
                   );
                 }
-                if (user.role === "supervisor") {
-                  if (log.status !== "pending")
-                    return log.status === "disputed" || log.status === "returned" ? (
-                      <span className="text-xs text-muted-foreground">With the coordinator</span>
-                    ) : null;
-                  return (
-                    <>
-                      <ConfirmButton
-                        size="sm"
-                        disabled={busy}
-                        title={`Approve the attendance of ${when}?`}
-                        description="Approve only if the intern attended at these times. Approved hours count toward the intern's progress and cannot be changed afterwards."
-                        confirmLabel="Approve"
-                        success="Attendance approved"
-                        onConfirm={() =>
-                          mutate(`/time-logs/${log.id}/verify`, { status: "verified" })
-                        }
-                        onDone={refresh}
-                      >
-                        Approve
-                      </ConfirmButton>
-                      <ReasonButton
-                        size="sm"
-                        variant="outline"
-                        disabled={busy}
-                        title={`Reject the attendance of ${when}?`}
-                        description="The intern sees your reason and corrects the record, or disputes it with the coordinator."
-                        label="What needs correcting?"
-                        field="notes"
-                        submitLabel="Reject"
-                        tone="danger"
-                        success="Attendance rejected"
-                        onSubmit={(notes) =>
-                          mutate(`/time-logs/${log.id}/verify`, { status: "flagged", notes })
-                        }
-                        onDone={refresh}
-                      >
-                        Reject
-                      </ReasonButton>
-                    </>
-                  );
-                }
-                if (user.role !== "coordinator" || log.status !== "disputed") return null;
+                if (log.status !== "pending")
+                  return log.status === "disputed" || log.status === "returned" ? (
+                    <span className="text-xs text-muted-foreground">With the coordinator</span>
+                  ) : null;
                 return (
                   <>
-                    <ReasonButton
+                    <ConfirmButton
                       size="sm"
-                      title={`Approve the disputed attendance of ${when}?`}
-                      description="The hours count toward the intern's progress. Write why you approve it (for example: confirmed with the supervisor)."
-                      label="Reason"
-                      minLength={5}
-                      field="note"
-                      submitLabel="Approve"
+                      title={`Approve the attendance of ${when}?`}
+                      description="Approve only if the intern attended at these times. Approved hours count toward the intern's progress and cannot be changed afterwards."
+                      confirmLabel="Approve"
                       success="Attendance approved"
-                      onSubmit={(note) =>
-                        mutate(`/time-logs/${log.id}/resolve`, { decision: "approve", note })
+                      onConfirm={() =>
+                        mutate(`/time-logs/${log.id}/verify`, { status: "verified" })
                       }
                       onDone={refresh}
                     >
                       Approve
-                    </ReasonButton>
+                    </ConfirmButton>
                     <ReasonButton
                       size="sm"
                       variant="outline"
-                      title={`Return the attendance of ${when} to the intern?`}
-                      description="The intern reads your reason and corrects the record."
-                      label="What should the intern correct?"
-                      minLength={5}
-                      field="note"
-                      submitLabel="Return"
-                      success="Returned to the intern"
-                      onSubmit={(note) =>
-                        mutate(`/time-logs/${log.id}/resolve`, { decision: "return", note })
+                      title={`Reject the attendance of ${when}?`}
+                      description="The intern sees your reason and corrects the record, or disputes it with the coordinator."
+                      label="What needs correcting?"
+                      field="notes"
+                      submitLabel="Reject"
+                      tone="danger"
+                      success="Attendance rejected"
+                      onSubmit={(notes) =>
+                        mutate(`/time-logs/${log.id}/verify`, { status: "flagged", notes })
                       }
                       onDone={refresh}
                     >
-                      Return
+                      Reject
                     </ReasonButton>
                   </>
                 );
@@ -980,19 +679,12 @@ export function PlacementMonitoring({
           )}
         </Card>
       )}
-      {(user.role === "student"
-        ? tab === "Weekly journals"
-        : section === "all" || section === "Weekly journals") && (
+      {(section === "all" || section === "Weekly journals") && (
         <Card>
           <CardTitle>{every === 2 ? "Reports (one every two weeks)" : "Weekly journals"}</CardTitle>
           {canSubmit && (
             <div className="mb-4">
-              <Button
-                variant="outline"
-                onClick={() =>
-                  setJournalEditor({ week_starts_on: "", content: "", status: "draft" })
-                }
-              >
+              <Button variant="outline" onClick={() => setJournalEditor(NEW_JOURNAL)}>
                 <Plus size={16} aria-hidden="true" />
                 {every === 2 ? "Add report" : "Add journal"}
               </Button>
@@ -1013,9 +705,7 @@ export function PlacementMonitoring({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="font-semibold">{weekLabel(entry.week_starts_on, every)}</p>
                       <Pill tone={JOURNAL_STATE[entry.status]?.tone ?? "muted"}>
-                        {entry.status === "submitted" && user.role === "coordinator"
-                          ? "Waiting for your review"
-                          : (JOURNAL_STATE[entry.status]?.label ?? entry.status)}
+                        {JOURNAL_STATE[entry.status]?.label ?? entry.status}
                       </Pill>
                     </div>
                     <p className="whitespace-pre-wrap rounded-lg bg-muted/30 p-3 leading-relaxed">
@@ -1031,14 +721,7 @@ export function PlacementMonitoring({
                         <Button
                           variant="outline"
                           size="sm"
-                          onClick={() =>
-                            setJournalEditor({
-                              week_starts_on: entry.week_starts_on.slice(0, 10),
-                              content: entry.content,
-                              status: "draft",
-                              ...(entry.review_comments ? { reason: entry.review_comments } : {}),
-                            })
-                          }
+                          onClick={() => setJournalEditor(draftOf(entry))}
                         >
                           {entry.status === "rejected" ? "Revise journal" : "Edit journal"}
                         </Button>
@@ -1064,43 +747,6 @@ export function PlacementMonitoring({
                         )}
                       </div>
                     )}
-                    {user.role === "coordinator" && entry.status === "submitted" && (
-                      <div className="flex flex-wrap gap-2">
-                        <ConfirmButton
-                          size="sm"
-                          title={`Approve the journal for the week of ${entry.week_starts_on.slice(0, 10)}?`}
-                          description={`Approve the weekly journal from ${studentName(placement.student_enrollment.student.user)}. The intern is notified.`}
-                          confirmLabel="Approve"
-                          success="Journal approved"
-                          onConfirm={() =>
-                            mutate(`/journals/${entry.id}/review`, {
-                              status: "approved",
-                              comments: null,
-                            })
-                          }
-                          onDone={refresh}
-                        >
-                          Approve journal
-                        </ConfirmButton>
-                        <ReasonButton
-                          size="sm"
-                          title={`Return the journal for the week of ${entry.week_starts_on.slice(0, 10)}`}
-                          description="The intern sees this reason and can revise and resubmit the journal."
-                          submitLabel="Return journal"
-                          field="comments"
-                          success="Journal returned for correction"
-                          onSubmit={(reason) =>
-                            mutate(`/journals/${entry.id}/review`, {
-                              status: "rejected",
-                              comments: reason,
-                            })
-                          }
-                          onDone={refresh}
-                        >
-                          Return for correction
-                        </ReasonButton>
-                      </div>
-                    )}
                   </section>
                 ))}
               </div>
@@ -1108,30 +754,24 @@ export function PlacementMonitoring({
           </Paged>
         </Card>
       )}
-      {data?.formation && (user.role === "student" ? tab === "Overview" : section === "all") && (
+      {data?.formation && section === "all" && (
         <FormationNote info={data.formation} role={user.role} />
       )}
       {areas.length > 0 &&
+        user.role !== "student" &&
         ["active", "completed", "incomplete"].includes(current.status) &&
-        (user.role === "student"
-          ? tab === "Overview"
-          : section === "all" || section === "Evaluations") && (
+        (section === "all" || section === "Evaluations") && (
           <RotationAreasCard
             placementId={placement.id}
             areas={areas}
             done={data?.placement?.rotation_areas_done}
-            canEdit={user.role === "supervisor" || user.role === "coordinator"}
+            canEdit={user.role === "supervisor"}
             onSaved={refresh}
           />
         )}
-      {(user.role === "student"
-        ? tab === "Evaluations"
-        : section === "all" || section === "Evaluations") && (
+      {(section === "all" || section === "Evaluations") && (
         <EvaluationPanel placementId={placement.id} placementStatus={current.status} />
       )}
-      {user.role !== "student" &&
-        user.role !== "supervisor" &&
-        (section === "all" || section === "Evaluations") && <VisitLog placementId={placement.id} />}
       {timeEditor && (
         <TimeLogModal
           placementId={placement.id}
@@ -1217,7 +857,28 @@ function reportPeriods(startsOn: string | null, endsOn: string | null): string[]
   return out.reverse();
 }
 
-type JournalDraft = { week_starts_on: string; content: string; status: string; reason?: string };
+type JournalDraft = {
+  week_starts_on: string;
+  content: string;
+  status: string;
+  reason?: string;
+  /** Not saved before: the week is filled in, but can still be changed. */
+  isNew?: boolean;
+};
+const NEW_JOURNAL: JournalDraft = { week_starts_on: "", content: "", status: "draft" };
+const draftOf = (entry: Journal): JournalDraft => ({
+  week_starts_on: entry.week_starts_on.slice(0, 10),
+  content: entry.content,
+  status: "draft",
+  ...(entry.review_comments ? { reason: entry.review_comments } : {}),
+});
+const EMPTY_TIME = {
+  id: null as number | null,
+  time_in: "",
+  time_out: "",
+  break_minutes: "0",
+  notes: "",
+};
 
 function TimeLogModal({
   placementId,
@@ -1350,7 +1011,7 @@ function JournalModal({
   const [value, setValue] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FormError | null>(null);
-  const editing = Boolean(initial.week_starts_on);
+  const editing = Boolean(initial.week_starts_on) && !initial.isNew;
   return (
     <FormModal
       open
@@ -1450,5 +1111,83 @@ function JournalModal({
         </Select>
       </FormField>
     </FormModal>
+  );
+}
+
+/** The interns of the Hours and Evaluations pages, one under another; the chosen one opens on the right. */
+function InternPicker({
+  items,
+  selected,
+  view,
+  onPick,
+}: {
+  items: Placement[];
+  selected: number | null;
+  view: "all" | "interns" | "attendance" | "evaluations";
+  onPick: (id: number) => void;
+}) {
+  const line = (item: Placement) => {
+    const progress = item.progress;
+    const hours = progress ? progress.completed_minutes / 60 : null;
+    const required = progress?.required_hours ?? null;
+    const final = (item.evaluations ?? []).filter((e) => e.status === "submitted").at(-1);
+    const done = hours !== null && required !== null && hours >= required;
+    if (view === "evaluations") {
+      if (final)
+        return final.weighted_percentage != null
+          ? `Submitted, ${Number(final.weighted_percentage).toFixed(0)}%`
+          : "Submitted";
+      return done ? "Needs your evaluation" : "Not ready yet";
+    }
+    if (done) return "All approved";
+    if (progress?.flags.length)
+      return `${progress.flags.length} ${progress.flags.length === 1 ? "thing needs" : "things need"} attention`;
+    return hours === null ? "" : `${Math.round(hours * 10) / 10} of ${required ?? "?"} hours`;
+  };
+  return (
+    <ul
+      aria-label="Interns"
+      className="space-y-1 rounded-2xl border border-border bg-card p-2 shadow-xs"
+    >
+      {items.map((item) => {
+        const name = studentName(item.student_enrollment.student.user);
+        const chosen = item.id === selected;
+        const initials = name
+          .split(" ")
+          .filter(Boolean)
+          .map((part) => part[0])
+          .slice(0, 2)
+          .join("")
+          .toUpperCase();
+        return (
+          <li key={item.id}>
+            <button
+              type="button"
+              aria-current={chosen ? "true" : undefined}
+              onClick={() => onPick(item.id)}
+              className={cx(
+                "flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition-colors",
+                chosen ? "bg-brand-soft" : "hover:bg-muted/60",
+              )}
+            >
+              <span
+                className={cx(
+                  "flex size-11 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-brand",
+                  chosen ? "bg-card" : "bg-brand-soft",
+                )}
+              >
+                {initials}
+              </span>
+              <span className="min-w-0">
+                <span className={cx("block truncate font-semibold", chosen && "text-brand")}>
+                  {name}
+                </span>
+                <span className="block truncate text-sm text-muted-foreground">{line(item)}</span>
+              </span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

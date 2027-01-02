@@ -2,6 +2,159 @@
 
 Records every page and component changed by the UI redesign. Colours are unchanged in light mode. Dark mode uses a dedicated palette (see DESIGN_SYSTEM.md). No backend code, route, API response or business rule was changed.
 
+## 2026-12-30: Company supervisor profile in two columns
+
+- `HostWorkspace.tsx`: About the company and Slots for interns sit side by side; the heading, contact note and Edit profile stay on top. `HostInterns.tsx` has a `bySemester` setting for the supervisor: one tab per semester (This semester, 2nd Sem 2025–26 …) and one line per intern (name opens the profile). Endorsed students now come after the interns. Coordinator and admin company windows are unchanged. No backend code changed.
+
+## 2026-12-30: Dean Companies page
+
+- `ProgramAnalytics.tsx` (Companies): the three figures have the icon first; the coverage ring is a narrow card with its legend under the ring; Establishments is wider, with the search and the filter on one row. Endorsement letters (`EndorsementWorkspace.tsx`) are paged, 10 to a page, with View on the right. `DonutChartView` has an optional `stacked` setting. No backend code changed.
+
+## 2026-12-30: Company supervisor pages and a bottom menu on phones
+
+- **Phones, every role except admin:** the menu is a bar along the bottom (`BottomMenu` in `ShellChrome.tsx`), the open page in white. Up to five menu lines show; with more (coordinator) the first four show and **More** opens the full menu, which still has Settings. The ☰ button is gone for these roles.
+- **Interns** (`AssignedInterns.tsx`): one row per intern (name, program and dates, approved hours bar, status, Hours / Journals / Evaluate), with a banner when interns finished their hours and still need an evaluation. Search and filters show only with more than six interns or while one is in use.
+- **Hours and Evaluations** (`MonitoringWorkspace.tsx`): the intern drop-down is now a list on the left ("All approved", "Needs your evaluation", "Submitted, 96%"); the chosen intern opens on the right with a short header and the hours bar. Time logs, approve/reject and the evaluation form are unchanged.
+- **Company → Profile** (`HostWorkspace.tsx`): name as the heading, a note when contact details are missing, "About the company" and a "Slots for interns" card (free slots this semester, one line per semester, Add slots, Edit). Coordinator and admin views of companies are unchanged. No backend code changed.
+
+## 2026-12-30: Coordinator Openings: View opens a window
+
+- In Companies → Openings, **View** now opens a window instead of a grey box under the row: status, slots, schedule, dates, year level and cleared-requirements rule, About, What the student will do, Qualifications and Required skills as chips (`OpportunityWorkspace.tsx`). The old box did not show tasks, qualifications, dates or year level.
+- Edit opportunity, Archive, Restore and Delete are in the window footer with the same confirmations and requests; supervisors still see only Edit. No backend code changed.
+
+## 2026-12-30: Student My internship in four tabs
+
+- New `StudentInternship.tsx`. **Overview:** the hours with the finish date, "What to do now", where the student works, in-campus training. **Attendance, Journals, Evaluations** keep their forms and buttons. With several internships (rotation) one is picked at the top right.
+- "What to do now" comes from the server's alerts and the student's own records (`lib/internshipTasks.ts`, with unit tests). Send message opens the chat with the coordinator; Write journal opens the form of that week.
+- Program, type of work, agreement, average evaluation and formation attendance are under "More details". The weekly table of the old overview is gone: the weeks are in Attendance and Journals.
+- `MonitoringWorkspace` is now only for supervisors. No backend code changed.
+
+## 2026-12-30: Student Openings as a list with the details beside it
+
+- New `StudentOpenings.tsx`: search, distance, place and sort in one row; the list on the left; the chosen company on the right with its facts, dates, description and tasks. On a phone a company opens in place of the list. It opens nearest first, with the distance and place of the student's profile.
+- **I am interested** sends the same interest as in Suggestions (confirm first, can be withdrawn). **Show on map** opens the map on that company (`/student/map#opening-ID`).
+- "Propose a place" is under the list. The listings part of `StudentOverview.tsx` was removed. No backend code changed.
+
+## 2026-12-30: The semester is chosen only on the Dashboard
+
+- One semester button, on the Dashboard of the coordinator, supervisor and dean. Pages that use a semester follow it and show its name as plain text, with "Not current" for another semester. The choice returns to the current semester when the browser is refreshed, as before.
+- "All past semesters" is in the same menu. It is for the lists on other pages; the Dashboard then shows the current semester.
+- Reports (coordinator), Performance and Distance (Dean) now follow the chosen semester too. "All past semesters" shows every semester on record there. The Dean's Reports overview still compares all semesters.
+- Pages that are not about one semester (Companies, Agreements, Map, Import, settings) show no semester.
+- Monitoring settings lost its own semester box and follows the Dashboard. The administrator keeps the box. No backend code changed.
+
+## 2026-12-30: The semester button is at the upper right of the page
+
+- It moved out of the top bar: beside the title, or at the end of the tabs on pages that have tabs. It shows "1st Semester" over "AY 2026–2027 · Current". The top bar shows the page name.
+- Not shown on Profile, Notifications, Messages and All settings, which have no records of a semester, nor on Monitoring settings, which has its own semester box.
+
+## 2026-12-29: Everything is smaller on computers
+
+- One base size for all pages, at the end of `styles.css`: 14 px from 768 px, 15 px from 1600 px, 16 px on phones as before. Change it there to make everything smaller or larger.
+- Sizes written in px (`text-[15px]`, window widths) are now in rem, so they follow the base size. Small text stays at 11 px or more.
+
+## 2026-12-29: Open records (Monitoring, Hours) in tabs
+
+- **Weekly records:** the weeks on the left, the attendance and journal of the chosen week beside them. It opens on the oldest week that waits for the coordinator, else on the newest. A filter appears when some weeks are not approved. Disputed days and sent journals are decided here.
+- **Evaluations:** one card for each evaluation (View form, Export PDF), then meetings and company visits.
+- **Next steps:** only while the internship is not over. Warnings, what is still needed, Start deployment, Certify hours, End deployment, End as incomplete.
+- Evaluations, View details opens the same window on its Evaluations tab.
+- New `PlacementRecords.tsx`, `RecordWindow.tsx` (parts shared with the student window) and `lib/internWeeks.ts` (with unit tests). `PlacementMonitoring` is now only for students and supervisors. No backend code changed.
+
+## 2026-12-29: Student window (Students, View) in three tabs
+
+- **Overview:** the internship with hours, supervisor, dates, evaluations and endorsement letter, and what is still missing. **Requirements:** grouped by status, with the health checks and their Mark Cleared / Mark Pending buttons. **Personal details:** contact, skills, certificates, preferred places.
+- One semester at a time, picked at the top; it opens on the semester of the row that was clicked.
+- A student with several companies in one semester (rotation) sees the total hours; the other companies are lines that open.
+- New window size `record` and `header` parts in `ui.tsx`. No backend code changed.
+
+## 2026-12-29: Dean, supervisor and student portals follow the coordinator's look
+
+- **Shell:** maroon menu with five lines, tabs for the pages of a line, white top bar. Theme and "Include test data" are in the account menu. The administrator keeps the older look.
+- **Menus.** Student: Dashboard, Skills, Companies (Suggestions, Openings, Map), My internship, Requirements. Supervisor: Dashboard, Interns, Hours, Evaluations, Company (Profile, Openings, Agreements). Dean: Dashboard, Approvals (To approve, Final lists), Programs (Performance, Distance), Companies, Reports (Overview, Accreditation, Export data, Audit trail). Addresses did not change.
+- **Dashboards:** steps, "What to do next", a short list and shortcuts (`DashboardSteps.tsx`). The old charts are in Programs and Reports. The Dean now sees waiting approvals and lists first. The student's "Getting started" is part of the steps.
+- **Semester:** picked in the top bar on the Dean's dashboard and on the supervisor's Interns, Hours, Evaluations and Openings (`followsSemester`). The Interns page can now show past semesters.
+- Dashboards and pages made of cards or charts scroll (`SCROLL_PAGES` in AppShell); lists keep their page buttons.
+- `CoordinatorChrome.tsx` is now `ShellChrome.tsx`. `GettingStarted.tsx` was removed. No backend code changed.
+
+## 2026-12-29: Coordinator dashboard shows the steps of the semester
+
+- **Semester card:** six steps (Students, Companies, Hours, Evaluations, Requirements, Dean approval) with real figures. Each step opens its page. The Dean step follows the final placement list of the chosen semester.
+- **What to do next:** one card for each task, three at first, the rest under "Show all". Every earlier task and link is kept; time logs waiting for the supervisor come last.
+- **Shortcuts:** Students, Import from Excel, Companies, Reports.
+- Finished students are counted for the chosen semester only; before, the number covered all semesters. In rotation programs evaluations are counted per station.
+- The dashboard scrolls when it is taller than the window (`ScreenPages scroll`); the other pages keep their page buttons.
+- New colour `--line-done`. No backend code changed.
+
+## 2026-12-29: Side menu opens on hover, as in Gmail
+
+- The ☰ button beside the seal makes the menu small (icons only) or keeps it open. The browser remembers the choice. It replaces "Collapse" at the bottom.
+- While the menu is small, resting the mouse on it, or moving into it with the Tab key, opens it over the page. The page does not move. It closes when the mouse or the keyboard leaves.
+- Student, coordinator, supervisor and dean portals. Phones keep the drawer. Links and pages did not change.
+
+## 2026-12-29: Coordinator portal follows the approved prototype
+
+- **Shell:** maroon sidebar with Dashboard, Students, Companies, Placement, Monitoring, Reports and Settings; white top bar with one semester picker for every page. Theme and "Include test data" are in the account menu.
+- **Pages of a group are tabs**, for example Placement: AI suggestions, To approve, Final list, Sent to the Dean. The administration pages open from Settings.
+- **New names:** Student Profiles is Students, Host Establishments is Companies, Agreements (MOA) is Agreements, Opportunities is Openings, Accessibility Map is Map, Recommendations is AI suggestions, Pending Approvals is To approve, Final Placement List is Final list, Dean Approvals is Sent to the Dean, Internship Progress is Hours, Analytics is Reports. Addresses did not change.
+- **Lists:** wide search with a Filter button (status tabs and filters are inside), View at the end of the row, other actions under the three dots, number of records and pages at the bottom of the card.
+- **AI suggestions:** choose the company from a list; the score is in the student's review, opened from the name.
+- **Import students:** choosing the file uploads it; one step is shown at a time.
+- Status colours are green, yellow and red for the coordinator only (see DESIGN_SYSTEM.md).
+- The look is switched by `useSimpleLook()` and `[data-look="simple"]`; the other roles keep theirs. No backend code changed.
+
+## 2026-12-29: Coordinator lists start on the first screen, one main button per page
+
+- **Student Profiles:** the students are on the first screen. Empty status tabs are left out (any row of more than six tabs), program is under the name, the semester has a column only when the list mixes several, and the meaning of the statuses opens on request. Withdraw, Remove and the activation link of one student are under the row's "More". "Send activation links" appears once students are ticked.
+- **Opportunities:** one row per opening instead of large cards; "View" opens the description, skills, schedule and the Edit, Archive and Delete buttons. Also used by the supervisor and the administrator.
+- **Host Establishments:** the Location column is gone; a company without a map location says so. Add host is the main button.
+- **Import history** is under "More", next to every Import button.
+- **Dean Approvals (coordinator):** the three count cards that repeated the tabs are gone.
+- New shared `MoreMenu.tsx`. Frontend only: no route, permission or saved data changed.
+
+## 2026-12-29: Requirements page shows the next step
+
+- One row per student: documents done, what is next, and one button (Review, Upload or View). The one-column-per-document table is gone, so 14 requirements no longer scroll sideways.
+- The page opens on "To review", or on All when nothing waits. A name search looks in every group until a tab is chosen.
+- A student's name opens the list of their documents with the status of each; a document opens the same window as before.
+- The review window stays open after the last document of a student is decided, so "Next to review" moves on to the next student.
+- "Manage requirement list" is under "More". Rules, endorsement letters, History and the student's page are unchanged.
+
+## 2026-12-29: Simpler coordinator (program head) dashboard and menu
+
+- The dashboard shows four numbers (students, awaiting placement, active interns, completed) and the tasks that need attention: the first four, then "Show all". It fits one screen on a computer.
+- Charts left the dashboard. Weekly hours, distance and skills were already in Analytics; "How well students match" was added there. Analytics covers all semesters, not only the chosen batch.
+- When every student of the batch has finished and no task is left, the dashboard says so, with the hours, the evaluations and links to the Final Placement List, Analytics and Student Profiles.
+- The menu has a closed "Settings and tools" group: Monitoring Settings, AI Matching Model and the eight administration pages that were links at the bottom of the dashboard.
+- No page, address or permission changed. Other roles keep their dashboards and menus.
+
+## 2026-12-29: Hours add up across semesters
+
+- A practicum over two semesters (BSCRIM: 270 + 270 = 540) counts the hours of the student's earlier semesters of the same program. The first semester shows 270 of 540, the second 540 of 540. When the earlier semesters already reached the required hours, a new enrollment starts from zero. Test records never add to real ones.
+- Used everywhere hours are compared with the required hours: Internship Progress, the finishing checklist, ending and extending an internship, new placements, the hours plan, rotation, student portal and reports.
+- The student history window shows the total, for example "540 of 540 hours in total, with 270 from the earlier semester".
+- New: `EarlierHours.php` and `EarlierHoursTest.php`.
+
+## 2026-12-29: Internship Progress and Pending Approvals with fewer steps
+
+- **Internship Progress** lists each student once and shows the **next step** and who does it (You, Supervisor, Student, Dean). Earlier placements and stations are under "See all placements", each with its own records.
+- **Start ready students** and **Complete ready students** act on everyone who is ready, after the coordinator ticks the names. Each student is checked again when saved; anyone who cannot proceed is skipped with the reason. Completing certifies the hours and ends the internship together, or changes nothing.
+- **Remind supervisors** sends one notification a day to each supervisor with attendance to approve or evaluations to submit. Nothing is sent unless the button is pressed.
+- Programs with station rotation open the timetable and the Monday formation with the **Rotation and formation** button, so the students come first.
+- The records window shows a finishing checklist: hours, attendance, documents, supervisor's evaluation, student's evaluation.
+- **Pending Approvals:** "Approve selected" takes every ready student with a company, including companies marked Suitable, with one start date for all. After approving, the next step points to the Final Placement List. An empty batch says "No students in this batch yet" with a link to add them.
+- New: `InternshipSteps.php`, `InternshipProgressController.php`, `InternshipProgress.tsx`, `BulkActions.tsx`, `GET /internship-progress`, `POST /internship-progress/remind-supervisors`, `POST /placements/{id}/finish`. `CoordinatorMonitoring.tsx` is now `CoordinatorEvaluations.tsx` (evaluations only). No database change.
+
+## 2026-12-29: Final Placement List made by the system
+
+- The list fills itself from the approved placements. The coordinator checks it and presses **Send to Dean**; the PDF is made automatically. A signed copy can still be attached.
+- **Not ready** names students with no company, companies with no agreement for the internship dates, and companies with more students than slots. It is a reminder and does not block sending. The Dean sees the same notes.
+- After approval, only students on the approved list, at the same company, can start. Added, moved or removed students are sent as **changes** for the Dean to approve. New dates or a new supervisor at the same company need no new approval.
+- A batch whose internships have all ended says "For records: internship already finished".
+- The student table is on the first screen. A rotation student is one row, with the stations in a box.
+- Lists sent earlier as a file only are unchanged, and once approved they still count for the whole batch.
+- New: `FinalPlacementList.php` (service), `PlacementListTables.tsx`, `GET /placement-lists/{id}/students`, and four empty-by-default columns on `placement_list_submissions`.
+
 ## 2026-12-29: Simpler AI Matching Model page
 
 - The maroon scorecard (big number, dots, legend, warning box) is now one sentence with the guessing comparison, above the tabs in the same card.

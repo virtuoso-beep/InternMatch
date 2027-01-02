@@ -1,3 +1,4 @@
+import { Fold } from "./ds";
 import { Paged } from "./Paged";
 import { displayPhone } from "@/lib/phone";
 import { PhoneInput } from "./PhoneInput";
@@ -564,260 +565,265 @@ export function CoordinatorPlaceProposals() {
             ? { label: "Declined", tone: "danger" }
             : { label: "Withdrawn", tone: "muted" };
   return (
-    <Card className="mb-6 p-0">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
-        <div>
-          <h2 className="text-base font-semibold">Places proposed by students</h2>
-          <p className="text-xs text-muted-foreground">
-            Companies students found themselves (My Internship → Propose a place). Approve, then
-            follow the steps until the student is placed.
-          </p>
+    <Fold plain title={`Companies proposed by students (${waiting.length + inProgress.length})`}>
+      <Card className="mb-6 p-0">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
+          <div>
+            <h2 className="text-base font-semibold">Places proposed by students</h2>
+            <p className="text-xs text-muted-foreground">
+              Companies students found themselves (My Internship → Propose a place). Approve, then
+              follow the steps until the student is placed.
+            </p>
+          </div>
+          <FilterTabs
+            label="Show proposals"
+            value={tab}
+            onChange={setTab}
+            options={[
+              ["new", "New", waiting.length],
+              ["progress", "In progress", inProgress.length],
+              ["done", "Finished", closed.length],
+              ["interest", "Interest", interests.length],
+            ]}
+          />
         </div>
-        <FilterTabs
-          label="Show proposals"
-          value={tab}
-          onChange={setTab}
-          options={[
-            ["new", "New", waiting.length],
-            ["progress", "In progress", inProgress.length],
-            ["done", "Finished", closed.length],
-            ["interest", "Interest", interests.length],
-          ]}
-        />
-      </div>
-      {tab === "interest" ? (
-        <div className="px-5 py-4">
-          <p className="mb-2 text-xs text-muted-foreground">
-            Students who marked interest in an opportunity you already listed.
+        {tab === "interest" ? (
+          <div className="px-5 py-4">
+            <p className="mb-2 text-xs text-muted-foreground">
+              Students who marked interest in an opportunity you already listed.
+            </p>
+            {interests.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No student has marked interest yet.</p>
+            ) : (
+              <Paged items={interests} noun="students" perPage={6}>
+                {(page) => (
+                  <ul className="divide-y divide-border rounded-lg border border-border">
+                    {page.map((i, n) => (
+                      <li
+                        key={n}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm"
+                      >
+                        <span className="min-w-0">
+                          <span className="font-medium">{i.student}</span>{" "}
+                          <span className="text-muted-foreground">({i.student_number})</span>
+                          <span className="block truncate text-xs text-muted-foreground">
+                            {i.opportunity} · {i.host}
+                            {i.city ? `, ${i.city}` : ""}
+                          </span>
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          {new Date(i.expressed_at).toLocaleDateString("en-PH", {
+                            month: "short",
+                            day: "numeric",
+                          })}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Paged>
+            )}
+          </div>
+        ) : shown.length === 0 ? (
+          <p className="px-5 py-8 text-center text-sm text-muted-foreground">
+            {tab === "new"
+              ? "Nothing new. When a student proposes a place, it appears here."
+              : tab === "progress"
+                ? "No approved place is waiting for a next step."
+                : "No finished or declined proposals yet."}
           </p>
-          {interests.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No student has marked interest yet.</p>
-          ) : (
-            <Paged items={interests} noun="students" perPage={6}>
+        ) : (
+          <div className="px-5 py-4">
+            <Paged key={tab} items={shown} noun="proposals" perPage={6}>
               {(page) => (
                 <ul className="divide-y divide-border rounded-lg border border-border">
-                  {page.map((i, n) => (
-                    <li
-                      key={n}
-                      className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm"
-                    >
-                      <span className="min-w-0">
-                        <span className="font-medium">{i.student}</span>{" "}
-                        <span className="text-muted-foreground">({i.student_number})</span>
-                        <span className="block truncate text-xs text-muted-foreground">
-                          {i.opportunity} · {i.host}
-                          {i.city ? `, ${i.city}` : ""}
+                  {page.map((p) => {
+                    const state = stateOf(p);
+                    const at = STEP_OF[p.progress.stage] ?? 0;
+                    return (
+                      <li key={p.id} className="flex flex-wrap items-center gap-3 px-3 py-2.5">
+                        <span
+                          aria-hidden="true"
+                          className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-brand-soft text-sm font-semibold text-brand"
+                        >
+                          {p.company_name.slice(0, 1).toUpperCase()}
                         </span>
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        {new Date(i.expressed_at).toLocaleDateString("en-PH", {
-                          month: "short",
-                          day: "numeric",
-                        })}
-                      </span>
-                    </li>
-                  ))}
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-semibold">
+                            {p.company_name}
+                            <span className="font-normal text-muted-foreground"> · {p.city}</span>
+                          </span>
+                          <span className="block truncate text-xs text-muted-foreground">
+                            {p.student.name} ({p.student.student_number}) · {p.program}
+                          </span>
+                        </span>
+                        {p.status === "approved" && (
+                          <span
+                            className="hidden items-center gap-1 sm:flex"
+                            aria-label={`Step ${Math.min(at + 1, 6)} of 6`}
+                          >
+                            {STEPS.map((step, i) => (
+                              <span
+                                key={step}
+                                title={step}
+                                className={
+                                  "h-1.5 w-5 rounded-full " +
+                                  (i < at ? "bg-success" : i === at ? "bg-brand" : "bg-muted")
+                                }
+                              />
+                            ))}
+                          </span>
+                        )}
+                        <Pill tone={state.tone}>{state.label}</Pill>
+                        <Button size="sm" variant="outline" onClick={() => setOpen(p)}>
+                          {p.status === "submitted" ? "Review" : "View"}
+                        </Button>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </Paged>
-          )}
-        </div>
-      ) : shown.length === 0 ? (
-        <p className="px-5 py-8 text-center text-sm text-muted-foreground">
-          {tab === "new"
-            ? "Nothing new. When a student proposes a place, it appears here."
-            : tab === "progress"
-              ? "No approved place is waiting for a next step."
-              : "No finished or declined proposals yet."}
-        </p>
-      ) : (
-        <div className="px-5 py-4">
-          <Paged key={tab} items={shown} noun="proposals" perPage={6}>
-            {(page) => (
-              <ul className="divide-y divide-border rounded-lg border border-border">
-                {page.map((p) => {
-                  const state = stateOf(p);
-                  const at = STEP_OF[p.progress.stage] ?? 0;
-                  return (
-                    <li key={p.id} className="flex flex-wrap items-center gap-3 px-3 py-2.5">
-                      <span
-                        aria-hidden="true"
-                        className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-brand-soft text-sm font-semibold text-brand"
-                      >
-                        {p.company_name.slice(0, 1).toUpperCase()}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-semibold">
-                          {p.company_name}
-                          <span className="font-normal text-muted-foreground"> · {p.city}</span>
-                        </span>
-                        <span className="block truncate text-xs text-muted-foreground">
-                          {p.student.name} ({p.student.student_number}) · {p.program}
-                        </span>
-                      </span>
-                      {p.status === "approved" && (
-                        <span
-                          className="hidden items-center gap-1 sm:flex"
-                          aria-label={`Step ${Math.min(at + 1, 6)} of 6`}
-                        >
-                          {STEPS.map((step, i) => (
-                            <span
-                              key={step}
-                              title={step}
-                              className={
-                                "h-1.5 w-5 rounded-full " +
-                                (i < at ? "bg-success" : i === at ? "bg-brand" : "bg-muted")
-                              }
-                            />
-                          ))}
-                        </span>
-                      )}
-                      <Pill tone={state.tone}>{state.label}</Pill>
-                      <Button size="sm" variant="outline" onClick={() => setOpen(p)}>
-                        {p.status === "submitted" ? "Review" : "View"}
-                      </Button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </Paged>
-        </div>
-      )}
-      {open && (
-        <ViewModal
-          open
-          size="lg"
-          onClose={() => setOpen(null)}
-          title={`${open.company_name} · ${open.city}`}
-          description={`Proposed by ${open.student.name} (${open.student.student_number}) · ${open.program} · ${open.term}`}
-        >
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <Pill tone={stateOf(open).tone}>{stateOf(open).label}</Pill>
-              <span className="text-xs text-muted-foreground">
-                Sent{" "}
-                {new Date(open.created_at).toLocaleDateString("en-PH", {
-                  month: "short",
-                  day: "numeric",
-                  year: "numeric",
-                })}
-              </span>
-            </div>
-            <div className="rounded-lg border border-border p-3">
-              <Details proposal={open} />
-            </div>
-            {open.coordinator_note && (
-              <p className="rounded-lg bg-muted/40 px-3 py-2 text-sm">
-                Your note: {open.coordinator_note}
-              </p>
-            )}
-            {open.status === "approved" && (
-              <div className="rounded-lg border border-border p-3">
-                <p className="text-sm font-semibold">Steps until the student is placed</p>
-                <Steps stage={open.progress.stage} />
-                <p className="mt-2 text-sm">
-                  <span className="font-medium">Next: </span>
-                  {NEXT_STEP[open.progress.stage]}
-                  {open.host &&
-                    open.progress.stage !== "add_host" &&
-                    ` (company: ${open.host.name})`}
-                </p>
-                {open.progress.stage === "add_host" && (
-                  <HostStep
-                    proposal={open}
-                    onDone={() => {
-                      setOpen(null);
-                      setRevision((v) => v + 1);
-                    }}
-                  />
-                )}
-              </div>
-            )}
-            {open.status === "submitted" && (
-              <div className="flex flex-wrap gap-2 border-t border-border pt-4">
-                <Button
-                  onClick={() => {
-                    const p = open;
-                    setOpen(null);
-                    void approve(p);
-                  }}
-                >
-                  Approve
-                </Button>
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setNote("");
-                    setDeciding({ proposal: open, decision: "needs_info" });
-                    setOpen(null);
-                  }}
-                >
-                  Ask for more information
-                </Button>
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setNote("");
-                    setDeciding({ proposal: open, decision: "decline" });
-                    setOpen(null);
-                  }}
-                >
-                  Decline
-                </Button>
-              </div>
-            )}
           </div>
-        </ViewModal>
-      )}
-      {deciding && (
-        <FormModal
-          open
-          onClose={() => setDeciding(null)}
-          title={
-            deciding.decision === "decline"
-              ? `Decline ${deciding.proposal.company_name}?`
-              : `Ask about ${deciding.proposal.company_name}`
-          }
-          description={
-            deciding.decision === "decline"
-              ? "The student sees your reason."
-              : "Say what the student should add. They can update the proposal and send it again."
-          }
-          submitLabel={deciding.decision === "decline" ? "Decline" : "Send request"}
-          tone={deciding.decision === "decline" ? "danger" : "primary"}
-          submitDisabled={note.trim().length < 5}
-          onSubmit={async () => {
-            try {
-              await mutate(`/place-proposals/${deciding.proposal.id}/review`, {
-                decision: deciding.decision,
-                note,
-              });
-              toast.success(
-                deciding.decision === "decline"
-                  ? "Proposal declined"
-                  : "Request sent to the student",
-              );
-              setDeciding(null);
-              setRevision((v) => v + 1);
-            } catch (cause) {
-              toast.error(toFormError(cause, "Could not save.").message);
+        )}
+        {open && (
+          <ViewModal
+            open
+            size="lg"
+            onClose={() => setOpen(null)}
+            title={`${open.company_name} · ${open.city}`}
+            description={`Proposed by ${open.student.name} (${open.student.student_number}) · ${open.program} · ${open.term}`}
+          >
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <Pill tone={stateOf(open).tone}>{stateOf(open).label}</Pill>
+                <span className="text-xs text-muted-foreground">
+                  Sent{" "}
+                  {new Date(open.created_at).toLocaleDateString("en-PH", {
+                    month: "short",
+                    day: "numeric",
+                    year: "numeric",
+                  })}
+                </span>
+              </div>
+              <div className="rounded-lg border border-border p-3">
+                <Details proposal={open} />
+              </div>
+              {open.coordinator_note && (
+                <p className="rounded-lg bg-muted/40 px-3 py-2 text-sm">
+                  Your note: {open.coordinator_note}
+                </p>
+              )}
+              {open.status === "approved" && (
+                <div className="rounded-lg border border-border p-3">
+                  <p className="text-sm font-semibold">Steps until the student is placed</p>
+                  <Steps stage={open.progress.stage} />
+                  <p className="mt-2 text-sm">
+                    <span className="font-medium">Next: </span>
+                    {NEXT_STEP[open.progress.stage]}
+                    {open.host &&
+                      open.progress.stage !== "add_host" &&
+                      ` (company: ${open.host.name})`}
+                  </p>
+                  {open.progress.stage === "add_host" && (
+                    <HostStep
+                      proposal={open}
+                      onDone={() => {
+                        setOpen(null);
+                        setRevision((v) => v + 1);
+                      }}
+                    />
+                  )}
+                </div>
+              )}
+              {open.status === "submitted" && (
+                <div className="flex flex-wrap gap-2 border-t border-border pt-4">
+                  <Button
+                    onClick={() => {
+                      const p = open;
+                      setOpen(null);
+                      void approve(p);
+                    }}
+                  >
+                    Approve
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      setNote("");
+                      setDeciding({ proposal: open, decision: "needs_info" });
+                      setOpen(null);
+                    }}
+                  >
+                    Ask for more information
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      setNote("");
+                      setDeciding({ proposal: open, decision: "decline" });
+                      setOpen(null);
+                    }}
+                  >
+                    Decline
+                  </Button>
+                </div>
+              )}
+            </div>
+          </ViewModal>
+        )}
+        {deciding && (
+          <FormModal
+            open
+            onClose={() => setDeciding(null)}
+            title={
+              deciding.decision === "decline"
+                ? `Decline ${deciding.proposal.company_name}?`
+                : `Ask about ${deciding.proposal.company_name}`
             }
-          }}
-        >
-          <FormField label={deciding.decision === "decline" ? "Reason" : "What is needed"} required>
-            <textarea
-              name="note"
+            description={
+              deciding.decision === "decline"
+                ? "The student sees your reason."
+                : "Say what the student should add. They can update the proposal and send it again."
+            }
+            submitLabel={deciding.decision === "decline" ? "Decline" : "Send request"}
+            tone={deciding.decision === "decline" ? "danger" : "primary"}
+            submitDisabled={note.trim().length < 5}
+            onSubmit={async () => {
+              try {
+                await mutate(`/place-proposals/${deciding.proposal.id}/review`, {
+                  decision: deciding.decision,
+                  note,
+                });
+                toast.success(
+                  deciding.decision === "decline"
+                    ? "Proposal declined"
+                    : "Request sent to the student",
+                );
+                setDeciding(null);
+                setRevision((v) => v + 1);
+              } catch (cause) {
+                toast.error(toFormError(cause, "Could not save.").message);
+              }
+            }}
+          >
+            <FormField
+              label={deciding.decision === "decline" ? "Reason" : "What is needed"}
               required
-              rows={3}
-              maxLength={1000}
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              className={inputClass}
-            />
-          </FormField>
-        </FormModal>
-      )}
-    </Card>
+            >
+              <textarea
+                name="note"
+                required
+                rows={3}
+                maxLength={1000}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                className={inputClass}
+              />
+            </FormField>
+          </FormModal>
+        )}
+      </Card>
+    </Fold>
   );
 }

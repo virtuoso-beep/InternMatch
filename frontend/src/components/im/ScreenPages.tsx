@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ScreenPaging, type ListPaging } from "./screenPaging";
 import { cx, PagerRow } from "./ui";
+import { useSimpleLook } from "./look";
 import { useTableCards } from "./useTableCards";
 import { usePhone } from "@/lib/smallScreen";
 import { ArrowUp } from "lucide-react";
@@ -126,9 +127,16 @@ const same = (a: Screen[], b: Screen[]) =>
 
 /**
  * Every page fits the window: what does not fit is on the next page, with Previous, "Page 1 of 3" and Next at the
- * bottom. Pages are divided between cards and rows, and follow the content as it loads or opens.
+ * bottom. Pages are divided between cards and rows, and follow the content as it loads or opens. On a phone, and with
+ * `scroll`, the page scrolls instead.
  */
-export function ScreenPages({ children }: { children: ReactNode }) {
+export function ScreenPages({
+  children,
+  scroll = false,
+}: {
+  children: ReactNode;
+  scroll?: boolean;
+}) {
   const frame = useRef<HTMLDivElement>(null);
   const view = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -154,9 +162,12 @@ export function ScreenPages({ children }: { children: ReactNode }) {
   const current = Math.min(index, screens.length - 1);
   now.current = { screens, index: current };
   const phone = usePhone();
+  const free = phone || scroll;
+  const simple = useSimpleLook();
+  const width = simple ? "max-w-[1120px]" : "max-w-[1400px]";
   useTableCards(phone);
   const [deep, setDeep] = useState(false);
-  const paged = !phone && screens.length > 1;
+  const paged = !free && screens.length > 1;
   const screen = screens[current]!;
 
   const pageOf = useCallback((element: Element, list: Screen[]) => {
@@ -173,7 +184,7 @@ export function ScreenPages({ children }: { children: ReactNode }) {
     const box = frame.current;
     const root = content.current;
     if (!box || !root) return;
-    if (phone) {
+    if (free) {
       setScreens([{ from: 0, to: 0 }]);
       setIndex(0);
       setJoined(null);
@@ -199,7 +210,8 @@ export function ScreenPages({ children }: { children: ReactNode }) {
             body?.getBoundingClientRect().bottom ?? 0,
           );
           if (item.anchor.offsetHeight) pagerHeight.current = item.anchor.offsetHeight + 16;
-          if (item.lastPage < 2 || !body || end - (bottom - box2.top) > 120) continue;
+          // The coordinator's lists keep their own last line, so a page never opens on its tabs alone.
+          if (simple || item.lastPage < 2 || !body || end - (bottom - box2.top) > 120) continue;
           start = startOf(body as HTMLElement, root, end, full - BAR - TOP);
           if (start !== null && start > 1) list = id;
           else start = null;
@@ -238,17 +250,17 @@ export function ScreenPages({ children }: { children: ReactNode }) {
       sizes.disconnect();
       changes.disconnect();
     };
-  }, [pageOf, phone]);
+  }, [pageOf, free, simple]);
 
   useEffect(() => {
-    if (view.current && !phone) view.current.scrollTop = screen.from;
-  }, [screen.from, room, paged, phone]);
+    if (view.current && !free) view.current.scrollTop = screen.from;
+  }, [screen.from, room, paged, free]);
 
   // Moving with Tab, or finding text with Ctrl+F, turns to the page that holds it.
   const onScroll = () => {
     const box = view.current;
     const list = now.current;
-    if (phone) {
+    if (free) {
       if (box) setDeep(box.scrollTop > box.clientHeight * 1.5);
       return;
     }
@@ -311,13 +323,17 @@ export function ScreenPages({ children }: { children: ReactNode }) {
         onKeyDownCapture={(event) => used(event.target)}
         className={cx(
           "im-screen relative min-h-0 flex-1 overflow-x-hidden max-md:overflow-y-auto max-md:overscroll-contain md:overflow-hidden",
+          scroll && "md:overflow-y-auto",
         )}
         style={current > 0 ? { marginTop: TOP } : undefined}
       >
         <div
           ref={content}
           data-screen-content
-          className="mx-auto w-full max-w-[1400px] min-w-0 px-4 py-4 max-md:pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:px-6 lg:px-8 [@media(min-height:800px)]:py-6"
+          className={cx(
+            width,
+            "mx-auto w-full min-w-0 px-4 py-4 max-md:pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:px-6 lg:px-8 [@media(min-height:800px)]:py-6",
+          )}
         >
           <ScreenPaging.Provider value={paging}>{children}</ScreenPaging.Provider>
         </div>
@@ -333,7 +349,7 @@ export function ScreenPages({ children }: { children: ReactNode }) {
           </>
         )}
       </div>
-      {phone && (
+      {free && (
         <button
           type="button"
           aria-label="Back to top"
@@ -361,7 +377,7 @@ export function ScreenPages({ children }: { children: ReactNode }) {
             page={number}
             lastPage={total}
             onPage={open}
-            className="mx-auto h-full w-full max-w-[1400px] px-4 sm:px-6 lg:px-8"
+            className={cx("mx-auto h-full w-full px-4 sm:px-6 lg:px-8", width)}
           />
         </div>
       )}

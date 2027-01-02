@@ -97,7 +97,11 @@ export function ReportWorkspace({
       <PageHeader
         headingLevel={headingLevel}
         title={title}
-        subtitle="Program-scoped report snapshots. Deans can access coordinator-approved reports."
+        subtitle={
+          user.role === "dean"
+            ? "Reports your coordinators approved."
+            : "Program-scoped report snapshots. Deans can access coordinator-approved reports."
+        }
       />
       {error && (
         <p role="alert" className="text-destructive">
@@ -106,7 +110,7 @@ export function ReportWorkspace({
       )}
       {!data && !error && <p role="status">Loading reports…</p>}
       <div className="flex flex-wrap items-end gap-3">
-        <label className="text-sm">
+        <label className="flex flex-col text-sm">
           Program cohort
           <Select
             aria-label="Report cohort"
@@ -127,7 +131,7 @@ export function ReportWorkspace({
             ))}
           </Select>
         </label>
-        <label className="text-sm">
+        <label className="flex flex-col text-sm">
           Report type
           <Select
             aria-label="Report type"
@@ -294,6 +298,7 @@ export function ReportWorkspace({
           total={data.reports.total}
           perPage={20}
           noun="reports"
+          loose={presentation === "export"}
           onPage={(next) => {
             setSelected(null);
             setPage(next);

@@ -1,9 +1,11 @@
+import { useSimpleLook } from "./look";
+import { useTermChoice } from "./useSemester";
 import { termName, termWithDates } from "@/lib/term";
 import { FilePreview } from "./FilePreview";
 import { TermSlot, TermTabs } from "./TermBar";
 import { useIncludeSynthetic } from "./useIncludeSynthetic";
 import { Select } from "./Select";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { Download, Plus, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmButton, ReasonButton } from "./actions";
@@ -29,6 +31,7 @@ import {
 } from "./ui";
 import { inputClass, toFormError, type FormError } from "./formUtils";
 import { LetterForm } from "./EndorsementWorkspace";
+import { MoreMenu } from "./MoreMenu";
 
 /** Requirement also met by the approved weekly reports of a finished internship (server: WeeklyReports). */
 const WEEKLY_REPORT = "dae-req-003";
@@ -95,8 +98,7 @@ export function RequirementWorkspace() {
   const [error, setError] = useState("");
   const isStudent = user.role === "student";
   // The term choice lives in the page header (left: the semester; right: Current term / History and the buttons).
-  const [period, setPeriod] = useState<"current" | "history">("current");
-  const [historyTerm, setHistoryTerm] = useState("");
+  const { period, setPeriod, historyTerm, setHistoryTerm } = useTermChoice();
   useEffect(() => {
     if (!isStudent) return;
     let active = true;
@@ -115,8 +117,10 @@ export function RequirementWorkspace() {
     <>
       {user.role !== "student" && (
         <PageHeader
-          title={user.role === "coordinator" ? "Requirements tracking" : "Requirements"}
-          subtitle="One row per student. Click a status to open the document and approve or return it."
+          title="Requirements"
+          {...(user.role === "coordinator"
+            ? { subtitle: "Documents your students still have to submit." }
+            : {})}
           aside={
             <TermSlot value={period} historyTerm={historyTerm} onHistoryTerm={setHistoryTerm} />
           }
@@ -124,9 +128,7 @@ export function RequirementWorkspace() {
             <>
               <TermTabs value={period} onChange={setPeriod} />
               {user.role === "coordinator" && <EndorsementButton />}
-              {(user.role === "coordinator" || user.role === "admin") && (
-                <RequirementConfiguration compact />
-              )}
+              {(user.role === "coordinator" || user.role === "admin") && <RequirementMore />}
             </>
           }
         />
@@ -822,33 +824,37 @@ const listChanged = () => window.dispatchEvent(new Event("internmatch:requiremen
 
 /**
  * The requirement list of a program and term: what students must submit or attend. Coordinators manage
- * their own programs; admins every program. "compact" is the header button on the Requirements page.
+ * their own programs; admins every program. On the Requirements page it is under "More".
  */
-export function RequirementConfiguration({ compact = false }: { compact?: boolean } = {}) {
+export function RequirementConfiguration() {
   const [open, setOpen] = useState(false);
-  const button = (
-    <Button onClick={() => setOpen(true)}>
-      <Plus size={16} aria-hidden="true" />
-      Manage requirement list
-    </Button>
-  );
-  const dialog = open && <RequirementListDialog onClose={() => setOpen(false)} />;
-  if (compact)
-    return (
-      <>
-        {button}
-        {dialog}
-      </>
-    );
   return (
     <Card className="mb-5">
       <CardTitle>Program requirements</CardTitle>
       <p className="mb-3 text-sm">
         What students of each program and term must submit or attend, and when it is due.
       </p>
-      {button}
-      {dialog}
+      <Button onClick={() => setOpen(true)}>
+        <Plus size={16} aria-hidden="true" />
+        Manage requirement list
+      </Button>
+      {open && <RequirementListDialog onClose={() => setOpen(false)} />}
     </Card>
+  );
+}
+
+/** Header menu: what is used now and then, so the daily button stands alone. */
+function RequirementMore() {
+  const [managing, setManaging] = useState(false);
+  return (
+    <>
+      <MoreMenu>
+        <Button variant="outline" onClick={() => setManaging(true)}>
+          Manage requirement list
+        </Button>
+      </MoreMenu>
+      {managing && <RequirementListDialog onClose={() => setManaging(false)} />}
+    </>
   );
 }
 
@@ -1273,7 +1279,13 @@ type TrackingRow = Enrollment &
     /** The company the student is placed at (approved or active), for the endorsement letter. */
     placement_host?: { id: number; name: string } | null;
   };
-type StudentCounts = { all: number; needs_review: number; missing: number; complete: number };
+type StudentCounts = {
+  all: number;
+  needs_review: number;
+  missing: number;
+  no_letter: number;
+  complete: number;
+};
 type TrackingPage = {
   data: TrackingRow[];
   current_page: number;
@@ -1284,11 +1296,13 @@ type TrackingPage = {
 // "Missing" is the student's own documents; the endorsement letter (the coordinator's upload) has its own filter.
 // Each student is in one group only, the next step they are waiting on, so the groups add up to "All".
 const SHOW_LABEL: Record<string, string> = {
-  "Needs review": "Waiting for your review",
-  Missing: "Student still has to submit",
-  "No endorsement letter": "Endorsement letter not done yet",
+  "Needs review": "To review",
+  Missing: "Student to submit",
+  "No endorsement letter": "Endorsement letter",
   Complete: "Complete",
+  All: "All",
 };
+const SHOW_NAMES = ["Needs review", "Missing", "No endorsement letter", "Complete", "All"];
 const SHOW_PARAM: Record<string, string> = {
   "Needs review": "needs_review",
   Missing: "missing",
@@ -1322,8 +1336,12 @@ function RequirementTracking({
     }, 350);
     return () => clearTimeout(timer);
   }, [query]);
-  // "Show" filter: applied on the server to every student, not only this page.
-  const [show, setShow] = useState("All");
+  // "Show" filter, applied on the server to every student. Until a tab is chosen (null) the page opens on the
+  // students waiting for review, or on everyone when none are waiting or a name is being looked up.
+  const [chosen, setShow] = useState<string | null>(() =>
+    // "See students" on the dashboard.
+    new URLSearchParams(window.location.search).get("show") === "missing" ? "Missing" : null,
+  );
   // Opened from Pending Approvals ("Open documents", "Upload endorsement letter"): search that student.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -1343,11 +1361,20 @@ function RequirementTracking({
     if (period === "history" && historyTerm) params.set("history_term_id", historyTerm);
     return withSynthetic(`/requirement-tracking?${params}`, includeSynthetic);
   };
+  const simple = useSimpleLook();
+  const [nothingToReview, setNothingToReview] = useState(false);
+  const show = chosen ?? (search || nothingToReview ? "All" : "Needs review");
   const { data, loading, error } = useListQuery<TrackingPage>(urlFor(show, page), revision);
   useEffect(() => {
     if (!data) return;
-    for (const name of ["All", "Needs review", "Missing", "No endorsement letter", "Complete"])
-      if (name !== show) prefetchList(urlFor(name, 1));
+    // A search counts only the names found, so it says nothing about the whole list.
+    if (!search && data.student_counts) setNothingToReview(data.student_counts.needs_review === 0);
+    // Reviewing the last students of the last page leaves it empty: go back to a page that exists.
+    if (data.current_page > data.last_page) setPage(data.last_page);
+  }, [data, search]);
+  useEffect(() => {
+    if (!data) return;
+    for (const name of SHOW_NAMES) if (name !== show) prefetchList(urlFor(name, 1));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- prefetch once per search / test-data choice
   }, [!!data, search, includeSynthetic, revision, period]);
   // The top-bar "Test data" switch changed: start again from the first page.
@@ -1380,9 +1407,7 @@ function RequirementTracking({
                 setShow(name);
                 setPage(1);
               }}
-              options={(
-                ["All", "Needs review", "Missing", "No endorsement letter", "Complete"] as const
-              ).map(
+              options={SHOW_NAMES.map(
                 (name) =>
                   [
                     name,
@@ -1399,15 +1424,10 @@ function RequirementTracking({
           search={{
             value: query,
             onChange: setQuery,
-            placeholder: "Find a name or student ID",
+            placeholder: simple ? "Search by name or student ID" : "Find a name or student ID",
           }}
         ></ListToolbar>
       }
-      <p className="mb-3 text-xs text-muted-foreground">
-        Each student is counted once, in the step they are waiting on: first the documents they
-        still have to submit (or fix), then your review, then the endorsement letter. The groups add
-        up to All.
-      </p>
       {!data && !error && (
         <Card className="p-0">
           <p role="status" className="px-4 py-10 text-center text-sm text-muted-foreground">
@@ -1425,7 +1445,6 @@ function RequirementTracking({
               setShow(name);
               setPage(1);
             }}
-            counts={data.student_counts}
           />
         </div>
       )}
@@ -1481,6 +1500,13 @@ function cellStatus(record: TrackingRow, requirement: Requirement): CellStatus {
           : "Missing";
 }
 
+/** Names of the documents the student still has to submit (the endorsement letter is the coordinator's). */
+export function missingNames(row: TrackingRow): string[] {
+  return row.requirements
+    .filter((r) => ["Missing", "Returned"].includes(cellStatus(row, r)))
+    .map((r) => r.requirement_type.name);
+}
+
 const CELL_TONE: Record<CellStatus, "success" | "warn" | "brand" | "muted" | "info"> = {
   Approved: "success",
   Completed: "success",
@@ -1492,37 +1518,106 @@ const CELL_TONE: Record<CellStatus, "success" | "warn" | "brand" | "muted" | "in
 };
 const DONE: CellStatus[] = ["Approved", "Completed"];
 
+type NextStep = {
+  text: string;
+  note?: string;
+  action: "Review" | "Upload" | "View";
+  /** The document "Review" opens. */
+  requirement?: number;
+};
+
 /**
- * Coordinator view: one row per student, one column per requirement. Each cell is a plain status; clicking it
- * opens the documents with Start review, Approve and Return for correction (or attendance for events).
+ * What happens next for one student: the coordinator's own work first, then the same order as the server's
+ * groups (student to submit, endorsement letter, complete).
+ */
+function nextStep(row: TrackingRow): NextStep {
+  const items = row.requirements.map((r) => ({ r, status: cellStatus(row, r) }));
+  const review = items.filter((i) => i.status === "To review");
+  const owed = items.filter((i) => ["Missing", "Returned"].includes(i.status));
+  const first = owed[0]?.r.requirement_type.name;
+  const submit = first
+    ? `Student to submit: ${first}${owed.length > 1 ? ` and ${owed.length - 1} more` : ""}`
+    : "";
+  if (review.length) {
+    const attendance = review.every((i) => i.r.requirement_type.kind === "event");
+    const noun = attendance ? "attendance record" : "document";
+    return {
+      text: `Review ${review.length} ${noun}${review.length === 1 ? "" : "s"}`,
+      ...(submit ? { note: submit } : {}),
+      action: "Review",
+      requirement: review[0]!.r.id,
+    };
+  }
+  if (submit) return { text: submit, action: "View" };
+  if (items.length === 0 && !row.internship_completed)
+    return { text: "No requirement list for this semester", action: "View" };
+  if (items.some((i) => i.status === "Not yet submitted"))
+    return { text: "Endorsement letter needed", action: "Upload" };
+  if (items.some((i) => i.status === "Waiting for the Dean"))
+    return { text: "Endorsement letter waiting for the Dean", action: "View" };
+  return { text: "Complete", action: "View" };
+}
+
+/** What a student still lacks, by name: documents waiting for a review first, since those are the coordinator's. */
+function StillMissing({ row }: { row: TrackingRow }) {
+  const items = row.requirements.map((r) => ({
+    name: r.requirement_type.name,
+    status: cellStatus(row, r),
+  }));
+  const review = items.filter((i) => i.status === "To review");
+  const owed = items.filter((i) => !DONE.includes(i.status) && i.status !== "To review");
+  if (!items.length)
+    return <span className="text-muted-foreground">No requirement list for this semester</span>;
+  if (!review.length && !owed.length) return <Pill tone="success">Complete</Pill>;
+  return (
+    <span className="flex flex-wrap gap-1.5">
+      {review.length > 0 && <Pill tone="info">{review.length} to review</Pill>}
+      {owed.slice(0, 2).map((i) => (
+        <Pill key={i.name} tone={i.status === "Returned" ? "danger" : "warn"}>
+          {i.name}
+          {i.status === "Returned" && " (returned)"}
+          {i.status === "Waiting for the Dean" && " (with the Dean)"}
+        </Pill>
+      ))}
+      {owed.length > 2 && <Pill>{owed.length - 2} more</Pill>}
+    </span>
+  );
+}
+
+/**
+ * Coordinator view: one row per student with the next step and one button. The student's name opens every
+ * document with its status; a document opens Start review, Approve and Return for correction (or attendance).
  */
 function StudentRequirementTable({
-  rows,
+  rows: listed,
   onChanged,
   filter,
   onFilter,
-  counts,
 }: {
   rows: TrackingRow[];
   onChanged: () => void;
   filter: string;
   onFilter: (name: string) => void;
-  counts?: StudentCounts | undefined;
 }) {
+  const user = useSessionUser();
+  const simple = useSimpleLook();
   const [open, setOpen] = useState<{ row: number; requirement: number } | null>(null);
-  // Columns: every requirement name on this page, in the order the program lists them.
-  const columns = [
-    ...new Set(rows.flatMap((row) => row.requirements.map((r) => r.requirement_type.name))),
-  ];
-  const statuses = (row: TrackingRow) => row.requirements.map((r) => cellStatus(row, r));
-  // The server already filtered every student (not only this page); the counts cover them all too.
-  const visible = rows;
-  const count = (name: string) => counts?.[(SHOW_PARAM[name] ?? "all") as keyof StudentCounts] ?? 0;
+  const [expanded, setExpanded] = useState<number | null>(null);
+  const [uploading, setUploading] = useState<TrackingRow | null>(null);
+  // The student under review leaves the "To review" list once their last document is decided. Keep them here
+  // while the window is open, so its result and "Next to review" stay on screen.
+  const [held, setHeld] = useState<TrackingRow | null>(null);
+  const show = (next: { row: number; requirement: number } | null) => {
+    setOpen(next);
+    setHeld(next ? (rows.find((row) => row.id === next.row) ?? null) : null);
+  };
+  const rows = held && !listed.some((row) => row.id === held.id) ? [held, ...listed] : listed;
   const current = open ? rows.find((row) => row.id === open.row) : undefined;
   const requirement = current?.requirements.find((r) => r.id === open?.requirement);
+  const toggle = (id: number) => setExpanded(expanded === id ? null : id);
   return (
     <Card className="p-0">
-      {visible.length === 0 ? (
+      {listed.length === 0 ? (
         <p className="px-4 py-3 text-sm text-muted-foreground">
           {filter === "All"
             ? "No students found."
@@ -1538,79 +1633,127 @@ function StudentRequirementTable({
           )}
         </p>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[720px] text-left text-sm">
-            <thead className="bg-muted/30 text-xs text-muted-foreground">
-              <tr>
-                <th
-                  scope="col"
-                  className="sticky left-0 z-10 min-w-48 bg-card px-4 py-3 font-semibold"
-                >
-                  Student
+        <table className="w-full text-left text-sm">
+          <thead className="text-xs text-muted-foreground">
+            <tr>
+              <th scope="col" className="px-4 py-3 font-semibold">
+                Student
+              </th>
+              {(simple ? ["Still missing", "Submitted"] : ["Done", "What is next"]).map((title) => (
+                <th key={title} scope="col" className="px-3 py-3 font-semibold">
+                  {title}
                 </th>
-                <th scope="col" className="px-3 py-3 font-semibold">
-                  Done
-                </th>
-                {columns.map((name) => (
-                  <th key={name} scope="col" className="px-3 py-3 font-semibold">
-                    {name}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y">
-              {visible.map((row) => {
-                const list = statuses(row);
-                const done = list.filter((s) => DONE.includes(s)).length;
-                return (
-                  <tr key={row.id} className="hover:bg-muted/20">
-                    <th
-                      scope="row"
-                      className="sticky left-0 z-10 bg-card px-4 py-3 text-left font-normal"
-                    >
-                      <span className="font-medium">{row.student?.user?.name ?? "Student"}</span>
+              ))}
+              <th scope="col" className="px-4 py-3">
+                <span className="sr-only">Action</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {listed.map((row) => {
+              const name = row.student?.user?.name ?? "Student";
+              const done = row.requirements.filter((r) => DONE.includes(cellStatus(row, r))).length;
+              const step = nextStep(row);
+              const action =
+                step.action === "Upload" && user.role !== "coordinator" ? "View" : step.action;
+              const isOpen = expanded === row.id;
+              return (
+                <Fragment key={row.id}>
+                  <tr className="border-t border-border">
+                    <th scope="row" className="px-4 py-3 text-left font-normal">
+                      <button
+                        type="button"
+                        aria-expanded={isOpen}
+                        onClick={() => toggle(row.id)}
+                        className="text-left font-medium hover:text-brand hover:underline"
+                      >
+                        {name}
+                      </button>
                       <span className="block text-xs text-muted-foreground">
-                        {row.student?.student_number} · {row.program_term.program.code}
+                        {row.student?.student_number}
+                        {!simple && ` · ${row.program_term.program.code}`}
                         {row.is_synthetic ? " · Test data" : ""}
+                        {row.internship_completed && !simple ? " · Internship completed" : ""}
                       </span>
-                      {row.internship_completed && (
-                        <span className="block text-xs text-muted-foreground">
-                          Internship completed
-                        </span>
-                      )}
                     </th>
-                    <td className="px-3 py-3 whitespace-nowrap text-muted-foreground">
-                      {done} of {list.length}
+                    {simple && (
+                      <td className="px-3 py-3">
+                        <StillMissing row={row} />
+                      </td>
+                    )}
+                    <td className="px-3 py-3 whitespace-nowrap text-muted-foreground tabular-nums">
+                      {done} of {row.requirements.length}
                     </td>
-                    {columns.map((name) => {
-                      const item = row.requirements.find((r) => r.requirement_type.name === name);
-                      if (!item) {
-                        return (
-                          <td key={name} className="px-3 py-3 text-muted-foreground">
-                            Not required
-                          </td>
-                        );
-                      }
-                      const status = cellStatus(row, item);
-                      return (
-                        <td key={name} className="px-3 py-3 whitespace-nowrap">
-                          <button
-                            type="button"
-                            className="rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-                            aria-label={`${name} for ${row.student?.user?.name ?? "student"}: ${status}. Open details`}
-                            onClick={() => setOpen({ row: row.id, requirement: item.id })}
-                          >
-                            <Pill tone={CELL_TONE[status]}>{status}</Pill>
-                          </button>
-                        </td>
-                      );
-                    })}
+                    {!simple && (
+                      <td className="px-3 py-3">
+                        <span className={cx(step.action === "View" && "text-muted-foreground")}>
+                          {step.text}
+                        </span>
+                        {step.note && (
+                          <span className="block text-xs text-muted-foreground">{step.note}</span>
+                        )}
+                      </td>
+                    )}
+                    <td className="px-4 py-3 text-right">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="w-20"
+                        aria-label={`${action === "View" && isOpen ? "Hide" : action} ${name}`}
+                        onClick={() => {
+                          if (action === "Review" && step.requirement)
+                            show({ row: row.id, requirement: step.requirement });
+                          else if (action === "Upload") setUploading(row);
+                          else toggle(row.id);
+                        }}
+                      >
+                        {action === "View" && isOpen ? "Hide" : action}
+                      </Button>
+                    </td>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                  {isOpen && (
+                    <tr>
+                      <td colSpan={4} className="px-4 pb-4">
+                        <ul
+                          aria-label={`Requirements of ${name}`}
+                          className="grid gap-x-8 rounded-lg bg-muted/50 px-4 py-2 md:grid-cols-2"
+                        >
+                          {row.requirements.map((item) => {
+                            const status = cellStatus(row, item);
+                            return (
+                              <li key={item.id}>
+                                <button
+                                  type="button"
+                                  onClick={() => show({ row: row.id, requirement: item.id })}
+                                  className="flex w-full items-center justify-between gap-3 py-1.5 text-left hover:text-brand"
+                                >
+                                  <span className="min-w-0">{item.requirement_type.name}</span>
+                                  <Pill tone={CELL_TONE[status]}>{status}</Pill>
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+      {uploading && (
+        <LetterForm
+          hostId={uploading.placement_host?.id}
+          preselect={[uploading.id]}
+          editing={null}
+          onClose={() => setUploading(null)}
+          onSaved={() => {
+            setUploading(null);
+            onChanged();
+          }}
+        />
       )}
       {current &&
         requirement &&
@@ -1619,9 +1762,18 @@ function StudentRequirementTable({
           <ReviewDialog
             rows={rows}
             at={{ row: current.id, requirement: requirement.id }}
-            onMove={(next) => setOpen(next)}
-            onClose={() => setOpen(null)}
+            onMove={show}
+            onClose={() => show(null)}
             onChanged={onChanged}
+            onDecided={(id, status) => {
+              const decided = rows.find((row) => row.id === current.id) ?? current;
+              setHeld({
+                ...decided,
+                submissions: decided.submissions.map((item) =>
+                  item.id === id ? { ...item, status } : item,
+                ),
+              });
+            }}
           />
         )}
       {current &&
@@ -1630,7 +1782,7 @@ function StudentRequirementTable({
           requirement.requirement_type.coordinator_provided) && (
           <ViewModal
             open
-            onClose={() => setOpen(null)}
+            onClose={() => show(null)}
             title={`${requirement.requirement_type.name} · ${current.student?.user?.name ?? "Student"}`}
             description={`${current.student?.student_number ?? ""} · ${current.program_term.program.code} · ${current.program_term.academic_term.name}`}
           >
@@ -1657,7 +1809,7 @@ function EndorsementButton() {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button variant="outline" onClick={() => setOpen(true)}>
+      <Button onClick={() => setOpen(true)}>
         <Upload size={16} aria-hidden="true" />
         Upload endorsement letter
       </Button>
@@ -1810,12 +1962,15 @@ function ReviewDialog({
   onMove,
   onClose,
   onChanged,
+  onDecided,
 }: {
   rows: TrackingRow[];
   at: { row: number; requirement: number };
   onMove: (next: { row: number; requirement: number }) => void;
   onClose: () => void;
   onChanged: () => void;
+  /** Called with the new status of the document as soon as it is saved. */
+  onDecided: (submission: number, status: string) => void;
 }) {
   const user = useSessionUser();
   const record = rows.find((r) => r.id === at.row);
@@ -1876,6 +2031,7 @@ function ReviewDialog({
             ? "Returned to the student"
             : "Marked as under review",
       );
+      onDecided(latest.id, status);
       onChanged();
       // Stay on this document so the coordinator sees the result; "Next to review" moves on when they choose.
       setUndoing(false);

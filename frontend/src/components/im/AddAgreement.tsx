@@ -1,3 +1,4 @@
+import { useSimpleLook } from "./look";
 import { useState } from "react";
 import { FileText, Plus, ScanSearch } from "lucide-react";
 import { toast } from "sonner";
@@ -72,11 +73,12 @@ export function AddAgreementButton({
   onAdded: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const simple = useSimpleLook();
   return (
     <>
-      <Button variant="outline" onClick={() => setOpen(true)}>
+      <Button variant={simple ? "primary" : "outline"} onClick={() => setOpen(true)}>
         <Plus size={16} aria-hidden="true" />
-        Add Memorandum of Agreement
+        {simple ? "Add agreement" : "Add Memorandum of Agreement"}
       </Button>
       {open && (
         <AddAgreement

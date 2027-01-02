@@ -357,6 +357,9 @@
   /* One font for the whole system (the landing page used a serif before). */
   --font-serif: "Public Sans Variable", "Public Sans", ui-sans-serif, system-ui, sans-serif;
   /* Type scale (fluid display sizes; body sizes use the Tailwind defaults). */
+  /* Small text never gets too small to read when the base size is smaller (see below). */
+  --text-xs: max(0.75rem, 11px);
+  --text-sm: max(0.875rem, 12.5px);
   --text-display: clamp(2.75rem, 1.4rem + 5.4vw, 6rem);
   --text-display--line-height: 1.02;
   --text-headline: clamp(2rem, 1.3rem + 2.6vw, 3.5rem);
@@ -867,5 +870,149 @@ body[data-loading] .im-toolbar ~ * {
       transition: none;
       animation: none !important;
     }
+  }
+}
+
+/* Top bar parts: white on maroon, except for the coordinator (below). */
+:root {
+  --header-hover: rgb(255 255 255 / 0.15);
+  --header-badge: #fff;
+  --header-badge-text: var(--header);
+  --header-avatar: rgb(255 255 255 / 0.15);
+}
+
+/*
+ * The simple look (components/im/look.ts): maroon menu, white top bar, and green, yellow and red
+ * status labels. The administrator keeps the shared colours above.
+ */
+[data-look="simple"] {
+  --radius: 0.625rem;
+  --menu: oklch(0.337 0.103 17.5);
+  --brand: oklch(0.337 0.103 17.5);
+  --brand-solid: oklch(0.337 0.103 17.5);
+  --primary: oklch(0.337 0.103 17.5);
+  --background: oklch(0.976 0 0);
+  --muted: oklch(0.966 0.002 260);
+  --header: oklch(1 0 0);
+  --header-foreground: oklch(0.22 0.01 260);
+  --header-hover: var(--muted);
+  --header-badge: var(--brand-solid);
+  --header-badge-text: #fff;
+  --header-avatar: var(--brand-solid);
+  --success: oklch(0.448 0.119 151.3);
+  --success-soft: oklch(0.955 0.05 156.7);
+  --warn: oklch(0.473 0.125 46.2);
+  --warn-soft: oklch(0.955 0.062 95.6);
+  --problem: oklch(0.444 0.165 26.9);
+  --problem-soft: oklch(0.928 0.036 17.7);
+  --info: oklch(0.42 0.03 257);
+  --info-soft: oklch(0.965 0.007 248);
+  --line-done: oklch(0.8 0.115 155);
+  --bar-done: oklch(0.527 0.137 150);
+  --bar-part: oklch(0.69 0.14 70);
+}
+.dark [data-look="simple"],
+.dark[data-look="simple"] {
+  --menu: oklch(0.27 0.075 17.5);
+  --brand: oklch(0.78 0.1 18);
+  --brand-solid: oklch(0.42 0.12 18);
+  --primary: oklch(0.78 0.1 18);
+  --background: oklch(0.175 0.008 20);
+  --muted: oklch(0.27 0.01 20);
+  --header: oklch(0.215 0.009 20);
+  --header-foreground: oklch(0.95 0.004 20);
+  --success: oklch(0.85 0.13 155);
+  --success-soft: oklch(0.32 0.06 155);
+  --warn: oklch(0.87 0.13 90);
+  --warn-soft: oklch(0.34 0.06 75);
+  --problem: oklch(0.82 0.1 20);
+  --problem-soft: oklch(0.33 0.08 22);
+  --info: oklch(0.82 0.02 257);
+  --info-soft: oklch(0.3 0.015 257);
+}
+
+/* Lists: the table fills its card, and the number of records with Previous and Next closes it. */
+@media (min-width: 768px) {
+  [data-look="simple"] main [data-card]:is(:has(> .overflow-x-auto:first-child > table), .p-0) {
+    padding: 0;
+    overflow: hidden;
+  }
+  [data-look="simple"]
+    main
+    :is([data-card], [data-card] > [aria-busy])
+    > .overflow-x-auto
+    > table
+    > thead
+    th {
+    padding: 0.875rem 1rem 0.875rem 0;
+    font-size: 0.8125rem;
+  }
+  [data-look="simple"]
+    main
+    :is([data-card], [data-card] > [aria-busy])
+    > .overflow-x-auto
+    > table
+    > tbody
+    td {
+    padding: 0.8125rem 1rem 0.8125rem 0;
+    vertical-align: middle;
+  }
+  [data-look="simple"]
+    main
+    :is([data-card], [data-card] > [aria-busy])
+    > .overflow-x-auto
+    > table
+    tr
+    > *:first-child {
+    padding-left: 1.5rem;
+  }
+  [data-look="simple"]
+    main
+    :is([data-card], [data-card] > [aria-busy])
+    > .overflow-x-auto
+    > table
+    tr
+    > *:last-child {
+    padding-right: 1.5rem;
+  }
+}
+[data-look="simple"] main [data-card]:has(+ [data-list-end=""]) {
+  border-bottom-right-radius: 0;
+  border-bottom-left-radius: 0;
+}
+[data-look="simple"] [data-list-end="loose"] {
+  margin-top: 1rem;
+}
+[data-look="simple"] [data-list-end=""] {
+  border: 1px solid var(--color-border);
+  border-top: 0;
+  border-radius: 0 0 var(--radius-xl) var(--radius-xl);
+  background: var(--color-card);
+  padding: 0.75rem 1.5rem;
+}
+/* Inside a card the last line needs no card of its own. */
+[data-look="simple"] [data-card] [data-list-end] {
+  border: 0;
+  border-top: 1px solid var(--color-border);
+  border-radius: 0;
+  padding: 0.75rem 0 0;
+}
+[data-look="simple"] [data-card] {
+  box-shadow: none;
+}
+
+/*
+ * The size of everything. Sizes are in rem, so this one value makes all pages smaller or larger. Phones keep 16 px;
+ * computers show more at once, also with Windows display scaling at 125% or 150%. A percentage, so the text size
+ * chosen in the browser still counts.
+ */
+@media (min-width: 768px) {
+  html {
+    font-size: 87.5%;
+  }
+}
+@media (min-width: 1600px) {
+  html {
+    font-size: 93.75%;
   }
 }

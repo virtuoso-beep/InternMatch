@@ -1,3 +1,4 @@
+import { forBatch, useResultsBatch } from "./useBatch";
 import { Paged } from "./Paged";
 import { useIncludeSynthetic } from "./useIncludeSynthetic";
 import { Select } from "./Select";
@@ -55,14 +56,14 @@ const percent = (v: number | null) => (v === null ? "No records" : `${v.toFixed(
 
 const TITLES = {
   performance: "Program performance",
-  hosts: "Host establishments",
-  equity: "Placement equity",
-  analytics: "Analytics",
+  hosts: "Companies",
+  equity: "Distance",
+  analytics: "Reports",
 };
 const SUBTITLES = {
   performance: "Placement, completion and evaluation outcomes for your assigned programs.",
-  hosts: "Host establishments and their agreements within your assigned programs.",
-  equity: "How far placed students travel to their hosts, using straight-line distance.",
+  hosts: "Companies of your programs and their agreements.",
+  equity: "How far placed students travel to their company, in a straight line.",
   analytics: "Recommendation scores, outcomes by term and the skills employers ask for.",
 };
 
@@ -76,11 +77,13 @@ export function ProgramAnalytics({
   const [revision, setRevision] = useState(0),
     [program, setProgram] = useState(""),
     [includeSynthetic] = useIncludeSynthetic();
+  const { ready, id } = useResultsBatch();
   useEffect(() => {
+    if (!ready) return;
     let active = true;
     setData(null);
     setError("");
-    api<Data>(withSynthetic("/program-analytics", includeSynthetic))
+    api<Data>(forBatch(withSynthetic("/program-analytics", includeSynthetic), id))
       .then((d) => {
         if (active) setData(d);
       })
@@ -90,7 +93,7 @@ export function ProgramAnalytics({
     return () => {
       active = false;
     };
-  }, [revision, includeSynthetic]);
+  }, [revision, includeSynthetic, ready, id]);
   const loading = !data && !error;
   const retry = () => setRevision((v) => v + 1);
   const [hostSearch, setHostSearch] = useState("");
@@ -276,33 +279,29 @@ export function ProgramAnalytics({
       {section === "hosts" && (
         <>
           <div className="grid gap-4 sm:grid-cols-3">
-            <KpiCard
+            <HostStat
               label="Active host establishments"
               value={data ? data.hosts.filter((h) => h.is_active).length : null}
               icon={Building2}
-              loading={loading}
+              tone="brand"
             />
-            <KpiCard
+            <HostStat
               label="Current agreements"
               value={data ? data.hosts.reduce((n, h) => n + h.current_agreements, 0) : null}
               icon={FileCheck2}
               tone="success"
-              loading={loading}
-              hint="Scoped to your programs"
             />
-            <KpiCard
+            <HostStat
               label="Agreements expiring within 60 days"
               value={
                 data ? data.hosts.reduce((n, h) => n + h.agreements_expiring_90_days, 0) : null
               }
               icon={TriangleAlert}
               tone="warn"
-              loading={loading}
             />
           </div>
-          <div className="grid gap-4 xl:grid-cols-5">
+          <div className="grid items-start gap-4 lg:grid-cols-[minmax(16rem,20rem)_minmax(0,1fr)]">
             <ChartCard
-              className="xl:col-span-2"
               title="Agreement coverage"
               description="Host establishments by agreement status"
               loading={loading}
@@ -317,35 +316,40 @@ export function ProgramAnalytics({
                 slices={hostCoverage}
                 totalLabel="hosts"
                 unit="hosts"
+                stacked
               />
             </ChartCard>
-            <Card className="xl:col-span-3">
-              <SectionHeading
-                title="Establishments"
-                description={
-                  data ? `${visibleHosts.length} of ${data.hosts.length} hosts` : undefined
-                }
-              />
+            <Card>
+              <h2 className="mb-3 text-lg font-semibold">
+                Establishments{" "}
+                {data && (
+                  <span className="text-base font-normal text-muted-foreground">
+                    {visibleHosts.length} of {data.hosts.length} hosts
+                  </span>
+                )}
+              </h2>
               <div className="mb-4 flex flex-wrap items-center gap-3">
                 <input
                   type="search"
                   aria-label="Search hosts"
                   placeholder="Search name, industry or city"
-                  className={`${inputClass} max-w-xs`}
+                  className={`${inputClass} min-w-0 flex-1 basis-56`}
                   value={hostSearch}
                   onChange={(e) => setHostSearch(e.target.value)}
                 />
-                <Select
-                  aria-label="Host coverage"
-                  className={`${inputClass} w-auto`}
-                  value={hostFilter}
-                  onChange={(e) => setHostFilter(e.target.value)}
-                >
-                  <option value="all">All hosts</option>
-                  <option value="active">Active hosts</option>
-                  <option value="expiring">Agreements expiring within 60 days</option>
-                  <option value="uncovered">No current agreement</option>
-                </Select>
+                <div className="w-full sm:w-60">
+                  <Select
+                    aria-label="Host coverage"
+                    className={inputClass}
+                    value={hostFilter}
+                    onChange={(e) => setHostFilter(e.target.value)}
+                  >
+                    <option value="all">All hosts</option>
+                    <option value="active">Active hosts</option>
+                    <option value="expiring">Agreements expiring within 60 days</option>
+                    <option value="uncovered">No current agreement</option>
+                  </Select>
+                </div>
                 {(hostSearch || hostFilter !== "all") && (
                   <Button
                     variant="ghost"
@@ -571,6 +575,38 @@ export function ProgramAnalytics({
           })}
         </p>
       )}
+    </div>
+  );
+}
+
+/** One figure of the Companies page: the icon first, then the label and the number. */
+function HostStat({
+  label,
+  value,
+  icon: Icon,
+  tone,
+}: {
+  label: string;
+  value: number | null;
+  icon: typeof Building2;
+  tone: "brand" | "success" | "warn";
+}) {
+  const color = {
+    brand: "bg-brand-soft text-brand",
+    success: "bg-success-soft text-success",
+    warn: "bg-warn-soft text-warn",
+  }[tone];
+  return (
+    <div className="flex items-center gap-4 rounded-2xl border border-border bg-card px-5 py-5 shadow-xs">
+      <span className={`flex size-12 shrink-0 items-center justify-center rounded-xl ${color}`}>
+        <Icon size={22} aria-hidden="true" />
+      </span>
+      <div className="min-w-0">
+        <p className="text-sm text-muted-foreground">{label}</p>
+        <p className="text-3xl font-bold tabular-nums" aria-live="polite">
+          {value === null ? "…" : value}
+        </p>
+      </div>
     </div>
   );
 }

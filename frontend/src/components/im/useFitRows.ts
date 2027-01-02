@@ -1,3 +1,4 @@
+import { useSimpleLook } from "./look";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 type Range = { from: number; to: number };
@@ -50,6 +51,7 @@ export function useFitRows({
   total: number | undefined;
   perPage: number | undefined;
 }) {
+  const simple = useSimpleLook();
   const anchor = useRef<HTMLDivElement>(null);
   const count = total && perPage ? Math.min(perPage, total - (page - 1) * perPage) : 0;
   const [size, setSize] = useState(perPage ?? 1);
@@ -134,7 +136,7 @@ export function useFitRows({
       const over = end - (frame.clientHeight - 4);
       if (over <= 0) return;
       let lines = tops.size - Math.ceil(over / height);
-      if (lines < (across > 1 ? 1 : 3)) {
+      if (lines < (across > 1 ? 1 : simple ? 2 : 3)) {
         // It cannot fit with the rest of the page: the list, with its own card and headings, gets one screen.
         const card = shown[0]!.closest("table")?.parentElement ?? shown[0]!.parentElement!;
         const box = card.getBoundingClientRect();
@@ -167,7 +169,7 @@ export function useFitRows({
       sizes.disconnect();
       window.disconnect();
     };
-  }, [usable, count, perPage, parts]);
+  }, [usable, count, perPage, parts, simple]);
 
   const fullPages = usable ? Math.floor(total / perPage) : 0;
   const rest = usable ? total % perPage : 0;

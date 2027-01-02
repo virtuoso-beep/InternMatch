@@ -147,7 +147,14 @@ export function ChatWorkspace({ compact = false }: { compact?: boolean }) {
     return Number.isInteger(id) && id > 0 ? id : null;
   });
   const [error, setError] = useState("");
-  const [dialog, setDialog] = useState<"direct" | "group" | null>(null);
+  // "Send message" of a student without a conversation yet: /inbox?new=direct.
+  const [dialog, setDialog] = useState<"direct" | "group" | null>(() =>
+    typeof window !== "undefined" &&
+    !compact &&
+    new URLSearchParams(window.location.search).get("new") === "direct"
+      ? "direct"
+      : null,
+  );
   const [tick, setTick] = useState(0);
   const refreshList = useCallback(() => setTick((t) => t + 1), []);
 

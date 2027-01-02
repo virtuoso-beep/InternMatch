@@ -79,6 +79,7 @@ export function MapCanvas({
   counts,
   data,
   visible,
+  start,
   selected,
   highlighted,
   covered,
@@ -92,6 +93,8 @@ export function MapCanvas({
   counts: boolean;
   data: MapData | null;
   visible: Host[];
+  /** The company the map opens on, instead of all of them. */
+  start: number | null;
   selected: number | null;
   highlighted: number | null;
   /** Height in pixels at the bottom that the phone sheet covers. */
@@ -195,10 +198,12 @@ export function MapCanvas({
     [data, everything, ready, show, visible],
   );
 
-  // New data: show all of it.
+  // New data: show all of it, or the way from home to the company that was asked for.
   useEffect(() => {
-    if (data) show(everything(data.hosts), 14, true);
-  }, [data, everything, show]);
+    if (!data) return;
+    const asked = data.hosts.filter((host) => host.id === start && isPlaced(host));
+    show(everything(asked.length ? asked : data.hosts), asked.length ? 16 : 14, true);
+  }, [data, everything, show, start]);
 
   useEffect(() => {
     const group = layer.current;

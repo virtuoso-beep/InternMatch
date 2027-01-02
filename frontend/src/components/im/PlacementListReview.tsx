@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Download } from "lucide-react";
+import { FileText } from "lucide-react";
 import { toast } from "sonner";
 import { listApi, api, mutate } from "@/lib/api";
 import { useSessionUser } from "./SessionGuard";
@@ -17,13 +17,18 @@ import {
 import { ConfirmButton } from "./actions";
 import { inputClass, toFormError, type FormError } from "./formUtils";
 import { VersionHistory } from "./FinalPlacementList";
+import { PlacementListTables } from "./PlacementListTables";
 import {
   LIST_TONE,
+  changeSummary,
   fileUrl,
   slipUrl,
   when,
   type BatchState,
+  type ListChange,
+  type ListStudent,
   type ListVersion,
+  type NotReady,
 } from "./placementListShared";
 
 type Page = {
@@ -58,10 +63,10 @@ export function PlacementListReview() {
   return (
     <>
       <PageHeader
-        title="Final Placement Lists"
+        title={user.role === "dean" ? "Final lists" : "Final Placement Lists"}
         subtitle={
           user.role === "dean"
-            ? "Final placement lists the coordinators submitted. Approve them, or return them with remarks."
+            ? "Students and their companies, sent by the coordinators. Approve a list, or return it with remarks."
             : "Final placement lists of every program (view only)."
         }
       />
@@ -106,7 +111,19 @@ export function PlacementListReview() {
                   <tr key={r.id} className="border-t border-border">
                     <td className="px-4 py-2 font-medium">{r.program}</td>
                     <td className="px-4 py-2">{r.batch}</td>
-                    <td className="px-4 py-2">Version {r.version}</td>
+                    <td className="px-4 py-2">
+                      <div>
+                        Version {r.version}
+                        <span className="block text-xs text-muted-foreground">
+                          {r.changes?.length
+                            ? changeSummary(r.changes)
+                            : r.finished
+                              ? "For records"
+                              : r.student_count !== null &&
+                                `${r.student_count} ${r.student_count === 1 ? "student" : "students"}`}
+                        </span>
+                      </div>
+                    </td>
                     <td className="px-4 py-2">{r.submitted_by}</td>
                     <td className="px-4 py-2 whitespace-nowrap">{when(r.submitted_at)}</td>
                     <td className="px-4 py-2">
@@ -148,6 +165,12 @@ export function PlacementListReview() {
   );
 }
 
+type Detail = {
+  students: ListStudent[] | null;
+  changes: ListChange[];
+  not_ready: NotReady | null;
+};
+
 function ListDetail({
   item,
   onClose,
@@ -158,7 +181,18 @@ function ListDetail({
   onDecided: () => void;
 }) {
   const [history, setHistory] = useState<BatchState | null>(null);
+  const [rows, setRows] = useState<Detail | null>(null);
+  const [failed, setFailed] = useState("");
   const [returning, setReturning] = useState(false);
+  useEffect(() => {
+    let active = true;
+    api<Detail>(`/placement-lists/${item.id}/students`)
+      .then((r) => active && setRows(r))
+      .catch((e: Error) => active && setFailed(e.message));
+    return () => {
+      active = false;
+    };
+  }, [item.id]);
   useEffect(() => {
     let active = true;
     api<BatchState>(
@@ -198,50 +232,65 @@ function ListDetail({
             </a>
           )}
         </div>
-        {item.is_pdf ? (
+        {item.finished && <p className="text-sm">For records: internship already finished.</p>}
+        {failed && <p role="alert">{failed}</p>}
+        {!rows && !failed && <p role="status">Loading…</p>}
+        {rows?.students && (
+          <PlacementListTables
+            students={rows.students}
+            changes={rows.changes}
+            notReady={rows.not_ready}
+            perPage={8}
+          />
+        )}
+        {rows && !rows.students && item.is_pdf && (
           <iframe
             title={`Preview of ${item.file_name}`}
             src={fileUrl(item.id)}
             className="h-[28rem] w-full rounded-lg border border-border"
           />
-        ) : (
-          <p className="rounded-lg bg-muted/40 px-3 py-2 text-sm">
-            {item.file_name}: Word and Excel files cannot be previewed here. Download the file to
-            read it.
-          </p>
         )}
         <a
-          href={fileUrl(item.id, true)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted"
+          href={fileUrl(item.id, !item.is_pdf)}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:underline"
         >
-          <Download size={15} aria-hidden="true" />
-          Download {item.file_name}
+          <FileText size={15} aria-hidden="true" />
+          {item.is_pdf ? "Open the list (PDF)" : `Download ${item.file_name}`}
         </a>
-        <div>
-          <p className="text-sm font-semibold">Coordinator's notes</p>
-          <p className="mt-1 text-sm whitespace-pre-wrap text-muted-foreground">
-            {item.coordinator_notes ?? "No notes."}
+        {item.coordinator_notes && (
+          <p className="text-sm whitespace-pre-wrap">
+            Note from {item.submitted_by}: {item.coordinator_notes}
           </p>
-        </div>
+        )}
         {item.dean_remarks && (
           <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">
             Dean's remarks: {item.dean_remarks}
           </p>
         )}
-        <div>
-          <p className="mb-2 text-sm font-semibold">Version history</p>
-          {history ? (
+        {history && history.versions.length > 1 && (
+          <div>
+            <p className="mb-2 text-sm font-semibold">All lists sent</p>
             <VersionHistory versions={history.versions} />
-          ) : (
-            <p className="text-sm text-muted-foreground">Loading…</p>
-          )}
-        </div>
+          </div>
+        )}
         {item.can_review && (
           <div className="flex flex-wrap gap-2 border-t border-border pt-4">
             <ConfirmButton
               variant="primary"
-              title="Approve this final placement list?"
-              description={`${item.program}, ${item.batch}, version ${item.version}. The list is locked and the coordinators can start the deployment.`}
+              title={
+                item.changes?.length
+                  ? "Approve these changes?"
+                  : "Approve this final placement list?"
+              }
+              description={`${item.program}, ${item.batch}, version ${item.version}. ${
+                item.finished
+                  ? "The internship is finished, so this is for records. Your approval carries today's date."
+                  : item.changes?.length
+                    ? "The changed students can then start."
+                    : "The students on the list can then start."
+              }`}
               confirmLabel="Approve"
               success="Final placement list approved"
               onConfirm={() => mutate(`/placement-lists/${item.id}/approve`, {})}
