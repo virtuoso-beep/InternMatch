@@ -84,8 +84,8 @@ class HoursPlan
         return null;
     }
 
-    /** Certified (verified) minutes of the enrollment; UM Training hours are left out when the batch says they do not count. */
-    public static function renderedMinutes(StudentEnrollment $enrollment, ?array $settings = null): int
+    /** Certified (verified) minutes of the enrollment and of the student's earlier semesters of the same practicum; UM Training hours are left out when the batch says they do not count. */
+    public static function renderedMinutes(StudentEnrollment $enrollment, ?array $settings = null, ?int $earlier = null): int
     {
         $settings ??= self::settings($enrollment->programTerm);
         $logs = TimeLog::whereHas('placement', fn ($q) => $q->where('student_enrollment_id', $enrollment->id))->where('status', 'verified');
@@ -97,11 +97,11 @@ class HoursPlan
         $inCampus = $settings['um_training'] && $settings['um_training']['counts']
             ? (int) DB::table('in_campus_logs')->where('student_enrollment_id', $enrollment->id)->where('status', 'approved')->sum('minutes') : 0;
 
-        return (int) $logs->sum('credited_minutes') + $inCampus;
+        return (int) $logs->sum('credited_minutes') + $inCampus + ($earlier ?? EarlierHours::minutes($enrollment->id));
     }
 
     /** The plan for one intern. */
-    public static function forEnrollment(StudentEnrollment $enrollment, ?Placement $placement = null, ?CarbonImmutable $today = null): array
+    public static function forEnrollment(StudentEnrollment $enrollment, ?Placement $placement = null, ?CarbonImmutable $today = null, ?int $earlier = null): array
     {
         $term = $enrollment->programTerm;
         $settings = self::settings($term);
@@ -112,7 +112,7 @@ class HoursPlan
         // A day already logged is spent: count from tomorrow.
         $loggedToday = TimeLog::whereHas('placement', fn ($q) => $q->where('student_enrollment_id', $enrollment->id))->whereDate('work_date', $today->toDateString())->exists();
 
-        return self::evaluate($settings, $term->program->required_ojt_hours, self::renderedMinutes($enrollment, $settings),
+        return self::evaluate($settings, $term->program->required_ojt_hours, self::renderedMinutes($enrollment, $settings, $earlier),
             $starts ? CarbonImmutable::parse($starts, $zone) : null, $ends ? CarbonImmutable::parse($ends, $zone) : null,
             $loggedToday ? $today->addDay() : $today, $enrollment->student?->user?->name ?? 'This intern');
     }

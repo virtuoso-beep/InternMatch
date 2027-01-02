@@ -3,8 +3,10 @@
 namespace Tests\Feature;
 
 use App\Enums\Role;
+use App\Models\Placement;
 use App\Models\Program;
 use App\Models\ProgramTerm;
+use App\Models\StudentEnrollment;
 use App\Models\User;
 use App\Notifications\PlacementListNotification;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
@@ -43,6 +45,8 @@ class PlacementListSubmissionTest extends TestCase
         $this->colleague->programs()->attach($this->program);
         $this->dean = User::factory()->withRole(Role::Dean)->create();
         $this->dean->programs()->attach($this->program);
+        // The list is made from saved placements: one student with an approved company.
+        Placement::factory()->create(['student_enrollment_id' => StudentEnrollment::factory()->create(['program_term_id' => $programTerm->id])->id, 'status' => 'approved']);
     }
 
     private function submit(User $as, ?int $program = null, string $name = 'list.pdf', string $mime = 'application/pdf')

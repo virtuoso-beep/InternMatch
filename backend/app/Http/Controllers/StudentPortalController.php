@@ -10,10 +10,12 @@ use App\Models\Placement;
 use App\Models\Recommendation;
 use App\Models\StudentEnrollment;
 use App\Services\AccountActivation;
+use App\Services\EarlierHours;
 use App\Services\Endorsements;
 use App\Services\GenerateRecommendations;
 use App\Services\Haversine;
 use App\Services\OpportunityEligibility;
+use App\Services\PlacementReadiness;
 use App\Services\ProgramFeatures;
 use App\Services\RecommendationFreshness;
 use App\Services\StudentAccess;
@@ -38,7 +40,12 @@ class StudentPortalController extends Controller
         // the endorsement letter, each placement's supervisor, hours, evaluations and why it ended early, and
         // whether the student was moved to another term or is not continuing.
         $labels = fn ($id) => ($e = StudentEnrollment::with('programTerm.academicTerm')->find($id)) && $e->programTerm?->academicTerm ? AcademicCalendar::label($e->programTerm->academicTerm) : null;
+        // Hours so far at the end of each semester, and how many of them came from earlier semesters.
+        $total = PlacementReadiness::certifiedMinutes($history->modelKeys());
+        $before = EarlierHours::minutesForMany($history->modelKeys());
         foreach ($history as $enrollment) {
+            $enrollment->setAttribute('hours_total', round(($total[$enrollment->id] ?? 0) / 60, 2));
+            $enrollment->setAttribute('hours_before', round(($before[$enrollment->id] ?? 0) / 60, 2));
             $term = $enrollment->programTerm->academicTerm;
             $enrollment->setAttribute('term_label', $term ? AcademicCalendar::label($term, true) : null);
             $latest = DB::table('requirement_submissions')->where('student_enrollment_id', $enrollment->id)->orderBy('revision')->get(['program_term_requirement_id', 'status'])
@@ -197,6 +204,9 @@ class StudentPortalController extends Controller
             ->whereIn('status', ['completed', 'incomplete'])->groupBy('student_enrollment_id')
             ->selectRaw('student_enrollment_id, SUM(certified_minutes) as minutes, MAX(CASE WHEN status = "completed" THEN 1 ELSE 0 END) as done, MAX(id) as last_id')
             ->get()->keyBy('student_enrollment_id');
+        foreach (EarlierHours::minutesForMany($owing->keys()->all()) as $id => $minutes) {
+            $owing[$id]->minutes += $minutes;
+        }
         $hoursText = fn (int $minutes) => rtrim(rtrim(number_format($minutes / 60, 2, '.', ''), '0'), '.');
         foreach ($rows as $row) {
             $required = (int) ($row->programTerm->program->required_ojt_hours ?? 0);

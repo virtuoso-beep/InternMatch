@@ -24,6 +24,7 @@ use App\Http\Controllers\FormationController;
 use App\Http\Controllers\HostController;
 use App\Http\Controllers\HostSupervisorController;
 use App\Http\Controllers\InCampusLogController;
+use App\Http\Controllers\InternshipProgressController;
 use App\Http\Controllers\ManualStudentController;
 use App\Http\Controllers\MapController;
 use App\Http\Controllers\MoaController;
@@ -120,6 +121,7 @@ Route::prefix('api/v1')->group(function (): void {
         Route::post('placement-lists', [PlacementListSubmissionController::class, 'store'])->middleware('throttle:20,1');
         Route::post('placement-lists/{submission}/approve', [PlacementListSubmissionController::class, 'approve'])->whereNumber('submission');
         Route::post('placement-lists/{submission}/return', [PlacementListSubmissionController::class, 'returnForRevision'])->whereNumber('submission');
+        Route::get('placement-lists/{submission}/students', [PlacementListSubmissionController::class, 'students'])->whereNumber('submission');
         Route::get('placement-lists/{submission}/file', [PlacementListSubmissionController::class, 'file'])->whereNumber('submission');
         Route::get('placement-lists/{submission}/slip', [PlacementListSubmissionController::class, 'slip'])->whereNumber('submission');
         Route::get('dean-approvals/options', [DeanApprovalController::class, 'options']);
@@ -239,6 +241,9 @@ Route::prefix('api/v1')->group(function (): void {
         Route::delete('{type}/{id}', [RecordArchiveController::class, 'destroy'])->where(['type' => 'hosts|moas|opportunities|academic-terms', 'id' => '[0-9]+']);
         Route::post('placements/{placement}/start', [PlacementCompletionController::class, 'start']);
         Route::post('placements/{placement}/certify-hours', [PlacementCompletionController::class, 'certifyHours']);
+        Route::post('placements/{placement}/finish', [PlacementCompletionController::class, 'finish'])->whereNumber('placement');
+        Route::get('internship-progress', [InternshipProgressController::class, 'index']);
+        Route::post('internship-progress/remind-supervisors', [InternshipProgressController::class, 'remind'])->middleware('throttle:10,1');
         Route::post('placements/{placement}/end', [PlacementCompletionController::class, 'end']);
         Route::post('placements/{placement}/end-incomplete', [PlacementCompletionController::class, 'endIncomplete']);
         Route::post('placements/{placement}/extend', [PlacementCompletionController::class, 'extend']);

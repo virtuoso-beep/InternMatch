@@ -28,6 +28,8 @@ class ReportBuilder
             ->with('student.user')->orderBy('id')->get();
         $placements = Placement::whereIn('student_enrollment_id', $enrollments->pluck('id'))->with(['hostEstablishment', 'opportunity', 'supervisor'])->orderBy('id')->get();
         $names = $enrollments->mapWithKeys(fn ($e) => [$e->id => $e->student->user?->name ?? 'Archived student account']);
+        // Certified hours toward the required ones, with in-campus training and earlier semesters of the same practicum.
+        $certified = in_array($kind, ['progress', 'terminal'], true) ? PlacementReadiness::certifiedMinutes($enrollments->modelKeys()) : [];
         $rows = [];
         $owners = []; // enrollment id behind each row (null = aggregate row)
         switch ($kind) {
@@ -42,7 +44,7 @@ class ReportBuilder
                 $columns = ['enrollment_id', 'student', 'enrollment_status', 'placement_status', 'required_hours', 'certified_hours', 'remaining_hours', 'attention_conditions'];
                 foreach ($enrollments as $e) {
                     $p = $placements->where('student_enrollment_id', $e->id)->last();
-                    $minutes = (int) TimeLog::whereHas('placement', fn ($q) => $q->where('student_enrollment_id', $e->id))->where('status', 'verified')->sum('credited_minutes');
+                    $minutes = $certified[$e->id] ?? 0;
                     $hours = $term->program->required_ojt_hours;
                     $flags = $p && in_array($p->status->value, ['approved', 'active'], true) ? app(ProgressSummary::class)->forPlacement($p)['flags'] : [];
                     $rows[] = [$e->id, $names[$e->id], $e->status->value, $p?->status->value ?? 'unplaced', $hours, round($minutes / 60, 2), $hours === null ? null : max(0, round($hours - $minutes / 60, 2)), implode('; ', array_column($flags, 'description'))];
@@ -113,7 +115,7 @@ class ReportBuilder
                 }
                 foreach ($enrollments as $e) {
                     $p = $placements->where('student_enrollment_id', $e->id)->last();
-                    $minutes = (int) TimeLog::whereHas('placement', fn ($q) => $q->where('student_enrollment_id', $e->id))->where('status', 'verified')->sum('credited_minutes');
+                    $minutes = $certified[$e->id] ?? 0;
                     $submitted = $p ? Evaluation::where('placement_id', $p->id)->where('status', 'submitted')->with(['evaluationRubric.criteria', 'scores'])->orderBy('id')->get() : collect();
                     $final = $submitted->reject(fn ($ev) => EvaluationRubric::isHtePeriod($ev->period))->last();
                     $percentage = $final ? app(EvaluationScoring::class)->percentage($final) : null;

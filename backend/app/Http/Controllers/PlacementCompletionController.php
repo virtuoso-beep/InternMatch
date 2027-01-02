@@ -17,6 +17,12 @@ class PlacementCompletionController extends Controller
         return response()->json(['data' => PlacementCompletion::certifyHours($request->user(), $placement)]);
     }
 
+    /** Certify the hours and end the deployment together (Internship Progress: Complete ready students). */
+    public function finish(Request $request, int $placement)
+    {
+        return response()->json(['data' => PlacementCompletion::finish($request->user(), $placement)]);
+    }
+
     public function endIncomplete(Request $request, int $placement)
     {
         $data = $request->validate(['reason' => ['required', 'string', 'min:5', 'max:1000']]);

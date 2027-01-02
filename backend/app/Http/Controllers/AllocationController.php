@@ -28,7 +28,10 @@ class AllocationController extends Controller
         $terms = ProgramTerm::whereIn('program_id', $request->user()->programs()->select('programs.id'))
             // Batches are per program + semester + academic year, for the open semesters only (closed ones are History).
             ->whereHas('academicTerm', fn ($q) => $q->where('is_active', true)->where('is_synthetic', SyntheticData::testView($request)))->with(['program', 'academicTerm'])->get();
-        $enrollments = AcademicCalendar::scope($request, SyntheticData::hide($request, StudentAccess::enrollments($request->user()), 'student_enrollments.is_synthetic'))->with(['student.user', 'programTerm.program'])->get();
+        $enrollments = AcademicCalendar::scope($request, SyntheticData::hide($request, StudentAccess::enrollments($request->user()), 'student_enrollments.is_synthetic'))->with('student.user')->get();
+        // The batches are already loaded above; only an enrollment outside them reads its own.
+        $enrollments->each(fn ($e) => ($batch = $terms->find($e->program_term_id)) && $e->setRelation('programTerm', $batch));
+        $enrollments->loadMissing('programTerm.program');
         // Batches (latest 20) and manual placements are listed separately, so a manual placement never hides the batch.
         $manual = fn ($query) => $query->where('constraints_snapshot->source', 'manual');
         $proposals = DB::table('placement_proposals')->whereIn('program_term_id', $terms->pluck('id'))

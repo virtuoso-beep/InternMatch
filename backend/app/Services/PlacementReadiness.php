@@ -55,6 +55,10 @@ class PlacementReadiness
                 $hoursDone[$id] = ($hoursDone[$id] ?? 0) + $minutes;
             }
         }
+        // Hours from the student's earlier semesters of the same practicum count too.
+        foreach (EarlierHours::minutesForMany($enrollments->modelKeys()) as $id => $minutes) {
+            $hoursDone[$id] = ($hoursDone[$id] ?? 0) + $minutes;
+        }
         $this->lastMinutes = $hoursDone + $this->lastMinutes;
 
         $result = [];
@@ -97,12 +101,29 @@ class PlacementReadiness
     }
 
     /**
-     * Certified (supervisor-verified) minutes per enrollment, across all of its placements.
+     * Certified (supervisor-verified) minutes per enrollment, across all of its placements, with the hours the
+     * student brings from earlier semesters of the same practicum.
      *
      * @param  list<int>  $enrollmentIds
      * @return array<int, int>
      */
     public static function certifiedMinutes(array $enrollmentIds): array
+    {
+        $minutesById = self::ownMinutes($enrollmentIds);
+        foreach (EarlierHours::minutesForMany($enrollmentIds) as $id => $minutes) {
+            $minutesById[$id] = ($minutesById[$id] ?? 0) + $minutes;
+        }
+
+        return $minutesById;
+    }
+
+    /**
+     * Certified minutes of each enrollment alone, without earlier semesters.
+     *
+     * @param  list<int>  $enrollmentIds
+     * @return array<int, int>
+     */
+    public static function ownMinutes(array $enrollmentIds): array
     {
         if ($enrollmentIds === []) {
             return [];
@@ -144,18 +165,36 @@ class PlacementReadiness
      */
     public function unmetForCompletion(StudentEnrollment $enrollment): array
     {
-        $enrollments = new Collection([$enrollment]);
+        return $this->unmetForCompletionMany(new Collection([$enrollment]))[$enrollment->id];
+    }
 
+    /** @return array<int, list<string>> unmetForCompletion() keyed by enrollment id */
+    public function unmetForCompletionMany(Collection $enrollments): array
+    {
+        if ($enrollments->isEmpty()) {
+            return [];
+        }
         $requirements = $this->requirementsFor($enrollments, false);
-        $unmet = $this->unmetFor($enrollments, $requirements)[$enrollment->id];
-        $weekly = $requirements->flatten()->firstWhere('requirementType.code', RequirementType::WEEKLY_REPORT);
-        if (! $weekly || ! in_array($weekly->requirementType->name, $unmet, true)
-            || RequirementSubmission::where('student_enrollment_id', $enrollment->id)->where('program_term_requirement_id', $weekly->id)->exists()
-            || WeeklyReports::everyWeekApproved([$enrollment->id]) === []) {
+        $unmet = $this->unmetFor($enrollments, $requirements);
+        // Students whose weekly report requirement is open and who sent no file for it: approved weekly reports can meet it.
+        $weekly = [];
+        foreach ($enrollments as $enrollment) {
+            $requirement = $requirements->get($enrollment->program_term_id, collect())->firstWhere('requirementType.code', RequirementType::WEEKLY_REPORT);
+            if ($requirement && in_array($requirement->requirementType->name, $unmet[$enrollment->id], true)) {
+                $weekly[$enrollment->id] = $requirement;
+            }
+        }
+        if ($weekly === []) {
             return $unmet;
         }
+        $sent = RequirementSubmission::whereIn('student_enrollment_id', array_keys($weekly))->whereIn('program_term_requirement_id', collect($weekly)->pluck('id')->unique())
+            ->pluck('student_enrollment_id')->flip();
+        $weekly = array_filter($weekly, fn ($id) => ! $sent->has($id), ARRAY_FILTER_USE_KEY);
+        foreach (WeeklyReports::everyWeekApproved(array_keys($weekly)) as $id => $doneOn) {
+            $unmet[$id] = array_values(array_diff($unmet[$id], [$weekly[$id]->requirementType->name]));
+        }
 
-        return array_values(array_diff($unmet, [$weekly->requirementType->name]));
+        return $unmet;
     }
 
     /** Required requirements (by default only those due before deployment) grouped by program term, in id order. */

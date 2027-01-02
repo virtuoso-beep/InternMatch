@@ -12,6 +12,7 @@ use App\Models\RotationStation;
 use App\Models\StudentEnrollment;
 use App\Models\TimeLog;
 use App\Services\Audit;
+use App\Services\EarlierHours;
 use App\Services\HoursPlan;
 use App\Services\Rotation;
 use App\Support\AcademicCalendar;
@@ -306,6 +307,10 @@ class RotationController extends Controller
             ->when($settings['um_training'] && ! $settings['um_training']['counts'], fn ($q) => $q->where(fn ($w) => $w
                 ->whereDate('time_logs.work_date', '<', $settings['um_training']['starts_on'])->orWhereDate('time_logs.work_date', '>', $settings['um_training']['ends_on'])))
             ->groupBy('placements.student_enrollment_id')->selectRaw('placements.student_enrollment_id as id, sum(time_logs.credited_minutes) as minutes')->pluck('minutes', 'id');
+        // Hours from earlier semesters of the same practicum count too.
+        foreach (EarlierHours::minutesForMany($students->modelKeys()) as $id => $before) {
+            $minutes[$id] = (int) ($minutes[$id] ?? 0) + $before;
+        }
         $zone = config('internmatch.timezone');
         $today = CarbonImmutable::now($zone)->startOfDay();
         $starts = ($settings['starts_on'] ?? $term->academicTerm?->starts_on?->toDateString());

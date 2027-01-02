@@ -84,6 +84,7 @@ class DashboardController extends Controller
         }
         if ($user->role === Role::Coordinator) {
             array_push($stats, ...$this->coordinatorTiles($enrollments, $hideSynthetic));
+            $stats[] = ['label' => 'Approved placements not yet started', 'value' => (clone $placements)->where('status', 'approved')->count()];
             // Hours still owed, whatever the term: incomplete and not placed again, or still open after the term closed.
             $all = StudentAccess::enrollments($user)->where('student_enrollments.is_synthetic', ! $hideSynthetic);
             $stats[] = ['label' => 'Students who still owe internship hours', 'value' => (clone $all)

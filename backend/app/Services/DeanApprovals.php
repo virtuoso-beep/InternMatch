@@ -75,21 +75,53 @@ class DeanApprovals
     }
 
     /**
-     * True when the placement may start: its program has no dean, the dean approved the final placement list of its
-     * program and batch, or (requests made before final lists existed) it is in a placement list the dean approved.
+     * Why the placement may not start yet, or null when it may: its program has no dean, the student and company are
+     * on the final placement list the dean approved (a list sent as a file only stands for the whole batch), or
+     * (requests made before final lists existed) it is in a placement list the dean approved.
      */
-    public static function placementCleared(int $placementId, int $programId): bool
+    public static function placementBlock(int $placementId, int $programId): ?string
     {
-        if (! self::hasDean($programId)) {
-            return true;
-        }
-        $termId = DB::table('placements')->where('placements.id', $placementId)
-            ->join('student_enrollments as e', 'e.id', '=', 'placements.student_enrollment_id')
-            ->join('program_terms as pt', 'pt.id', '=', 'e.program_term_id')->value('pt.academic_term_id');
+        return self::placementBlocks([$placementId])[$placementId] ?? null;
+    }
 
-        return ($termId && PlacementListSubmission::approvedFor($programId, (int) $termId))
-            || DB::table('dean_approvals')->where('type', 'placement_list')->where('status', 'approved')
-                ->whereRaw('JSON_CONTAINS(placement_ids, ?)', [json_encode($placementId)])->exists();
+    /**
+     * placementBlock() for many placements at once.
+     *
+     * @param  list<int>  $placementIds
+     * @return array<int, string> the reason, for the placements that may not start yet
+     */
+    public static function placementBlocks(array $placementIds): array
+    {
+        $rows = DB::table('placements')->whereIn('placements.id', $placementIds)
+            ->join('student_enrollments as e', 'e.id', '=', 'placements.student_enrollment_id')
+            ->join('program_terms as pt', 'pt.id', '=', 'e.program_term_id')
+            ->get(['placements.id', 'pt.program_id', 'pt.academic_term_id', 'e.id as enrollment_id', 'placements.host_establishment_id', 'placements.is_synthetic']);
+        $blocks = [];
+        foreach ($rows->groupBy(fn ($r) => $r->program_id.'-'.$r->academic_term_id.'-'.(int) $r->is_synthetic) as $batch) {
+            $programId = (int) $batch[0]->program_id;
+            if (! self::hasDean($programId)) {
+                continue;
+            }
+            $list = PlacementListSubmission::approvedFor($programId, (int) $batch[0]->academic_term_id, (bool) $batch[0]->is_synthetic);
+            if ($list?->isFileOnly()) {
+                continue;
+            }
+            foreach ($batch as $row) {
+                if ($list && FinalPlacementList::covers($list->items ?? [], (int) $row->enrollment_id, (int) $row->host_establishment_id)) {
+                    continue;
+                }
+                $blocks[(int) $row->id] = $list
+                    ? 'This student and company are not on the list the Dean approved. Open Final Placement List and send the changes, then start the deployment.'
+                    : 'The Dean has not approved the final placement list for this batch yet. Submit it under Final Placement List, then start the deployment.';
+            }
+        }
+        if ($blocks !== []) {
+            $older = DB::table('dean_approvals')->where('type', 'placement_list')->where('status', 'approved')->whereNotNull('placement_ids')->pluck('placement_ids')
+                ->flatMap(fn ($ids) => array_map('intval', json_decode($ids, true) ?: []))->flip()->all();
+            $blocks = array_diff_key($blocks, $older);
+        }
+
+        return $blocks;
     }
 
     /** An agreement recorded as active waits for the dean: saved as "pending signature" and sent. */

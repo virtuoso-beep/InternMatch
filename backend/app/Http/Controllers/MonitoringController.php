@@ -12,8 +12,10 @@ use App\Models\TimeLog;
 use App\Models\User;
 use App\Notifications\PortalNotification;
 use App\Services\Audit;
+use App\Services\EarlierHours;
 use App\Services\EvaluationScoring;
 use App\Services\Formation;
+use App\Services\InternshipSteps;
 use App\Services\PlacementAccess;
 use App\Services\ProgramFeatures;
 use App\Services\ProgressSummary;
@@ -68,7 +70,8 @@ class MonitoringController extends Controller
         // Lists that show progress or evaluations get them in this one response instead of one request per row.
         if (in_array('progress', $include, true)) {
             $summary = app(ProgressSummary::class);
-            $page->getCollection()->each(fn (Placement $placement) => $placement->setAttribute('progress', $summary->forPlacement($placement)));
+            $earlier = EarlierHours::minutesForMany($page->getCollection()->pluck('student_enrollment_id')->unique()->values()->all());
+            $page->getCollection()->each(fn (Placement $placement) => $placement->setAttribute('progress', $summary->forPlacement($placement, $earlier[$placement->student_enrollment_id] ?? 0)));
             // Attendance at a glance (one query for the page): records waiting, rejected, returned and disputed.
             $attendance = TimeLog::whereIn('placement_id', $page->getCollection()->modelKeys())->whereIn('status', ['pending', 'flagged', 'returned', 'disputed'])
                 ->selectRaw('placement_id, status, count(*) as n')->groupBy('placement_id', 'status')->get()->groupBy('placement_id');
@@ -88,6 +91,8 @@ class MonitoringController extends Controller
         $record = PlacementAccess::query($request->user())->findOrFail($placement);
 
         return response()->json(['placement' => $record, 'time_logs' => $record->timeLogs()->orderByDesc('time_in')->get(), 'journals' => $record->journalEntries()->orderByDesc('week_starts_on')->get(), 'progress' => $progress->forPlacement($record),
+            // What is still needed before the internship can be completed (null while it is going on).
+            'finish' => in_array($request->user()->role, [Role::Coordinator, Role::Admin], true) ? InternshipSteps::checklist($record) : null,
             // Program features: the report schedule and the rotation areas the intern must cover.
             'features' => ProgramFeatures::for($record->studentEnrollment->programTerm),
             // Monday formation at UMTC (BSCRIM only; null for every other program).
